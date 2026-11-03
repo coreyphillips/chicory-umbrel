@@ -2,6 +2,7 @@ import React, {
   useCallback,
   useDeferredValue,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -17,7 +18,7 @@ import type {
 } from 'react-native';
 import { FlatList } from 'react-native-gesture-handler';
 import type { PanGesture } from 'react-native-gesture-handler';
-import Reanimated from 'react-native-reanimated';
+import Reanimated, { useSharedValue } from 'react-native-reanimated';
 import type { AnimatedStyle, SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Activity, WalletSnapshot } from '@beignet/wallet-core';
@@ -95,6 +96,7 @@ export function ActivityScreen({
   refreshError,
   onRetry,
   sheet,
+  liftedId,
 }: {
   snapshot: WalletSnapshot;
   onDetail: (item: Activity, rect?: Rect) => void;
@@ -112,6 +114,7 @@ export function ActivityScreen({
   refreshError?: string;
   onRetry?: () => void;
   sheet?: SheetBinding;
+  liftedId?: string;
 }) {
   const live = usePaneActive();
   const opened = sheet ? sheet.opened : true;
@@ -143,7 +146,9 @@ export function ActivityScreen({
     known.current = new Set(activity.map(item => item.id));
   }, [activity]);
   const back = sheet?.rowsBack;
-  const lifted = sheet?.lifted;
+  const selectedRow = useSharedValue(liftedId ?? '');
+  useLayoutEffect(() => { selectedRow.set(liftedId ?? ''); }, [liftedId, selectedRow]);
+  const lifted = sheet?.lifted ?? selectedRow;
   const rowList = useMemo<RowList>(
     () => ({
       seen: id => !known.current || known.current.has(id),

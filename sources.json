@@ -18,5 +18,6 @@
     "commit": "fdbe9dceb3301fc87c2169ab508634f9b1843f1e",
     "destination": "package.json dependency"
   },
-  "engineVersion": "0.36.1"
+  "engineVersion": "0.36.1",
+  "enginePatches": ["scripts/apply-engine-patches.mjs"]
 }

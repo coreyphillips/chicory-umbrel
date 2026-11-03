@@ -6,7 +6,7 @@ import React, {
   useRef,
 } from 'react';
 import type { ComponentRef, ReactNode, Ref } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import type {
   AccessibilityActionEvent,
   AccessibilityValue,
@@ -40,6 +40,7 @@ import { Comet } from '../scenes/send/Comet';
 import { bloomFor } from '../scenes/send/tone';
 import { stepInMs } from '../scenes/send/useLanding';
 import { usePaneActive } from '../stage/panes/Pane';
+import { useBrowserHold } from '../../../platform/keyboardHold';
 
 /**
  * Hold to send (REDESIGN.md rule 5 and 5, HoldButton). A payment commits
@@ -246,6 +247,14 @@ export function seal(parts: HoldParts, reduced: boolean): boolean {
 
 const AnimatedCircle = Reanimated.createAnimatedComponent(Circle);
 
+function HoldGesture({
+  browser,
+  gesture,
+  children,
+}: { browser: boolean; gesture: ReturnType<typeof useLongPressGesture>; children: React.ReactElement }) {
+  return browser ? children : <GestureDetector gesture={gesture}>{children}</GestureDetector>;
+}
+
 /** One petal of the burst, flying out from the rim at its angle. */
 function Spark({
   index,
@@ -295,6 +304,7 @@ export function HoldButton({
   comet,
   ref,
 }: HoldButtonProps) {
+  const browser = Platform.OS === 'web';
   const live = usePaneActive() && !disabled && !busy;
   const { reduced } = useMotionPrefs();
   const hold = warning ? durations.holdWarning : durations.hold;
@@ -392,7 +402,7 @@ export function HoldButton({
   const gesture = useLongPressGesture(
     useMemo(
       () => ({
-        enabled: live,
+        enabled: live && !browser,
         minDuration: hold,
         maxDistance: STRAY,
         onBegin: () => {
@@ -409,7 +419,7 @@ export function HoldButton({
           scheduleOnRN(stopRamp);
         },
       }),
-      [live, hold, reduced, parts, began, landed, stopRamp],
+      [live, browser, hold, reduced, parts, began, landed, stopRamp],
     ),
   );
 
@@ -419,6 +429,20 @@ export function HoldButton({
     seal(parts, reduced);
     landed();
   };
+
+  const browserHold = useBrowserHold({
+    enabled: browser && live,
+    duration: hold,
+    maxDistance: STRAY,
+    begin: () => {
+      if (!pressIn(parts, hold, reduced)) return false;
+      began();
+      return true;
+    },
+    cancel: () => { letGo(parts); stopRamp(); },
+    commit: () => { if (seal(parts, reduced)) landed(); },
+    accessibleCommit: commitNow,
+  });
 
   const fillProps = useAnimatedProps(() => ({
     strokeDashoffset: AROUND * (1 - fill.get()),
@@ -450,16 +474,17 @@ export function HoldButton({
       {SPARK_INDEXES.map(index => (
         <Spark key={index} index={index} burst={burst} color={bloom.hi} />
       ))}
-      <GestureDetector gesture={gesture}>
+      <HoldGesture browser={browser} gesture={gesture}>
         <View
+          {...(browser ? { ...browserHold, dataSet: { holdConfirmation: 'true' } } : {})}
           ref={ref}
           collapsable={false}
           accessible
           accessibilityRole="button"
           accessibilityLabel={accessibilityLabel}
           accessibilityValue={accessibilityValue}
-          accessibilityHint={accessibilityHint}
-          accessibilityState={{ disabled, busy }}
+          accessibilityHint={browser ? `Hold Space or Enter to confirm. ${accessibilityHint}` : accessibilityHint}
+          accessibilityState={{ disabled: !live, busy }}
           accessibilityActions={ACTIONS}
           onAccessibilityAction={
             live
@@ -524,7 +549,7 @@ export function HoldButton({
             />
           ) : null}
         </View>
-      </GestureDetector>
+      </HoldGesture>
     </Reanimated.View>
   );
 }

@@ -7,8 +7,8 @@ import React, {
   useState,
 } from 'react';
 import type { ReactNode } from 'react';
-import { StyleSheet, View, useWindowDimensions } from 'react-native';
-import type { LayoutChangeEvent } from 'react-native';
+import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import type { HostInstance, LayoutChangeEvent } from 'react-native';
 import Reanimated, {
   LayoutAnimationConfig,
   ReduceMotion,
@@ -57,6 +57,7 @@ import {
   PANE_SETTLE_MS,
   SCANNING,
   STATUS_ROW,
+  WELL_DROP,
   buildBeats,
   canvasLayout,
   canvasScene,
@@ -82,6 +83,9 @@ import { STALL_ALLOWANCE, usePaneMotion } from './panes/usePaneMotion';
 import type { Overlay, Scene } from './scene';
 import { newestFirst, useStage } from './StageContext';
 import { useIncoming } from './useIncoming';
+import { activityWidth, useDesktopLayout } from '../../../platform/browserLayout';
+import { ActivityScreen } from '../screens/wallet/Activity';
+import { Glyph } from '../design/glyphs';
 
 type Session = ReturnType<typeof useWalletSession>;
 
@@ -244,6 +248,8 @@ export function Canvas({
   arrival?: Arrival;
 }) {
   const { state, dispatch, responders } = useStage();
+  const { actions } = useStage();
+  const desktop = useDesktopLayout();
   const { reduced } = useMotionPrefs();
   // Read once, as the canvas mounts: a build only ever plays then. It
   // begins with the canvas's first painted frame (`beganAt`), however long
@@ -283,21 +289,33 @@ export function Canvas({
   // bottom under the system bars, and each region keeps its own content
   // clear of them. Only a side cutout, in landscape, narrows it. The
   // window's height stands in until the first layout.
-  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const { width: viewportWidth, height: windowHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   // Where the regions under the status row start.
   const belowStatus = insets.top + STATUS_ROW;
-  const [measured, setMeasured] = useState(0);
-  const height = measured || windowHeight;
+  const canvasRef = useRef<HostInstance>(null);
+  const [measured, setMeasured] = useState({ width: 0, height: 0, x: 0, y: 0 });
+  const height = measured.height || windowHeight;
+  const windowWidth = measured.width || viewportWidth;
+  const sideWidth = desktop ? activityWidth(windowWidth, scene.name === 'activity') : 0;
+  const mainWidth = windowWidth - sideWidth;
   const onLayout = useCallback(
-    (event: LayoutChangeEvent) => setMeasured(event.nativeEvent.layout.height),
+    (event: LayoutChangeEvent) => {
+      const { width, height } = event.nativeEvent.layout;
+      setMeasured(old => ({ ...old, width, height }));
+      canvasRef.current?.measureInWindow((x, y) => setMeasured(old =>
+        old.x === x && old.y === y ? old : { ...old, x, y }));
+    },
     [],
   );
 
   const { stack } = state;
   const layout = useMemo(
-    () => canvasLayout({ scene, stack, overlay }),
-    [scene, stack, overlay],
+    () => {
+      const at = canvasLayout({ scene, stack, overlay });
+      return desktop && scene.name === 'activity' ? { ...at, seam: 'home' as const, hero: 1, bar: 1 } : at;
+    },
+    [scene, stack, overlay, desktop],
   );
   const { panes, blocking } = usePaneMotion(height, layout);
 
@@ -305,7 +323,8 @@ export function Canvas({
   // scene's own control (REDESIGN.md 7, T1 and T2; `panes/Launch`): the
   // circle travels whole to where the control is drawn, and fades under it
   // once it has landed.
-  const landingAt = launchLanding(windowWidth, height, insets);
+  const localLanding = launchLanding(mainWidth, height, insets);
+  const landingAt = { x: localLanding.x + measured.x, y: localLanding.y + measured.y };
   const launchX = useSharedValue(landingAt.x);
   const launchY = useSharedValue(landingAt.y);
   const handover = useSharedValue(0);
@@ -390,6 +409,7 @@ export function Canvas({
   const shown = canvasScene({ scene, stack });
   const live = !overlay && !layout.covered;
   const home = shown === 'home';
+  const overview = home || (desktop && shown === 'activity');
 
   // Coming home from Send or Receive, the circle that opened it comes back
   // up where it landed, near the foot of the screen, where the sheet rises
@@ -563,6 +583,8 @@ export function Canvas({
       <LaunchProvider value={launch}>
         <BuildProvider value={build}>
           <View
+            ref={canvasRef}
+            {...{ dataSet: { chicoryCanvas: 'true', desktop: desktop ? 'true' : 'false' } }}
             style={[
               styles.canvas,
               { marginLeft: insets.left, marginRight: insets.right },
@@ -573,16 +595,28 @@ export function Canvas({
               {/* The ground, behind everything, under the status bar too. */}
               <Backdrop {...region} />
               <StatusRow {...region} shown={shown} />
+              {desktop ? (
+                <View style={[styles.browserHeading, {
+                  right: sideWidth + 24,
+                  left: 82 + (isTestNetwork(snapshot.wallet.network) ? 24 : 0) + (backup?.pending && home ? 40 : 0),
+                }]}>
+                  <Text style={styles.browserTitle}>{overview ? 'Overview' : shown === 'detail' ? 'Payment details' : shown.charAt(0).toUpperCase() + shown.slice(1)}</Text>
+                  <Pressable accessibilityRole="button" accessibilityLabel={view.hidden ? 'Show balances' : 'Hide balances'}
+                    onPress={() => view.setHidden(value => !value)} style={styles.privacy}>
+                    <Glyph name={view.hidden ? 'eyeOff' : 'eye'} size={19} color={colors.muted} />
+                  </Pressable>
+                </View>
+              ) : null}
               <Pane
-                active={home}
+                active={overview}
                 style={[
                   styles.home,
-                  { top: belowStatus, height: panes.stops.home - belowStatus },
+                  { top: belowStatus, height: (desktop ? height : panes.stops.home) - belowStatus, right: sideWidth },
                   rising ? styles.over : null,
                 ]}
               >
                 <PrimaryFor primaries={primaries} scene="home">
-                  <HomePane {...region} home={home} />
+                  <HomePane {...region} home={overview} />
                 </PrimaryFor>
               </Pane>
               {/* Drawn at the right of the status row, but after Home, so a
@@ -595,7 +629,7 @@ export function Canvas({
               <View
                 testID="corner"
                 pointerEvents="box-none"
-                style={[styles.cornerAnchor, { top: belowStatus + 1 }]}
+                style={[styles.cornerAnchor, { top: belowStatus + 1, display: desktop ? 'none' : 'flex' }]}
               >
                 <View style={styles.corner}>
                   <CornerControl home={home} />
@@ -603,12 +637,24 @@ export function Canvas({
               </View>
               <View
                 testID="slot-top"
-                style={[styles.topSlot, { top: belowStatus }]}
+                style={[styles.topSlot, { top: belowStatus, right: sideWidth }]}
                 pointerEvents={blocking ? 'none' : 'box-none'}
               >
-                {top}
+                <View style={[styles.flex, desktop ? styles.browserForm : null]}>{top}</View>
               </View>
-              <Pane
+              {desktop ? (
+                <Pane key="browser-activity" active={!state.busy && !overlay && (overview || shown === 'detail')}
+                  style={[styles.browserActivity, { width: sideWidth }]}>
+                  <View style={styles.browserActivityHeader}><Text style={styles.browserTitle}>Activity</Text><Text style={styles.historyCaption}>Recent payments & requests</Text></View>
+                  <PrimaryFor primaries={primaries} scene="activity">
+                    <ActivityScreen snapshot={snapshot} onDetail={actions.openDetail}
+                      filter={view.filter} onFilter={view.setFilter} query={view.query} onQuery={view.setQuery}
+                      hidden={view.hidden} unit={view.unit} symbol={view.symbol}
+                      liftedId={scene.name === 'detail' ? scene.item.id : undefined}
+                      refreshError={session.error} onRetry={session.manualRefresh} />
+                  </PrimaryFor>
+                </Pane>
+              ) : <Pane key="compact-sheet"
                 active={home || shown === 'activity'}
                 style={[styles.sheet, { height }, sheetStyle]}
               >
@@ -636,10 +682,10 @@ export function Canvas({
                     </View>
                   </LayoutAnimationConfig>
                 </Reanimated.View>
-              </Pane>
+              </Pane>}
               <View
                 testID="slot-detail"
-                style={[styles.detailSlot, { top: panes.stops.compact }]}
+                style={[styles.detailSlot, { top: desktop ? belowStatus : panes.stops.compact, right: sideWidth }]}
                 pointerEvents={blocking ? 'none' : 'box-none'}
               >
                 {scene.name === 'detail' && detail ? (
@@ -648,21 +694,23 @@ export function Canvas({
                     primaries={primaries}
                     scene="detail"
                   >
-                    <DetailLayer {...region} item={detail} from={scene.from} />
+                    <DetailLayer {...region} item={detail} from={scene.from}
+                      browserFrame={{ x: measured.x, y: measured.y + (desktop ? belowStatus : panes.stops.compact), width: mainWidth }}
+                      browserSidebar={desktop} />
                   </PrimaryFor>
                 ) : null}
               </View>
             </Pane>
             <View
               testID="slot-settings"
-              style={styles.fill}
+              style={[styles.fill, { right: sideWidth }]}
               pointerEvents={blocking ? 'none' : 'box-none'}
             >
               {drawnSettings ? (
                 <SettingsSlide
                   key={drawnSettings.key}
                   cover={panes.cover}
-                  width={windowWidth}
+                  width={mainWidth}
                   leaving={settingsLeaving}
                   onGone={() => settingsGone(drawnSettings.key)}
                 >
@@ -699,6 +747,8 @@ export function Canvas({
               <ScanReveal
                 key={scanning.key}
                 origin={scanning.origin}
+                browserOrigin={{ x: measured.x, y: measured.y }}
+                browserWell={desktop ? { x: measured.x + mainWidth / 2, y: measured.y + belowStatus + WELL_DROP } : undefined}
                 target={scanning.target}
                 purpose={scanning.purpose}
                 into={scanning.into}
@@ -830,6 +880,13 @@ export function SettingsSlide({
 }
 
 const styles = StyleSheet.create({
+  browserHeading: { position: 'absolute', top: 0, left: 82, height: STATUS_ROW, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  browserTitle: { fontSize: 17, fontWeight: '500', color: colors.text, letterSpacing: 0.1 },
+  privacy: { padding: 10, borderRadius: 12 },
+  browserForm: { width: '100%', maxWidth: 640, alignSelf: 'center' },
+  browserActivity: { position: 'absolute', top: 0, right: 0, bottom: 0, backgroundColor: colors.surface, borderLeftWidth: 1, borderColor: colors.line, paddingTop: 12 },
+  browserActivityHeader: { height: 76, paddingHorizontal: 24, justifyContent: 'center', gap: 6 },
+  historyCaption: { color: colors.muted, fontSize: 12 },
   canvas: { flex: 1, overflow: 'hidden' },
   fill: StyleSheet.absoluteFill,
   flex: { flex: 1 },

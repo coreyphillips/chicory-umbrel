@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import type { ComponentRef, ReactNode } from 'react';
-import { AccessibilityInfo, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { copy } from '../design/copy';
 import { AmountReadout } from '../scenes/keypad/AmountReadout';
 import { digitsOnly, grouped } from '../scenes/keypad/keys';
@@ -8,6 +8,7 @@ import type { AmountTone } from '../scenes/keypad/keys';
 import { usePaneActive } from '../stage/panes/Pane';
 import { space } from '../theme';
 import { Chip } from './ui';
+import { focusOn } from '../motion/focus';
 
 /**
  * Satoshi entry, on the amount keypad (REDESIGN.md 10.3).
@@ -82,7 +83,7 @@ export function AmountField({
   const readout = useRef<ComponentRef<typeof View>>(null);
   useEffect(() => {
     if (autoFocus && readout.current) {
-      AccessibilityInfo.sendAccessibilityEvent(readout.current, 'focus');
+      focusOn(readout.current);
     }
   }, [autoFocus]);
   return (

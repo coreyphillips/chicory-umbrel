@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
-import { BackHandler } from 'react-native';
+import { BackHandler, Platform } from 'react-native';
 import { haptics } from '../design/haptics';
 import type { Phase } from './phase';
 import { newestFirst, useStage } from './StageContext';
@@ -39,9 +39,7 @@ export function useBackHandler(phase: Phase['kind']) {
     current.current = { state, phase };
   }, [state, phase]);
   useEffect(() => {
-    const subscription = BackHandler.addEventListener(
-      'hardwareBackPress',
-      () => {
+    const handleBack = () => {
         const { state: now, phase: shown } = current.current;
         if (panes.current?.moving()) return true;
         if (shown === 'locked') return false;
@@ -55,8 +53,13 @@ export function useBackHandler(phase: Phase['kind']) {
           return true;
         }
         return answered(responders.phaseBack);
-      },
-    );
-    return () => subscription.remove();
+      };
+    const subscription = Platform.OS === 'web' ? null : BackHandler.addEventListener('hardwareBackPress', handleBack);
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.repeat || event.defaultPrevented) return;
+      if (handleBack()) { event.preventDefault(); event.stopPropagation(); }
+    };
+    window.addEventListener('keydown', escape);
+    return () => { subscription?.remove(); window.removeEventListener('keydown', escape); };
   }, [dispatch, panes, responders]);
 }

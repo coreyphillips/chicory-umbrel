@@ -7,7 +7,6 @@ import React, {
   useState,
 } from 'react';
 import {
-  AccessibilityInfo,
   AppState,
   Pressable,
   StyleSheet,
@@ -50,6 +49,7 @@ import { normalizePaymentLink } from '../services/links';
 import { STATUS_ROW } from '../stage/layout';
 import type { ScanPurpose } from '../stage/scene';
 import { duringSystemPrompt } from '../stage/systemPrompt';
+import { focusOn } from '../motion/focus';
 import { HIT_SLOP, space } from '../theme';
 
 /**
@@ -899,7 +899,7 @@ export function Scanner({
   const title = useRef<React.ComponentRef<typeof View>>(null);
   useEffect(() => {
     if (title.current) {
-      AccessibilityInfo.sendAccessibilityEvent(title.current, 'focus');
+      focusOn(title.current);
     }
   }, []);
 

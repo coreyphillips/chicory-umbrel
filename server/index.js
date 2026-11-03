@@ -7,6 +7,7 @@ const { config, SUPPORTED_NETWORKS, ELECTRUM_PRESETS, PUBLIC_ELECTRUM_SERVERS } 
 const { WalletManager } = require('./wallet-manager');
 const { createAccessGuard } = require('./access-control');
 const { releaseUpstreamOnClose } = require('./proxy-release');
+const { mountBrowserWalletApi } = require('./browser-wallet');
 
 // Cap on how much of a failed daemon response is buffered before logging it.
 // Error bodies are small; this only stops a large one from being held in memory.
@@ -37,6 +38,9 @@ async function main() {
 	// Mounted first so it covers every route below.
 	const accessGuard = createAccessGuard({ log: (m) => console.log(m) });
 	app.use(accessGuard);
+	// Public request metadata and durable browser payment identities live on
+	// the host because the stock daemon does not implement the portable routes.
+	mountBrowserWalletApi(app, manager);
 
 	// --- Reverse proxy to the per-wallet beignet daemons. Mounted BEFORE the
 	// JSON body parser so request bodies (e.g. POST /send) stream through intact.

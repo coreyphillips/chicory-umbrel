@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test web/platform/*.test.ts",
     "check": "npm run typecheck && npm test && npm run build",
-    "test:server": "npm --prefix server test"
+    "test:server": "npm --prefix server test",
+    "test:regtest": "node scripts/regtest/payments.ts"
   },
   "dependencies": {
     "@beignet/wallet-core": "github:coreyphillips/beignet-wallet-core#fdbe9dceb3301fc87c2169ab508634f9b1843f1e",

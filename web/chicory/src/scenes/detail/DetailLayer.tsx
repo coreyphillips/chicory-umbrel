@@ -35,41 +35,49 @@ export function DetailLayer({
   client,
   view,
   session,
+  browserFrame,
+  browserSidebar = false,
 }: RegionProps & {
   item: Activity;
   from: Rect | null;
+  browserFrame?: { x: number; y: number; width: number };
+  browserSidebar?: boolean;
 }) {
   const { state, actions } = useStage();
   const panes = usePanes();
   const { top, bottom, left, right } = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const below = state.stack[state.stack.length - 1]?.name;
-  const returns = below === 'activity';
+  const returns = below === 'activity' || browserSidebar;
   const back = useSharedValue<Rect | null>(returns ? from : null);
   // The canvas keeps this slot at the compact stop, and narrows the canvas
   // only for a side cutout, which is where the card comes to rest. Read
   // once, as the card opens: it grows from here and folds back from here.
-  const [card] = useState(() => ({
+  const [nativeCard] = useState(() => ({
     x: left,
     y: panes.stops.compact,
     width: width - left - right,
   }));
+  const card = browserFrame ?? nativeCard;
   const place = useMemo(() => ({ card, back }), [card, back]);
   const flight = useMemo(() => (from ? { from, card } : null), [from, card]);
 
   const opened = useRef(snapshot.activity);
+  const lastFrame = useRef(card);
   useEffect(() => {
     if (!returns) {
       back.set(null);
       return;
     }
     // The first answer is the rect the row was tapped at.
-    if (opened.current === snapshot.activity) return;
+    if (opened.current === snapshot.activity && lastFrame.current.x === card.x && lastFrame.current.y === card.y && lastFrame.current.width === card.width) return;
+    opened.current = snapshot.activity;
+    lastFrame.current = card;
     // The rows under a detail sit a little lower, and come back up as it
     // closes.
     const rect = measureRow(item.id);
-    back.set(rect && { ...rect, y: rect.y - DETAIL_DROP });
-  }, [returns, snapshot.activity, item.id, back]);
+    back.set(rect && { ...rect, y: rect.y - (browserFrame ? 0 : DETAIL_DROP) });
+  }, [returns, snapshot.activity, item.id, back, browserFrame, card]);
 
   return (
     <DetailReturn value={place}>

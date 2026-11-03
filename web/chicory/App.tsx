@@ -22,6 +22,7 @@ import { derivePhase, phaseInput } from './src/stage/phase';
 import { tabOf } from './src/stage/scene';
 import { Stage } from './src/stage/Stage';
 import { StageProvider, useStageStore } from './src/stage/StageContext';
+import { BrowserShell } from '../platform/BrowserShell';
 
 function WalletApp() {
   useReducedMotion();
@@ -65,13 +66,12 @@ function WalletApp() {
   );
   usePaymentLinks(!!session.walletId && !!session.snapshot, onLink);
 
+  const phase = derivePhase(phaseInput(lock, session));
   return (
     <StageProvider value={stage}>
-      <Stage
-        phase={derivePhase(phaseInput(lock, session))}
-        session={session}
-        onUnlock={lock.prompt}
-      />
+      <BrowserShell session={session} phase={phase}>
+        <Stage phase={phase} session={session} onUnlock={lock.prompt} />
+      </BrowserShell>
     </StageProvider>
   );
 }

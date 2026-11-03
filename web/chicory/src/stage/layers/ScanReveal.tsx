@@ -27,6 +27,7 @@ import { curves, durations, springs } from '../../motion/tokens';
 import { useMotionPrefs } from '../../motion/useMotionPrefs';
 import { STATUS_ROW, WELL_DROP } from '../layout';
 import type { Point, ScanPurpose, ScanTarget } from '../scene';
+import { localPoint } from '../../../../platform/geometry';
 
 /** The scan button's diameter on Home, which the disc grows out of. */
 export const BUTTON = 76;
@@ -348,6 +349,8 @@ export function groundCollapse(closes: Closing): EntryExitAnimationFunction {
  * same path.
  */
 export interface ScanRevealProps {
+  browserOrigin?: Point;
+  browserWell?: Point;
   origin: Point | null;
   target: ScanTarget;
   /** What the scan is for; a payment request unless given. */
@@ -377,10 +380,14 @@ export function ScanReveal({
   onDetected,
   onCancel,
   test = false,
+  browserOrigin,
+  browserWell,
 }: ScanRevealProps) {
   const insets = useSafeAreaInsets();
   const window = useWindowDimensions();
   const { reduced } = useMotionPrefs();
+  const offsetX = browserOrigin?.x ?? insets.left;
+  const offsetY = browserOrigin?.y ?? 0;
   // The canvas this covers runs edge to edge, and only a side cutout narrows
   // it. The window stands in until the first layout.
   const [measured, setMeasured] = useState<{
@@ -401,11 +408,11 @@ export function ScanReveal({
   const disc = useMemo(
     () =>
       discFor(
-        origin ? { x: origin.x - insets.left, y: origin.y } : null,
+        origin ? localPoint(origin, { x: offsetX, y: offsetY }) : null,
         width,
         height,
       ),
-    [origin, insets.left, width, height],
+    [origin, offsetX, offsetY, width, height],
   );
 
   const [access, setAccess] = useState<CameraAccess>(firstAccess);
@@ -482,11 +489,13 @@ export function ScanReveal({
 
   // `into` is in the window too, and kept inside this layer.
   const field = useMemo(
-    () => (into ? layerPoint(into, insets.left, width, height) : null),
-    [into, insets.left, width, height],
+    () => (into ? layerPoint(localPoint(into, { x: offsetX, y: offsetY }), 0, width, height) : null),
+    [into, offsetX, offsetY, width, height],
   );
   const exits = useMemo(() => {
-    const well = landing(disc, target, !!origin, width, insets.top, field);
+    const well = browserWell && target !== 'settings'
+      ? localPoint(browserWell, { x: offsetX, y: offsetY })
+      : landing(disc, target, !!origin, width, insets.top, field);
     const closes: Closing = {
       scale,
       fade,
@@ -507,6 +516,9 @@ export function ScanReveal({
     target,
     origin,
     field,
+    browserWell,
+    offsetX,
+    offsetY,
     width,
     height,
     insets.top,

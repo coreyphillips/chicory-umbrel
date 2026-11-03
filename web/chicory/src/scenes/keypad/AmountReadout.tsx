@@ -5,8 +5,8 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import type { ComponentRef, ReactNode, Ref } from 'react';
-import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import type { ComponentRef, KeyboardEvent, MouseEvent, ReactNode, Ref } from 'react';
+import { Platform, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import type { LayoutChangeEvent } from 'react-native';
 import Reanimated, {
   ReduceMotion,
@@ -43,6 +43,8 @@ import type { Stroke } from '../send/DrawnGlyph';
 import { WaitingClock } from '../send/LoopingGlyphs';
 import { AMOUNT_SIZES, amountLine, amountSize, easeFrom } from './fit';
 import { Keypad } from './Keypad';
+import { usePaneActive } from '../../stage/panes/Pane';
+import { amountKey, browserViewProps, editableTarget } from '../../../../platform/keyboard';
 import { amountCells, digitsOnly, grouped, isBlank, pressKey } from './keys';
 import type { AmountTone, KeyName } from './keys';
 
@@ -332,6 +334,7 @@ export function AmountReadout({
   symbol = false,
   ref,
 }: AmountReadoutProps) {
+  const live = usePaneActive() && editable && !busy && !!onChangeText;
   const digits = digitsOnly(value);
   const cells = amountCells(digits);
   const refusal = useShake();
@@ -429,6 +432,22 @@ export function AmountReadout({
   return (
     <>
       <Reanimated.View
+        {...(Platform.OS === 'web' ? browserViewProps({
+          tabIndex: live ? 0 : -1,
+          dataSet: { amountEntry: 'true' },
+          onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
+            if (!live || event.target !== event.currentTarget || editableTarget(event.target)) return;
+            const key = amountKey(event.nativeEvent);
+            if (!key) return;
+            event.preventDefault(); event.stopPropagation();
+            onKey(key as KeyName);
+          },
+          onClick: (event: MouseEvent<HTMLElement>) => {
+            if (!live || editableTarget(event.target)) return;
+            const inner = (event.target as Element).closest('button, [role="button"], a, [tabindex]');
+            if (!inner || inner === event.currentTarget) event.currentTarget.focus({ preventScroll: true });
+          },
+        }) : {})}
         ref={ref}
         onLayout={measure}
         accessible

@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import type { PropsWithChildren } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import type {
   AccessibilityActionEvent,
   AccessibilityState,
@@ -16,6 +16,7 @@ import Reanimated, {
 import { scheduleOnRN } from 'react-native-worklets';
 import { springs } from '../motion/tokens';
 import { useMotionPrefs } from '../motion/useMotionPrefs';
+import { useBrowserTap } from '../../../platform/keyboardTap';
 
 const ACTIONS = [{ name: 'activate' }];
 
@@ -61,6 +62,12 @@ export function TapTarget({
   const { reduced } = useMotionPrefs();
   const press = useSharedValue(1);
   const live = !!onPress && !disabled;
+  const browserTap = useBrowserTap({
+    enabled: Platform.OS === 'web' && live,
+    begin: () => { if (!reduced) press.set(withSpring(DIP, springs.snap)); },
+    cancel: () => { if (!reduced) press.set(withSpring(1, springs.snap)); },
+    activate: () => { if (live) { onPressUi?.(); onPress?.(); } },
+  });
   const gesture = useTapGesture(
     useMemo(
       () => ({
@@ -96,6 +103,7 @@ export function TapTarget({
   // gesture is recognised on a view that fills it, its content centred.
   return (
     <Reanimated.View
+      {...(Platform.OS === 'web' ? browserTap : {})}
       accessible
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}

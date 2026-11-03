@@ -3,12 +3,16 @@
 A private development project bringing Chicory's React Native wallet interface
 to a browser, backed by a Beignet wallet running on Umbrel.
 
-![Chicory browser demo](docs/screenshots/browser-home.jpg)
+![Chicory desktop browser](docs/screenshots/browser-desktop.jpg)
 
 ## Current milestone
 
-- Chicory's production screens, glyphs, gestures, payment reviews and shared
-  wallet logic render through React Native Web.
+- Wide browsers have a navigation rail, wallet selector, wallet workspace and
+  persistent Activity column. Compact browsers retain the native panes.
+- Chicory's custom motion executes the native Reanimated animation objects,
+  including springs, delays, sequences, cancellation and reduced motion.
+- Physical amount entry, keyboard controls, Escape navigation and deliberate
+  pointer or keyboard hold confirmation use the same payment safeguards.
 - An explicit demo mode provides sample funds, Send, Receive, Activity and
   Settings without opening a real wallet or contacting a wallet host.
 - The live client uses the same-origin manager API and Umbrel login session.
@@ -19,9 +23,10 @@ to a browser, backed by a Beignet wallet running on Umbrel.
 - Community-store release templates are prepared separately from installable
   packages. No release image or installable store has been published.
 
-This is a working development foundation. Real funded payment flows, complete
-recovery, container installation on Umbrel and exact motion parity still need
-end-to-end verification before a release.
+Funded Lightning and on-chain flows have been verified on an isolated regtest
+chain, through the real shared client and browser UI. Complete disaster
+recovery, physical camera tests and installation on Umbrel remain release
+checks. See [the regtest report](docs/regtest.md) for evidence and reproduction.
 
 ## Run the interface
 
@@ -41,13 +46,16 @@ connection offers retry rather than showing invented balances.
 
 ## Run the manager locally
 
-Build the Beignet engine separately, then start the manager against a new,
-dedicated data directory:
+Install the pinned engine in an isolated directory and apply the reviewed
+fresh-address patch. The patch refuses source checkouts and other versions.
+The container image applies the same patch during its build.
 
 ```sh
 npm --prefix server ci
+npm install --prefix .runtime/engine --include=optional --omit=dev beignet@0.36.1
+node scripts/apply-engine-patches.mjs .runtime/engine/node_modules/beignet
 DATA_DIR=/tmp/chicory-development-data \
-BEIGNET_BIN=/absolute/path/to/beignet/dist/cli/cli.js \
+BEIGNET_BIN="$PWD/.runtime/engine/node_modules/beignet/dist/cli/cli.js" \
 npm --prefix server start
 ```
 
@@ -61,7 +69,7 @@ For a production browser build served directly by the manager:
 ```sh
 npm run build
 DATA_DIR=/tmp/chicory-development-data \
-BEIGNET_BIN=/absolute/path/to/beignet/dist/cli/cli.js \
+BEIGNET_BIN="$PWD/.runtime/engine/node_modules/beignet/dist/cli/cli.js" \
 npm start
 ```
 
@@ -92,15 +100,18 @@ HTTP URL may require an HTTPS access path for those features.
 
 ## Visual parity
 
-The initial browser layout preserves Chicory's narrow wallet canvas on large
-screens. Its colors, glyphs, sheets, amount entry, fee review and hold-to-send
-flow come from the native source.
+Browsers at least 1100 pixels wide use a navigation rail and persistent Activity
+column. Payment forms stay within a readable workspace. Smaller windows use
+the native pane arrangement. Resizing keeps the selected scene and updates
+the coordinates used by detail and scanner transitions.
 
-Some custom Reanimated entering and exiting animations are unsupported by the
-web renderer and currently produce warnings. These transitions, browser font
-metrics, keyboard interaction, pointer gestures and reduced-motion behavior
-need a dedicated parity pass. Device haptics, OS payment links and native
-biometric prompts have platform-specific behavior.
+The pinned Reanimated web integration runs Chicory's custom entrance, exit and
+layout callbacks through the native animation objects. Tests compare real
+timing, springs, interrupted velocity, delay and sequence behavior against the
+native algorithms. Exiting DOM remains inert until its animation ends.
+Reduced-motion crossfades, focus handoff and keyboard confirmation are covered.
+Device haptics, OS payment links and native biometric prompts retain their
+platform-specific behavior.
 
 ## Verification
 
@@ -112,8 +123,10 @@ npm --prefix server test
 The browser tests cover transport authentication, import routing, recovery
 access, uncertain payment outcomes, public-storage boundaries and session
 lifecycle races. Server tests cover the reused manager and duplicate import
-protection. See [docs/verification.md](docs/verification.md) for exercised flows
-and remaining work.
+protection, durable browser payment metadata and the guarded engine patch.
+See [docs/verification.md](docs/verification.md) for exercised flows and remaining
+work. Funded tests are explicit and require the isolated stack described in
+[docs/regtest.md](docs/regtest.md).
 
 ## Source layout
 

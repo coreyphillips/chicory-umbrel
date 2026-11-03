@@ -1,9 +1,11 @@
-import React, { createContext, useContext } from 'react';
+import React, { createContext, useContext, useLayoutEffect, useRef } from 'react';
 import type { PropsWithChildren } from 'react';
-import type { StyleProp, ViewStyle } from 'react-native';
+import { Platform } from 'react-native';
+import type { HostInstance, StyleProp, ViewStyle } from 'react-native';
 import Reanimated from 'react-native-reanimated';
 import type { AnimatedStyle, SharedValue } from 'react-native-reanimated';
 import type { Stops } from '../layout';
+import { setBrowserInert } from '../../../../platform/browserFocus';
 
 const PaneActive = createContext(true);
 
@@ -31,8 +33,13 @@ export function Pane({
   style?: StyleProp<AnimatedStyle<StyleProp<ViewStyle>>>;
 }>) {
   const live = usePaneActive() && active;
+  const host = useRef<HostInstance>(null);
+  useLayoutEffect(() => {
+    if (Platform.OS === 'web') setBrowserInert(host.current, !live);
+  }, [live]);
   return (
     <Reanimated.View
+      ref={host}
       style={style}
       pointerEvents={live ? 'auto' : 'none'}
       accessibilityElementsHidden={!live}

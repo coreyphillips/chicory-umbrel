@@ -1,5 +1,6 @@
 import React, { memo, useEffect } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import type { KeyboardEvent } from 'react';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { AccessibilityActionEvent } from 'react-native';
 import Reanimated, {
   useAnimatedStyle,
@@ -17,6 +18,7 @@ import { usePaneActive } from '../../stage/panes/Pane';
 import { type as typography } from '../../theme';
 import { keyIdle } from './keys';
 import type { KeyName } from './keys';
+import { amountKey, browserViewProps, editableTarget } from '../../../../platform/keyboard';
 
 /** 1 to 9, then a blank, 0 and backspace (REDESIGN.md 5, Keypad). */
 const ROWS: (KeyName | null)[][] = [
@@ -164,6 +166,15 @@ export const Keypad = memo(function KeypadView({
   const live = usePaneActive() && !disabled;
   return (
     <View
+      {...(Platform.OS === 'web' ? browserViewProps({
+        onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
+          if (!live || editableTarget(event.target)) return;
+          const key = amountKey(event.nativeEvent);
+          if (!key) return;
+          event.preventDefault(); event.stopPropagation();
+          onKey(key as KeyName);
+        },
+      }) : {})}
       accessibilityLabel={copy.keypad.label}
       accessibilityState={{ disabled }}
       style={styles.pad}

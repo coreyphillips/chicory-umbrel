@@ -1,8 +1,9 @@
 import { useEffect, useRef } from 'react';
 import type { RefObject } from 'react';
-import { AccessibilityInfo } from 'react-native';
+import { AccessibilityInfo, Platform } from 'react-native';
 import type { HostInstance } from 'react-native';
 import { afterTransition } from './idle';
+import { focusBrowserNode } from '../../../platform/browserFocus';
 
 /*
  * Screen reader focus after a transition (REDESIGN.md 9): once a change has
@@ -20,7 +21,9 @@ let movedAt = -Infinity;
 /** Moves a screen reader to `node`, when there is one to move to. */
 export function focusOn(node: HostInstance | null | undefined) {
   if (!node) return;
-  AccessibilityInfo.sendAccessibilityEvent(node, 'focus');
+  if (Platform.OS === 'web') {
+    if (!focusBrowserNode(node)) return;
+  } else AccessibilityInfo.sendAccessibilityEvent(node, 'focus');
   movedAt = Date.now();
 }
 

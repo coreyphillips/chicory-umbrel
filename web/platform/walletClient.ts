@@ -53,7 +53,7 @@ export function createSameOriginWalletFetch(
       }
     }
 
-    return request(path, {
+    const response = await request(path, {
       method,
       headers: {
         Accept: 'application/json',
@@ -64,6 +64,26 @@ export function createSameOriginWalletFetch(
       redirect: 'error',
       cache: 'no-store',
       ...(init.signal ? { signal: init.signal } : {}),
+    });
+    if (method !== 'GET' || !/^\/wallets\/[^/]+\/api\/payments$/.test(path) || !response.ok)
+      return response;
+    const packet = await response.clone().json();
+    if (packet?.ok === false || !Array.isArray(packet?.result)) return response;
+    const rows = packet.result.map((payment: Record<string, unknown>) => {
+      if (payment.direction !== 'OUTGOING' || payment.status !== 'COMPLETED' || payment.payAll ||
+          payment.amountSemantics !== 'total-debit-including-fee') return payment;
+      if (payment.feeSats == null) return payment;
+      if (!Number.isSafeInteger(payment.amountSats) || !Number.isSafeInteger(payment.feeSats) ||
+          (payment.feeSats as number) < 0 || (payment.feeSats as number) > (payment.amountSats as number))
+        throw new WalletError('The wallet could not verify this payment amount and fee.', 'INVALID_RESPONSE');
+      return { ...payment, debitSats: payment.amountSats,
+        amountSats: (payment.amountSats as number) - (payment.feeSats as number),
+        amountSemantics: 'recipient-amount' };
+    });
+    const headers = new Headers(response.headers);
+    headers.delete('Content-Length'); headers.delete('Content-Encoding');
+    return new Response(JSON.stringify({ ...packet, result: rows }), {
+      status: response.status, statusText: response.statusText, headers,
     });
   };
 }

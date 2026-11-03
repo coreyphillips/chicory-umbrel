@@ -38,6 +38,7 @@ export interface Fling {
  * drag can end in, `openActivity` and `home`, take its `Fling`.
  */
 export interface StageActions {
+  navigate: (name: 'home' | 'activity' | 'send' | 'receive' | 'settings') => void;
   openSend: (prefill?: string) => void;
   openReceive: () => void;
   /**
@@ -307,6 +308,7 @@ export function useStageStore(): StageStore {
       openSettings: () => tap({ type: 'open', scene: { name: 'settings' } }),
       openCreate: restoring =>
         tap({ type: 'overlay', overlay: { name: 'create', restoring } }),
+      navigate: name => tap({ type: 'navigate', name }),
       back: () => tap({ type: 'back' }),
       home: fling => tap({ type: 'home' }, speed(fling)),
       // A screen's own state, not a tap: a payment that starts while a pane

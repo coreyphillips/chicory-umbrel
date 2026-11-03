@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import type { PropsWithChildren } from 'react';
 import { StyleSheet } from 'react-native';
 import Reanimated, {
@@ -61,8 +61,9 @@ export function DetailCard({
   // Read once, as the card mounts: these only ever run at its two ends.
   const [grows] = useState(() => !!from && !!place && !motionReduced());
   const [entering] = useState(() => expandFrom(from, place?.card ?? null));
-  const [exiting] = useState(() =>
+  const exiting = useMemo(() =>
     place ? collapseTo(place.back, place.card) : sceneOut(),
+    [place?.back, place?.card],
   );
   const ground = useSharedValue(grows ? 0 : 1);
   useEffect(() => {

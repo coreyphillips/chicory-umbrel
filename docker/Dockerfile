@@ -24,6 +24,8 @@ WORKDIR /opt/beignet
 RUN echo '{"private":true,"allowScripts":{"better-sqlite3":true}}' > package.json
 RUN npm install --include=optional --omit=dev --no-audit --no-fund "beignet@${BEIGNET_VERSION}"
 RUN BEIGNET_EXPECTED_VERSION="${BEIGNET_VERSION}" node -e "const p = require('beignet/package.json'); if (p.version !== process.env.BEIGNET_EXPECTED_VERSION) throw new Error('Unexpected Beignet version'); const D = require(require.resolve('better-sqlite3', { paths: [require.resolve('beignet')] })); new D(':memory:').prepare('select 1').get()"
+COPY scripts/apply-engine-patches.mjs ./apply-engine-patches.mjs
+RUN node ./apply-engine-patches.mjs /opt/beignet/node_modules/beignet
 
 FROM ${NODE_IMAGE}
 ARG APP_VERSION=dev

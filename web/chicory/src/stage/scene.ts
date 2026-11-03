@@ -91,6 +91,7 @@ type Unkeyed<T> = T extends unknown ? Omit<T, 'key'> : never;
 
 export type StageAction =
   | { type: 'open'; scene: Unkeyed<Scene> }
+  | { type: 'navigate'; name: 'home' | 'activity' | 'send' | 'receive' | 'settings' }
   | { type: 'back' }
   | { type: 'home' }
   | { type: 'reset' }
@@ -211,6 +212,11 @@ function stackUnder(state: StageState, name: SceneName): Scene[] {
 }
 
 function openScene(state: StageState, request: Unkeyed<Scene>): StageState {
+  if (request.name === 'detail' && state.scene.name === 'detail' && !state.busy && !state.overlay) {
+    if (request.item.id === state.scene.item.id) return state;
+    const key = state.key + 1;
+    return settle(state, { scene: { ...request, key }, key });
+  }
   if (!canOpen(state, request.name)) return state;
   const key = state.key + 1;
   return settle(state, {
@@ -259,6 +265,14 @@ export function stageReducer(
   action: StageAction,
 ): StageState {
   switch (action.type) {
+    case 'navigate': {
+      if (state.busy || state.overlay || state.scene.name === action.name) return state;
+      const home = settle(state, { scene: base(state), stack: [], overlay: null });
+      if (action.name === 'home') return home;
+      return openScene(home, action.name === 'send'
+        ? { name: 'send', prefill: '' }
+        : { name: action.name });
+    }
     case 'open':
       return openScene(state, action.scene);
     case 'back':

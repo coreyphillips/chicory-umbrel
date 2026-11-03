@@ -216,3 +216,41 @@ test('unknown payment outcomes preserve the consumed review and payment lock', a
   await assert.rejects(client.prepareSend({ request: INVOICE }), { code: 'ALREADY_SUBMITTED' });
   assert.equal(payments, 1);
 });
+
+test('explicit completed debit semantics project recipient amount while retaining the total debit', async () => {
+  const rows = [
+    { paymentHash: HASH, direction: 'OUTGOING', status: 'COMPLETED', amountSats: 12002, feeSats: 2, amountSemantics: 'total-debit-including-fee' },
+    { paymentHash: 'zero-fee', direction: 'OUTGOING', status: 'COMPLETED', amountSats: 1000, feeSats: 0, amountSemantics: 'total-debit-including-fee' },
+    // A real 1000-sat send paid 1001 msat. Both debit and fee round up,
+    // preserving the exact integer recipient despite balance remainders.
+    { paymentHash: 'fractional-fee', direction: 'OUTGOING', status: 'COMPLETED', amountSats: 1002, feeSats: 2, route: { totalFeeMsat: 1001 }, amountSemantics: 'total-debit-including-fee' },
+  ];
+  const transport = createSameOriginWalletFetch(async () => response(rows));
+  const packet = await transport('http://127.0.0.1/wallets/wallet-1/api/payments').then(result => result.json());
+  assert.equal(packet.result[0].amountSats, 12000);
+  assert.equal(packet.result[0].debitSats, 12002);
+  assert.equal(packet.result[0].feeSats, 2);
+  assert.equal(packet.result[1].amountSats, 1000);
+  assert.equal(packet.result[2].amountSats, 1000);
+  assert.equal(packet.result[2].debitSats, 1002);
+  assert.equal(packet.result[2].feeSats, 2);
+});
+
+test('unmarked, incoming, pending, failed, unknown fee and pay-all amounts are never guessed', async () => {
+  const base = { direction: 'OUTGOING', status: 'COMPLETED', amountSats: 1002, feeSats: 2, amountSemantics: 'total-debit-including-fee' };
+  const rows = [
+    { ...base, amountSemantics: undefined }, { ...base, direction: 'INCOMING' },
+    { ...base, status: 'PENDING' }, { ...base, status: 'FAILED' },
+    { ...base, feeSats: undefined }, { ...base, payAll: { deliveredMsat: '1000000' } },
+  ];
+  const transport = createSameOriginWalletFetch(async () => response(rows));
+  const packet = await transport('http://127.0.0.1/wallets/wallet-1/api/payments').then(result => result.json());
+  assert.deepEqual(packet.result, JSON.parse(JSON.stringify(rows)));
+});
+
+test('contradictory explicit debit and fee fields fail rather than inventing a recipient amount', async () => {
+  const transport = createSameOriginWalletFetch(async () => response([
+    { direction: 'OUTGOING', status: 'COMPLETED', amountSats: 1, feeSats: 2, amountSemantics: 'total-debit-including-fee' },
+  ]));
+  await assert.rejects(transport('http://127.0.0.1/wallets/wallet-1/api/payments'), { code: 'INVALID_RESPONSE' });
+});

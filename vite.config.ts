@@ -1,11 +1,13 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { fileURLToPath, URL } from 'node:url';
+import { chicoryMotion } from './web/platform/motion.vite';
+import { chicorySvg } from './web/platform/svg.vite';
 
 const platform = (file: string) => fileURLToPath(new URL(`./web/platform/${file}`, import.meta.url));
 
 export default defineConfig({
-  plugins: [react({ babel: { plugins: ['react-native-worklets/plugin'] } })],
+  plugins: [chicoryMotion(), chicorySvg(), react({ babel: { plugins: ['react-native-worklets/plugin'] } })],
   resolve: {
     alias: [
       { find: /^react-native$/, replacement: 'react-native-web' },
@@ -26,8 +28,8 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 5173,
     proxy: {
-      '/api': 'http://127.0.0.1:3000',
-      '/wallets': 'http://127.0.0.1:3000',
+      '/api': process.env.CHICORY_MANAGER_URL || 'http://127.0.0.1:3000',
+      '/wallets': process.env.CHICORY_MANAGER_URL || 'http://127.0.0.1:3000',
     },
   },
   build: { outDir: 'dist', sourcemap: false },
