@@ -1,0 +1,13 @@
+html, body, #root { width: 100%; height: 100%; margin: 0; }
+html { color-scheme: dark; background: #17110e; }
+body { overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+#root { display: flex; flex-direction: column; align-items: center; }
+.wallet-frame { display: flex; flex: 1; width: 100%; max-width: 520px; min-height: 0; position: relative; isolation: isolate; overflow: hidden; }
+.wallet-frame > div { flex: 1; min-width: 0; }
+.demo-banner { flex-shrink: 0; box-sizing: border-box; text-align: center; padding: 7px 12px; width: 100%; color: #d8d2bf; background: #2a231e; font-size: 12px; letter-spacing: .03em; }
+.startup-error { max-width: 420px; margin: auto; padding: 24px; color: #f4e9d8; }
+.startup-error h1 { font-size: 22px; }
+.startup-error p { line-height: 1.5; overflow-wrap: anywhere; }
+.startup-error button { padding: 12px 18px; border: 1px solid #8a84bb; border-radius: 20px; background: #8a84bb; color: #17110e; font: inherit; cursor: pointer; }
+button, input, textarea { font: inherit; }
+@media (min-width: 700px) { .wallet-frame { border-left: 1px solid #332820; border-right: 1px solid #332820; } }
