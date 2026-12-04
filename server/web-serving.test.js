@@ -50,6 +50,15 @@ test('the manager serves the selected browser build and keeps missing API routes
     assert.equal(response.status, 200);
     assert.match(await response.text(), /Chicory test build/);
   }
+  const phones = origin + '/api/wallets/missing/phones';
+  assert.equal((await fetch(phones)).status, 403);
+  assert.equal((await fetch(phones, { headers: { 'X-Chicory-Pairing': '1' } })).status, 404);
+  assert.equal((await fetch(phones + '/invite', { method: 'POST', headers: {
+    'X-Chicory-Pairing': '1', 'Content-Type': 'application/json', Origin: 'https://other.invalid',
+  }, body: '{}' })).status, 403);
+  assert.equal((await fetch(phones + '/invite', { method: 'POST', headers: {
+    'X-Chicory-Pairing': '1', Origin: origin, 'Content-Type': 'text/plain',
+  }, body: '{}' })).status, 403);
   const asset = await fetch(origin + '/app.js');
   assert.equal(asset.status, 200);
   assert.match(await asset.text(), /window.chicory/);
@@ -60,5 +69,22 @@ test('the manager serves the selected browser build and keeps missing API routes
     const response = await fetch(origin + pathname);
     assert.equal(response.status, 404);
     assert.doesNotMatch(await response.text(), /Chicory test build/);
+  }
+});
+
+test('the strict pairing guard keeps its source restriction even when the legacy manager override is on', async () => {
+  const { createAccessGuard } = require('./access-control');
+  const saved = process.env.BEIGNET_TRUST_ALL;
+  process.env.BEIGNET_TRUST_ALL = '1';
+  try {
+    const restricted = createAccessGuard({ allowTrustAll: false, lookup: async () => [], gateways: () => new Set() });
+    await restricted.ready;
+    const status = await new Promise(resolve => restricted.strict(
+      { method: 'GET', url: '/api/wallets/w/phones', socket: { remoteAddress: '192.0.2.15' } },
+      { status(code) { return { json() { resolve(code); } }; } }, () => resolve(200)));
+    assert.equal(status, 403);
+  } finally {
+    if (saved === undefined) delete process.env.BEIGNET_TRUST_ALL;
+    else process.env.BEIGNET_TRUST_ALL = saved;
   }
 });

@@ -34,6 +34,9 @@ COPY --from=server /app/server/node_modules ./server/node_modules
 COPY server ./server
 COPY --from=engine /opt/beignet /opt/beignet
 COPY --from=web /app/dist ./dist
+COPY --from=web /app/package.json ./package.json
+COPY --from=web /app/node_modules/@beignet/wallet-core ./node_modules/@beignet/wallet-core
+COPY --from=web /app/web/platform/walletClient.ts ./web/platform/walletClient.ts
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
 EXPOSE 3000

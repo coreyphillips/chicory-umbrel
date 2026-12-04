@@ -48,3 +48,18 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid #8fa5e4; outlin
 .host-receipt-notice[data-active="false"] { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .host-receipt-notice[data-active="true"] { display: flex; align-items: center; flex: none; gap: 10px; padding: 0 12px 0 16px; background: #20271e; color: #b5deb6; font-size: 14px; }
 .host-receipt-notice button { display: grid; place-items: center; margin-left: auto; width: 44px; height: 44px; color: inherit; background: transparent; border: 0; cursor: pointer; }
+
+.paired-phones { flex: none; padding: 0 16px 8px; background: #15110f; color: #f3ecdf; }
+.paired-phones button { border: 1px solid #544b44; border-radius: 12px; cursor: pointer; background: #28272a; color: #f3ecdf; padding: 9px 12px; }
+.paired-phones button:disabled { opacity: .55; cursor: wait; }
+.paired-phones .paired-phones-open { color: #a9baee; font-size: 14px; }
+.paired-phones dialog { box-sizing: border-box; width: min(28rem, calc(100% - 2rem)); max-height: 85vh; overflow-y: auto; border: 1px solid #544b44; border-radius: 18px; padding: 20px; color: #f3ecdf; background: #1c1714; }
+.paired-phones dialog::backdrop { background: rgb(0 0 0 / .7); }
+.paired-phones header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.paired-phones h2, .paired-phones h3 { margin: 0; }
+.paired-phones section { border-top: 1px solid #443a34; margin-top: 16px; padding-top: 16px; }
+.paired-phones p { color: #c3b7a9; line-height: 1.5; }
+.paired-phones img { display: block; width: min(100%, 320px); height: auto; margin: auto; }
+.paired-phones-code { font-size: 28px; font-variant-numeric: tabular-nums; letter-spacing: .18em; }
+.paired-phones label { display: flex; align-items: center; gap: 8px; margin: 16px 0; }
+.paired-phones input { width: 18px; height: 18px; accent-color: #a9baee; }

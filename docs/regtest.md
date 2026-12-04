@@ -226,3 +226,56 @@ again and asking for a review showed “Already paid.” The browser recorded on
 payment POST across the whole test.
 
 [Compact receipt alert captured on regtest](screenshots/browser-regtest-receipt-alert.png)
+
+## Phone pairing and incoming payment push
+
+The phone test uses two funded regtest wallets from the payment harness. It
+opens Settings in Chromium, decodes both displayed QR images, compares the
+codes returned over iroh, and approves each phone in the browser. The payer
+has spending permission. The receiver can only view and receive. Each request
+starts a fresh native iroh endpoint, using the same temporary phone identity.
+
+To include encrypted Web Push, run a test recipient on the isolated Compose
+network before starting the packaged manager. From this checkout, use the
+unique Compose project and temporary directory from the initial setup.
+
+```sh
+image="${COMPOSE_PROJECT_NAME}:phones"
+distributor="${COMPOSE_PROJECT_NAME}-distributor"
+manager_container="${COMPOSE_PROJECT_NAME}-manager"
+docker build -f docker/Dockerfile -t "$image" .
+mkdir -m 700 "$run_dir/tls"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=distributor \
+  -addext subjectAltName=DNS:distributor \
+  -keyout "$run_dir/tls/key.pem" -out "$run_dir/tls/cert.pem"
+docker run -d --name "$distributor" --network "${COMPOSE_PROJECT_NAME}_default" \
+  --network-alias distributor -v "$run_dir/tls:/tls:ro" \
+  -v "$PWD/scripts/regtest/phone-distributor.cjs:/test/phone-distributor.cjs:ro" \
+  --entrypoint node "$image" /test/phone-distributor.cjs
+docker run -d --name "$manager_container" --network "${COMPOSE_PROJECT_NAME}_default" \
+  -p 127.0.0.1::3000 --tmpfs /data:rw,size=384m \
+  -v "$run_dir/tls/cert.pem:/test-ca.pem:ro" -e NODE_EXTRA_CA_CERTS=/test-ca.pem \
+  -e DEFAULT_NETWORK=regtest -e DEFAULT_ELECTRUM_HOST=electrs \
+  -e DEFAULT_ELECTRUM_PORT=60401 -e DEFAULT_ELECTRUM_TLS=false \
+  -e CHICORY_CONTROL_LOCAL_ONLY=1 -e CHICORY_UNIFIEDPUSH_ORIGINS=https://distributor:8443 \
+  -e CHICORY_WEBPUSH_SUBJECT=mailto:regtest@example.org "$image"
+export REGTEST_MANAGER_URL="http://$(docker port "$manager_container" 3000)"
+export REGTEST_STATE_FILE="$run_dir/phone-wallets.json"
+node scripts/regtest/payments.ts
+REGTEST_MANAGER_CONTAINER="$manager_container" REGTEST_DISTRIBUTOR_CONTAINER="$distributor" \
+  node scripts/regtest/phone-payments.cjs
+```
+
+The sender pays a 1,000-sat Lightning invoice over iroh and a second submission
+of the consumed review is rejected. While the receiver endpoint and browser
+are closed, the HTTPS recipient checks VAPID authorization, decrypts the
+AES-128-GCM Web Push payload and verifies that it contains only the generic
+receipt type. The test then reconnects the receiver, checks that the payment
+appears once in Activity and revokes both grants. Set `CHICORY_TEST_CHROMIUM`
+to a Chromium executable if the browser installed for Playwright is unavailable.
+After the run, remove the two test containers and then bring down the dedicated
+Compose project as described above.
+
+```sh
+docker rm -f "$manager_container" "$distributor"
+```

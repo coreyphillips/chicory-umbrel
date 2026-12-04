@@ -17,8 +17,10 @@ to a browser, backed by a Beignet wallet running on Umbrel.
   Settings without opening a real wallet or contacting a wallet host.
 - The live client uses the same-origin manager API and Umbrel login session.
   Daemon bearer credentials stay on the server.
-- In Settings, each wallet can enable a receipt alert in the open browser.
-  It appears for settled Lightning receipts and confirmed Bitcoin deposits.
+- Pair Chicory mobile in Settings using the wallet's iroh QR and the matching
+  six-digit code. The phone can view and receive, with a separate spending grant.
+  Android UnifiedPush and iOS APNs deliver optional incoming payment alerts
+  while the phone app is closed. The browser also has a foreground receipt alert.
   [Receipt alerts and native phone delivery](docs/remote-receipts.md)
 - The manager supervises wallet daemons, stores durable wallet data, and serves
   the browser build. Tor and multi-architecture container build support are

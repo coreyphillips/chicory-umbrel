@@ -123,3 +123,45 @@ test('an observed reorg withholds a hidden receipt until reconfirmation and igno
   assert.deepEqual(counts, [1]);
   monitor.stop();
 });
+
+test('a received funding offer alerts once when the actual open or splice locks', () => {
+  const observer = new ReceiptObserver();
+  observer.observe(snap([]));
+  const channel = row({ kind: 'transfer', paymentHash: undefined, txid });
+  const raw = row({ id: 'transaction:' + txid, txid, paymentHash: undefined });
+  const paid = row({ receiveStatus: { method: 'direct-funding', phase: 'completed', fundingTxid: txid,
+    paymentHash: hash, receivedSats: 150, confirmedSats: 150, pendingSats: 0, txids: [] } });
+  const pending = { ...paid, status: 'pending' as const, receiveStatus: {
+    ...paid.receiveStatus!, phase: 'pending' as const, pendingSats: 150, confirmedSats: 0 } };
+  assert.deepEqual(observer.observe(snap([channel, raw, pending])), []);
+  assert.deepEqual(observer.observe(snap([channel, raw, paid])), ['funding:' + txid]);
+  // wallet-core moves the funding into an independent row when the invoice
+  // also settles. Both payments use the same original request.
+  const extra = { ...paid, id: 'funding:' + txid, paymentHash: undefined };
+  const restored = new ReceiptObserver(observer.checkpoint());
+  assert.deepEqual(restored.observe(snap([channel, raw, extra, row()])), ['lightning:' + hash]);
+  assert.deepEqual(restored.observe(snap([extra, channel, raw, row()])), []);
+  const chainFirst = new ReceiptObserver();
+  chainFirst.observe(snap([]));
+  assert.deepEqual(chainFirst.observe(snap([raw])), ['bitcoin:' + txid]);
+  assert.deepEqual(chainFirst.observe(snap([channel, paid])), []);
+  assert.equal(chainFirst.isConfirmed(`bitcoin:${txid}`), true);
+});
+
+test('internal, unavailable, reverted and incomplete channel funding evidence stays silent', () => {
+  const valid = row({ receiveStatus: { method: 'direct-funding', phase: 'completed', fundingTxid: txid,
+    paymentHash: hash, receivedSats: 150, confirmedSats: 150, pendingSats: 0, txids: [] } });
+  const own = row({ kind: 'sent', txid });
+  for (const records of [
+    [own, valid], [row({ kind: 'transfer', txid })], [{ ...valid, receiveStatusUnavailable: true }],
+    [{ ...valid, receiveStatus: { ...valid.receiveStatus!, fundingTxid: '' } }],
+    [{ ...valid, receiveStatus: { ...valid.receiveStatus!, confirmedSats: 0 } }],
+    [{ ...valid, receiveStatus: { ...valid.receiveStatus!, paymentHash: undefined } }],
+    [{ ...valid, status: 'failed' as const }],
+  ]) {
+    const observer = new ReceiptObserver();
+    observer.observe(snap([]));
+    assert.deepEqual(observer.observe(snap(records)), []);
+    assert.equal(observer.isConfirmed(`funding:${txid}`), false);
+  }
+});

@@ -1,0 +1,148 @@
+'use strict';
+
+// Run after payments.ts against the packaged manager with CHICORY_CONTROL_LOCAL_ONLY=1.
+// Each call starts a fresh phone endpoint in the manager's loopback namespace.
+// Only the endpoint identity survives between calls, as on a sleeping phone.
+const fs = require('node:fs');
+const crypto = require('node:crypto');
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const { chromium, expect } = require('@playwright/test');
+const { PNG } = require('pngjs');
+const { BitMatrix, QRCodeReader } = require('@zxing/library');
+
+async function phoneWorker() {
+  if (process.env.DEFAULT_NETWORK !== 'regtest' || process.env.CHICORY_CONTROL_LOCAL_ONLY !== '1') throw Error('Expected isolated regtest');
+  const { Endpoint, RelayMode, EndpointAddr, EndpointId } = require('./server/node_modules/@number0/iroh/index.js');
+  const { key, host, addresses, request } = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+  const b = Endpoint.builder();
+  b.applyMinimal(); b.relayMode(RelayMode.disabled()); b.bindAddr('127.0.0.1:0'); b.bindAddr('[::1]:0');
+  b.secretKey(Array.from(Buffer.from(key, 'hex')));
+  const ep = await b.bind();
+  try {
+    const addr = new EndpointAddr(EndpointId.fromBytes(Array.from(Buffer.from(host, 'hex'))), null, addresses);
+    const conn = await ep.connect(addr, Array.from(Buffer.from('chicory/wallet-control/1')));
+    const stream = await conn.openBi();
+    const body = Buffer.from(JSON.stringify(request));
+    const head = Buffer.alloc(4);
+    head.writeUInt32BE(body.length);
+    await stream.send.writeAll(Array.from(Buffer.concat([head, body]))); await stream.send.finish();
+    const size = Buffer.from(await stream.recv.readExact(4)).readUInt32BE();
+    if (size > 8 * 1024 * 1024) throw Error('Unexpected response size');
+    process.stdout.write(Buffer.from(await stream.recv.readExact(size)));
+    conn.close(0n, []);
+  } finally { await ep.close(); }
+}
+
+async function run() {
+  const { manager, senderId, receiverId } = JSON.parse(fs.readFileSync(process.env.REGTEST_STATE_FILE, 'utf8'));
+  const container = process.env.REGTEST_MANAGER_CONTAINER;
+  assert.match(container || '', /^chicory-[a-z0-9-]+$/);
+  const published = execFileSync('docker', ['port', container, '3000'], { encoding: 'utf8' }).trim();
+  assert.equal(new URL(manager).host, published);
+  assert.equal(new URL(manager).hostname, '127.0.0.1');
+  const config = await (await fetch(manager + '/api/config')).json();
+  assert.equal(config.result.defaultNetwork, 'regtest');
+  const records = (await (await fetch(manager + '/api/wallets')).json()).result;
+  assert.ok(records.every(r => r.network === 'regtest'));
+  assert.match(records.find(r => r.id === senderId).name, /^Chicory regtest spending /);
+  assert.match(records.find(r => r.id === receiverId).name, /^Chicory regtest receiving /);
+  const key = crypto.randomBytes(32).toString('hex');
+  const browser = await chromium.launch(process.env.CHICORY_TEST_CHROMIUM ? { executablePath: process.env.CHICORY_TEST_CHROMIUM } : {});
+  async function pair(walletId, spend) {
+    const page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+    await page.route('**/*', route => new URL(route.request().url()).origin === manager ? route.continue() : route.abort());
+    await page.addInitScript(id => sessionStorage.setItem('chicory:host-selection', JSON.stringify({ walletId: id, locked: false })), walletId);
+    await page.goto(manager);
+    await page.getByRole('navigation', { name: 'Wallet' }).getByRole('button', { name: 'Settings' }).click();
+    await page.getByRole('button', { name: 'Paired phones' }).click();
+    await page.getByRole('button', { name: 'Pair a phone' }).click();
+    const qr = page.getByRole('img', { name: /Scan this invitation/ });
+    await expect(qr).toBeVisible();
+    const png = PNG.sync.read(Buffer.from((await qr.getAttribute('src')).split(',')[1], 'base64'));
+    // The native dialog supplies a square QR raster with four quiet modules.
+    // Sample module centers so fractional CSS or PNG widths do not change the grid.
+    const dark = (x, y) => png.data[4 * (y * png.width + x)] < 128;
+    let edge = 0;
+    while (edge < png.width && !dark(edge, edge)) edge++;
+    assert.ok(edge > 0 && edge < png.width / 4);
+    let finder = 0;
+    while (dark(edge + finder, edge)) finder++;
+    const dimension = 17 + 4 * Math.round(((png.width - 2 * edge) / (finder / 7) - 17) / 4);
+    assert.ok(dimension >= 21 && dimension <= 177);
+    const grid = new BitMatrix(dimension);
+    const center = n => Math.floor((n + 4.5) * png.width / (dimension + 8));
+    for (let y = 0; y < dimension; y++)
+      for (let x = 0; x < dimension; x++) if (dark(center(x), center(y))) grid.set(x, y);
+    const invitation = new URL(new QRCodeReader().getDecoder().decodeBitMatrix(grid).getText()).searchParams;
+    assert.equal(invitation.get('wallet'), walletId);
+    assert.equal(invitation.get('network'), 'regtest');
+    const host = invitation.get('host'), addresses = invitation.getAll('addr');
+    function rpc(fields) {
+      const request = { walletId, network: 'regtest', ...fields };
+      const packet = JSON.parse(execFileSync('docker', ['exec', '-i', container, 'node', '-e',
+        '(' + phoneWorker.toString() + ')().catch(e => { console.error(e.message); process.exitCode = 1; })'],
+      { input: JSON.stringify({ key, host, addresses, request }), encoding: 'utf8', timeout: 60_000 }));
+      if (!packet.ok) throw Object.assign(new Error(packet.error.message), { code: packet.error.code });
+      return packet.result;
+    }
+    const label = 'Regtest phone ' + crypto.randomUUID().slice(0, 8);
+    const claim = rpc({ op: 'claim', invite: invitation.get('invite'), label });
+    assert.match(claim.code, /^\d{6}$/);
+    await expect(page.locator('.paired-phones-code')).toHaveText(claim.code);
+    if (spend) await page.getByRole('checkbox', { name: 'Allow this phone to send payments' }).check();
+    await page.getByRole('button', { name: 'Codes match, approve phone' }).click();
+    await expect(page.locator('.paired-phones section').filter({ has: page.getByRole('heading', { name: label }) })
+      .getByRole('button', { name: 'Revoke access' })).toBeVisible();
+    assert.equal(rpc({ op: 'status' }).permissions.spend, spend);
+    await page.close();
+    return { rpc, wallet: (action, ...args) => rpc({ op: 'wallet', action, args }) };
+  }
+  try {
+    const payer = await pair(senderId, true);
+    const payee = await pair(receiverId, false);
+    const distributor = process.env.REGTEST_DISTRIBUTOR_CONTAINER;
+    let count;
+    if (distributor) {
+      assert.match(distributor, /^chicory-[a-z0-9-]+$/);
+      const read = file => execFileSync('docker', ['exec', distributor, 'cat', file], { encoding: 'utf8' });
+      const subscription = JSON.parse(read('/tmp/phone-subscription.json'));
+      count = () => {
+        const output = execFileSync('docker', ['exec', distributor, 'node', '-e',
+          "const fs = require('fs'); const path = '/tmp/phone-deliveries.jsonl'; if (fs.existsSync(path)) process.stdout.write(fs.readFileSync(path));"],
+        { encoding: 'utf8' }).trim();
+        return output ? output.split('\n').length : 0;
+      };
+      assert.equal(count(), 0, 'Choose a fresh distributor for this run');
+      assert.equal(payee.rpc({ op: 'status' }).notifications.unifiedpush, true);
+      assert.deepEqual(payee.rpc({ op: 'notifications', subscription }), { enabled: true });
+    }
+    const snapshot = payee.wallet('snapshot');
+    assert.equal(snapshot.wallet.id, receiverId);
+    assert.throws(() => payee.wallet('prepareSend', {}), { code: 'SPEND_DISABLED' });
+    const quote = payee.wallet('quoteReceive', { amountSats: 1000, description: 'Remote phone regtest' });
+    const request = payee.wallet('receive', quote);
+    assert.match(request.bolt11, /^lnbcrt/);
+    const review = payer.wallet('prepareSend', { request: request.bolt11 });
+    assert.equal(review.amountSats, 1000);
+    const result = payer.wallet('send', review);
+    assert.equal(result.paymentHash, request.paymentHash);
+    assert.throws(() => payer.wallet('send', review), { code: 'INVALID_REVIEW' });
+    if (count) {
+      // The payee endpoint last ran during invoice creation. No receiver RPC
+      // or browser is active until the distributor confirms decryption.
+      await expect.poll(count, { timeout: 75_000 }).toBe(1);
+      console.log('PASS encrypted Web Push reached the isolated HTTPS distributor while the receiving phone endpoint was closed');
+    }
+    await expect.poll(() => payee.wallet('getReceiveStatus', request).phase, { timeout: 60_000 }).toBe('completed');
+    const receipts = payee.wallet('snapshot').activity.filter(a => a.paymentHash === request.paymentHash && a.kind === 'received');
+    assert.equal(receipts.length, 1);
+    assert.equal(receipts[0].amountSats, 1000);
+    for (const phone of [payer, payee]) {
+      assert.deepEqual(phone.rpc({ op: 'forget' }), { revoked: true });
+      assert.throws(() => phone.wallet('snapshot'), { code: 'DEVICE_NOT_PAIRED' });
+    }
+    console.log('PASS browser QR scan, owner approval, restricted spending, 1000-sat iroh Lightning payment, receipt after reconnect and revocation');
+  } finally { await browser.close(); }
+}
+run().catch(error => { console.error(error); process.exitCode = 1; });

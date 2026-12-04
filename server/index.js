@@ -7,6 +7,7 @@ const { config, SUPPORTED_NETWORKS, ELECTRUM_PRESETS, PUBLIC_ELECTRUM_SERVERS } 
 const { WalletManager } = require('./wallet-manager');
 const { createAccessGuard } = require('./access-control');
 const { releaseUpstreamOnClose } = require('./proxy-release');
+const { mountPhoneControl } = require('./phone-control');
 const { mountBrowserWalletApi } = require('./browser-wallet');
 const { createTransactionsRoute } = require('./dropped-transactions');
 
@@ -148,6 +149,10 @@ async function main() {
 	// the general parser below leaves an already-parsed body alone.
 	app.use('/api/backup', express.json({ limit: '32mb' }));
 	app.use(express.json({ limit: '1mb' }));
+	const phones = mountPhoneControl(app, {
+		manager, dataDir: config.dataDir, origin: () => 'http://127.0.0.1:' + server.address().port,
+		strictGuard: accessGuard.strict === accessGuard ? createAccessGuard({ allowTrustAll: false }).strict : accessGuard.strict
+	});
 
 	// --- Management API ---
 	const api = express.Router();
@@ -585,11 +590,13 @@ async function main() {
 	});
 
 	const server = app.listen(config.port, config.bindHost, () => {
+		void phones.resume().catch(() => console.error('Paired phones could not reconnect to the iroh listener.'));
 		console.log(`chicory manager listening on :${server.address().port} (data dir ${config.dataDir})`);
 	});
 
 	const shutdown = async () => {
 		console.log('shutting down; stopping wallet daemons...');
+		await phones.close();
 		await manager.shutdown();
 		server.close(() => process.exit(0));
 		setTimeout(() => process.exit(0), 12000);
