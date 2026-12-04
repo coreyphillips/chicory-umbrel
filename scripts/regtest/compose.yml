@@ -18,7 +18,7 @@ services:
     volumes:
       - bitcoin:/data
     ports:
-      - "127.0.0.1:29443:18443"
+      - "127.0.0.1:${REGTEST_BITCOIN_PORT:-29443}:18443"
     healthcheck:
       test: ["CMD", "bitcoin-cli", "-datadir=/data", "-regtest", "getblockchaininfo"]
       interval: 2s
@@ -42,7 +42,7 @@ services:
       - bitcoin:/bitcoin:ro
       - electrs:/db
     ports:
-      - "127.0.0.1:62401:60401"
+      - "127.0.0.1:${REGTEST_ELECTRUM_PORT:-62401}:60401"
     depends_on:
       bitcoin:
         condition: service_healthy

@@ -2,32 +2,33 @@
 
 The payment harness uses the real `UmbrelWalletClient`, this repository's
 manager, Bitcoin Core 31 and Electrs. It creates independent regtest wallets
-and uses mined test coins. It never uses an existing wallet manager or changes
-an existing Docker stack.
+and uses mined test coins. Run the following steps in the same shell, from a
+dedicated checkout.
 
 ## Start the isolated chain
 
 ```sh
-docker compose -f scripts/regtest/compose.yml up -d
-docker exec chicory-browser-regtest-bitcoin-1 bitcoin-cli -datadir=/data -regtest createwallet chicory-test
-docker exec chicory-browser-regtest-bitcoin-1 bitcoin-cli -datadir=/data -regtest -rpcwallet=chicory-test -generate 101
+run_dir=$(mktemp -d)
+export COMPOSE_PROJECT_NAME="chicory-regtest-$(node -p 'crypto.randomUUID()')"
+REGTEST_BITCOIN_PORT=0 REGTEST_ELECTRUM_PORT=0 docker compose -f scripts/regtest/compose.yml up -d
+export REGTEST_BITCOIN_CONTAINER=$(docker compose -f scripts/regtest/compose.yml ps -q bitcoin)
+export REGTEST_ELECTRUM_PORT=$(docker compose -f scripts/regtest/compose.yml port electrs 60401 | cut -d: -f2)
+docker exec "$REGTEST_BITCOIN_CONTAINER" bitcoin-cli -datadir=/data -regtest createwallet chicory-test
+docker exec "$REGTEST_BITCOIN_CONTAINER" bitcoin-cli -datadir=/data -regtest -rpcwallet=chicory-test -generate 101
 ```
 
-The stack has its own network and named volumes. Bitcoin RPC binds to
-`127.0.0.1:29443`, and Electrum binds to `127.0.0.1:62401`. The Electrs process
-runs as root inside this disposable test container so its new named volume is
-writable. This is test infrastructure, separate from the app container.
+The unique Compose project creates its own network and volumes. Docker assigns
+both published services free loopback ports.
 
 ## Prepare the host engine
 
-The production image installs Beignet 0.36.1 and applies the project-owned
+The production image uses the Beignet 0.46.2 engine from the pinned Beignet Umbrel image and applies the project-owned
 fresh-address patch during its engine stage. For local development, install
 the engine in a separate directory rather than patching a source checkout:
 
 ```sh
-mkdir -p /tmp/chicory-regtest-engine
-npm install --prefix /tmp/chicory-regtest-engine beignet@0.36.1
-node scripts/apply-engine-patches.mjs /tmp/chicory-regtest-engine/node_modules/beignet
+npm install --prefix "$run_dir/engine" beignet@0.46.2
+node scripts/apply-engine-patches.mjs "$run_dir/engine/node_modules/beignet"
 ```
 
 The patch checks the exact package version and compiled method shapes before
@@ -40,22 +41,31 @@ acknowledging the address. It respects the wallet's unused-address gap limit.
 ## Start the test manager
 
 ```sh
+npm ci
 npm --prefix server ci
-DATA_DIR=/tmp/chicory-regtest-wallets \
-BEIGNET_BIN=/tmp/chicory-regtest-engine/node_modules/beignet/dist/cli/cli.js \
-PORT=3920 DEFAULT_NETWORK=regtest \
-DEFAULT_ELECTRUM_HOST=127.0.0.1 DEFAULT_ELECTRUM_PORT=62401 \
-DEFAULT_ELECTRUM_TLS=false CHILD_PORT_BASE=3921 CHILD_PORT_MAX=3970 \
-node server/index.js
+lsof -nP -iTCP:31644-31658 -iTCP:37644-37658 -sTCP:LISTEN
 ```
 
-Use a new dedicated data directory. Lightning listens at the allocated daemon
-port plus 6000. The manager and daemon data stay outside this checkout.
+Choose unused ranges for this run. If the port check prints a listener, select
+a different child range and check it and its corresponding Lightning range
+(child port plus 6000). Then start the manager with that allocation.
+
+```sh
+DATA_DIR="$run_dir/wallets" \
+BEIGNET_BIN="$run_dir/engine/node_modules/beignet/dist/cli/cli.js" \
+BIND_HOST=127.0.0.1 PORT=0 DEFAULT_NETWORK=regtest \
+DEFAULT_ELECTRUM_HOST=127.0.0.1 DEFAULT_ELECTRUM_PORT="$REGTEST_ELECTRUM_PORT" \
+DEFAULT_ELECTRUM_TLS=false CHILD_PORT_BASE=31644 CHILD_PORT_MAX=31658 \
+node server/index.js >"$run_dir/manager.log" 2>&1 &
+manager_pid=$!
+```
 
 ## Run the flows
 
 ```sh
-node scripts/regtest/payments.ts
+manager_port=$(sed -n 's/^chicory manager listening on :\([0-9]*\) .*/\1/p' "$run_dir/manager.log")
+REGTEST_MANAGER_URL="http://127.0.0.1:${manager_port:?Wait for the manager to listen}" \
+REGTEST_STATE_FILE="$run_dir/evidence.json" node scripts/regtest/payments.ts
 ```
 
 Before any wallet is created, the harness verifies the exact regtest genesis
@@ -71,8 +81,9 @@ The harness covers:
 - Two unused unified requests with different Bitcoin addresses, then paying
   both after a wallet restart to prove both remain watched.
 - Exact Bitcoin request outputs before and after confirmation.
-- Lightning receive quote, invoice creation, payment review, send, settlement
-  and matching received Activity.
+- Lightning receive quote, invoice creation, payment review and a real
+  submission whose HTTP success response is discarded. A fresh client
+  reconstructs the settled amount and fee, with one debit and one receipt.
 - Refusal of an already consumed review, insufficient funds and expired review.
 - On-chain send review, actual mempool output and fee, confirmation and Activity.
 - Restored Lightning payment amount and fee after stopping and reopening a
@@ -80,10 +91,33 @@ The harness covers:
 
 The final state file contains public test wallet IDs, their primary URI and
 verification results. It contains no recovery phrases or daemon credentials.
-Wallets remain running for browser verification. Stop this manager with
-Ctrl+C when finished, then stop only this chain with:
+
+### Repeat against the packaged app
+
+With this run's disposable chain still running, the same checks can exercise
+the Linux image. The packaged manager gets its own empty temporary data volume
+and reaches Electrs by service name. Only its web port is published on loopback.
 
 ```sh
+docker build -f docker/Dockerfile -t "$COMPOSE_PROJECT_NAME:app" .
+app_container=$(docker run -d --init --network "${COMPOSE_PROJECT_NAME}_default" \
+  -p 127.0.0.1::3000 --tmpfs /data:rw,size=384m --env DEFAULT_NETWORK=regtest \
+  --env DEFAULT_ELECTRUM_HOST=electrs --env DEFAULT_ELECTRUM_PORT=60401 \
+  --env DEFAULT_ELECTRUM_TLS=false "$COMPOSE_PROJECT_NAME:app")
+REGTEST_MANAGER_URL="http://$(docker port "$app_container" 3000)" \
+REGTEST_STATE_FILE="$run_dir/packaged-evidence.json" node scripts/regtest/payments.ts
+docker stop "$app_container"
+docker rm "$app_container"
+```
+
+### Stop the test services
+
+Wallets remain running for browser verification. In the shell that started
+them, shut down this manager and its dedicated chain when finished.
+
+```sh
+kill -TERM "$manager_pid"
+wait "$manager_pid"
 docker compose -f scripts/regtest/compose.yml down
 ```
 
@@ -104,13 +138,40 @@ request's amount is checked against its owned invoice and URI. Receipt lookup
 sums only the exact address outputs of transactions whose IDs match their raw
 bytes.
 
-Beignet 0.36.1 reports completed outgoing payment amounts as total debit with
+Beignet 0.46.2 reports completed outgoing payment amounts as total debit with
 fees included. The manager names that specific version's semantics explicitly.
 The browser adapter projects a recipient amount only for those explicitly
 marked completed records with known fees, preserving the original debit and
 fee. Incoming, pending, failed, unmarked and pay-all records are unchanged.
 
-## Verified browser evidence
+## Hosted client results on December 4, 2026
+
+The 13 checks ran against Beignet 0.46.2, the Chicory manager, the mobile
+wallet-core patch, Bitcoin Core 31 and Electrs 0.10.10. For a 12,000-sat
+Lightning invoice the harness discarded the host response after one payment
+POST. The sender immediately showed an uncertain result. A fresh client
+found one completed debit and the recipient found one completed receipt.
+The 2-sat fee was within the 12-sat review limit. The original review and a
+new review both refused a repeat. Restarting the sender's daemon preserved the
+payment ID, amount, fee, and completed status. The payment hash was
+`db7d172b6474845a9ae2d19ba4ed8c289e279a5cab5e94e6b4d09845157155b9`.
+
+Two distinct receive addresses stayed watched across a receiver restart.
+A separate 10,000-sat on-chain payout confirmed with the reviewed 362-sat
+fee and transaction ID
+`9ebd6a2b99ffbc409a085b36bba2bf8eb6bdd338cffd9e1f9965bdf509ec12d3`.
+
+The same 13 checks passed on a fresh four-wallet instance of the final
+`linux/arm64` Chicory image, ID
+`sha256:29e0912ac4f97132f0b2b84bc5f29ece49fa16cecaa862dde5dc1dad54185ead`,
+using the digest-pinned Beignet Umbrel 0.44.2 engine layer. Its interrupted
+12,000-sat payment settled exactly once with
+a 2-sat fee, hash
+`e40b840ac33eb253e74033ed57420df8f1373682645e1f9f9bc9548fe7e365b7`.
+Its 10,000-sat payout confirmed at the reviewed 362-sat fee, transaction
+`758eee5a2dff80894db549045096ed3db3c59b30f7329018db29cfb89f8cbbbc`.
+
+## Historical browser evidence from the prototype
 
 The desktop browser also selected a funded regtest wallet and sent a real
 1000-sat Lightning invoice. Review showed a maximum 12-sat fee and an expected
@@ -133,3 +194,88 @@ activity ledger restored both the 12000-sat harness payment and the 1000-sat
 browser payment with their original IDs, completed status and known 2-sat
 fees. This verifies the displayed recipient amounts come from durable daemon
 records after a reload.
+
+## Hosted browser payment and receipt alert
+
+After the funded suite creates its regtest wallets and writes its state file,
+keep that manager running and serve the built app from it. The browser test
+reads the manager URL and wallet IDs from the same file. It checks the manager
+network and the test wallet records before creating an invoice.
+
+```sh
+REGTEST_STATE_FILE=/path/to/the/funded-suite-state.json npm run test:regtest:browser
+```
+
+Install the Playwright Chromium binary with `npx playwright install chromium`
+if needed, or set `CHICORY_TEST_CHROMIUM` to an installed Chromium executable.
+Set `CHICORY_RECEIPT_SCREENSHOT` to save the receiver's screen at the moment
+the new payment is announced.
+
+The December 4 test passed against both the isolated host and the packaged
+Beignet 0.46.2 image. The final image ran against newly provisioned regtest
+wallets and produced the screenshot below. The test used separate browser
+sessions for the 1360-pixel sender
+and 390-pixel receiver. The receiver enabled receipt alerts in Settings and
+returned to Home. A short press left the review open. A deliberate hold sent
+1,000 regtest sats. The test discarded the host's successful HTTP response
+before delivery to the sender. Send showed “Result unknown.” The receiver
+showed “Payment received.” The host recorded one outgoing payment and one
+settled receipt for the invoice. After a full reload, Activity displayed the
+same payment hash, 1,000 sats and the actual 2-sat fee. Entering the invoice
+again and asking for a review showed “Already paid.” The browser recorded one
+payment POST across the whole test.
+
+[Compact receipt alert captured on regtest](screenshots/browser-regtest-receipt-alert.png)
+
+## Phone pairing and incoming payment push
+
+The phone test uses two funded regtest wallets from the payment harness. It
+opens Settings in Chromium, decodes both displayed QR images, compares the
+codes returned over iroh, and approves each phone in the browser. The payer
+has spending permission. The receiver can only view and receive. Each request
+starts a fresh native iroh endpoint, using the same temporary phone identity.
+
+To include encrypted Web Push, run a test recipient on the isolated Compose
+network before starting the packaged manager. From this checkout, use the
+unique Compose project and temporary directory from the initial setup.
+
+```sh
+image="${COMPOSE_PROJECT_NAME}:phones"
+distributor="${COMPOSE_PROJECT_NAME}-distributor"
+manager_container="${COMPOSE_PROJECT_NAME}-manager"
+docker build -f docker/Dockerfile -t "$image" .
+mkdir -m 700 "$run_dir/tls"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=distributor \
+  -addext subjectAltName=DNS:distributor \
+  -keyout "$run_dir/tls/key.pem" -out "$run_dir/tls/cert.pem"
+docker run -d --name "$distributor" --network "${COMPOSE_PROJECT_NAME}_default" \
+  --network-alias distributor -v "$run_dir/tls:/tls:ro" \
+  -v "$PWD/scripts/regtest/phone-distributor.cjs:/test/phone-distributor.cjs:ro" \
+  --entrypoint node "$image" /test/phone-distributor.cjs
+docker run -d --name "$manager_container" --network "${COMPOSE_PROJECT_NAME}_default" \
+  -p 127.0.0.1::3000 --tmpfs /data:rw,size=384m \
+  -v "$run_dir/tls/cert.pem:/test-ca.pem:ro" -e NODE_EXTRA_CA_CERTS=/test-ca.pem \
+  -e DEFAULT_NETWORK=regtest -e DEFAULT_ELECTRUM_HOST=electrs \
+  -e DEFAULT_ELECTRUM_PORT=60401 -e DEFAULT_ELECTRUM_TLS=false \
+  -e CHICORY_CONTROL_LOCAL_ONLY=1 -e CHICORY_UNIFIEDPUSH_ORIGINS=https://distributor:8443 \
+  -e CHICORY_WEBPUSH_SUBJECT=mailto:regtest@example.org "$image"
+export REGTEST_MANAGER_URL="http://$(docker port "$manager_container" 3000)"
+export REGTEST_STATE_FILE="$run_dir/phone-wallets.json"
+node scripts/regtest/payments.ts
+REGTEST_MANAGER_CONTAINER="$manager_container" REGTEST_DISTRIBUTOR_CONTAINER="$distributor" \
+  node scripts/regtest/phone-payments.cjs
+```
+
+The sender pays a 1,000-sat Lightning invoice over iroh and a second submission
+of the consumed review is rejected. While the receiver endpoint and browser
+are closed, the HTTPS recipient checks VAPID authorization, decrypts the
+AES-128-GCM Web Push payload and verifies that it contains only the generic
+receipt type. The test then reconnects the receiver, checks that the payment
+appears once in Activity and revokes both grants. Set `CHICORY_TEST_CHROMIUM`
+to a Chromium executable if the browser installed for Playwright is unavailable.
+After the run, remove the two test containers and then bring down the dedicated
+Compose project as described above.
+
+```sh
+docker rm -f "$manager_container" "$distributor"
+```

@@ -33,6 +33,7 @@ export interface RequestEntryProps {
   /** What a screen reader calls the request, and how the suites find it. */
   accessibilityLabel: string;
   value: string;
+  network?: string;
   /** Called as the request is typed, as a text field reports text. */
   onChangeText?: (text: string) => void;
   /** The request is taken: it shows as a chip rather than as text. */
@@ -74,6 +75,7 @@ export interface RequestEntryProps {
 export function RequestEntry({
   accessibilityLabel,
   value,
+  network,
   onChangeText,
   collapsed,
   onExpand,
@@ -94,7 +96,7 @@ export function RequestEntry({
     settled.current = true;
   }, []);
   if (collapsed && value.trim()) {
-    const rail = requestRail(value);
+    const rail = requestRail(value, network);
     const shown = shortRequest(value);
     return (
       <AnimatedPressable

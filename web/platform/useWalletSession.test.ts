@@ -117,8 +117,8 @@ async function mount(host: Host, others: Host[] = [], override?: SessionDependen
     },
     createDemoClient: () => new DemoWalletClient(),
   };
-  function Harness() {
-    session = useWalletSession({ tab: 'Wallet', onTab() {}, onCloseSheet() {} }, dependencies);
+  function Harness({ paused = false }: { paused?: boolean }) {
+    session = useWalletSession({ paused, tab: 'Wallet', onTab() {}, onCloseSheet() {} }, dependencies);
     return null;
   }
   let root!: ReactTestRenderer;
@@ -126,6 +126,7 @@ async function mount(host: Host, others: Host[] = [], override?: SessionDependen
   roots.add(root);
   return {
     get session() { return session; },
+    async pause() { await act(async () => root.update(React.createElement(Harness, { paused: true }))); },
     async unmount() { await act(async () => root.unmount()); roots.delete(root); },
   };
 }
@@ -195,14 +196,15 @@ test('default creation runs once and pending backup survives a page reload', asy
   assert.equal(reloaded.session.rememberedSession?.backupPending, false);
 });
 
-test('explicit restore opens the picker after stopping the current wallet and never creates', async () => {
+test('opening restore and leaving the picker keep the previous daemon running', async () => {
   const host = new Host();
   const app = await mount(host);
   await act(async () => { await app.session.openWallet({ restore: true }); });
   assert.equal(app.session.walletId, '');
   assert.ok(app.session.client);
   assert.equal(app.session.snapshot, null);
-  assert.ok(host.events.includes('stop:wallet-1'));
+  await act(async () => { await app.session.disconnect(); });
+  assert.equal(host.events.some(item => item.startsWith('stop:')), false);
   assert.equal(host.events.some(item => item === 'create' || item === 'import'), false);
 });
 
@@ -261,7 +263,7 @@ test('a delayed network switch cannot change profile or selection after lock', a
   assert.equal(host.events.includes(`start:${testRecord.id}`), false);
 });
 
-test('lock overtakes creation and stops a known late-created wallet without selecting it', async () => {
+test('an explicit stop during creation targets only the wallet the user was viewing', async () => {
   const records = [record];
   const host = new Host(records);
   const creator = new Host(records);
@@ -276,7 +278,8 @@ test('lock overtakes creation and stops a known late-created wallet without sele
   await act(async () => { created.resolve({ ...newRecord, mnemonic: PHRASE }); await pending; });
   assert.equal(app.session.client, null);
   assert.equal(app.session.walletId, '');
-  assert.ok(creator.events.includes(`stop:${newRecord.id}`));
+  assert.deepEqual(host.events.filter(event => event.startsWith('stop:')), [`stop:${record.id}`]);
+  assert.equal(creator.events.some(event => event.startsWith('stop:')), false);
   assert.equal(sessionStore.getItem('chicory:host-selection')?.includes(newRecord.id), false);
 });
 
@@ -339,6 +342,58 @@ test('Welcome network setup never reopens a saved wallet from a different networ
   assert.equal(app.session.walletId, '');
   assert.ok(app.session.client);
   assert.equal(configured.events.some(item => item.startsWith('start:')), false);
+});
+
+test('switching a wallet with a pending read keeps both daemons running and discards the earlier read', async () => {
+  const host = new Host([record, newRecord]);
+  const app = await mount(host);
+  const delayed = deferred<WalletSnapshot>();
+  host.read = () => delayed.promise;
+  let pending!: Promise<void>;
+  await act(async () => { pending = app.session.refresh(); });
+  host.read = null;
+  await act(async () => { await app.session.selectWallet(newRecord); });
+  await act(async () => { delayed.resolve(snapshot(record, 222)); await pending; });
+  assert.equal(app.session.snapshot?.wallet.id, newRecord.id);
+  assert.equal(app.session.snapshot?.balance.totalSats, 100);
+  assert.equal(host.events.some(event => event.startsWith('stop:')), false);
+  await act(async () => { await app.session.disconnect(); });
+  assert.deepEqual(host.events.filter(event => event.startsWith('stop:')), [`stop:${newRecord.id}`]);
+});
+
+test('switching networks with or without a destination never stops a host daemon', async () => {
+  for (const records of [[record, testRecord], [record]]) {
+    sessionStore.entries.clear();
+    const host = new Host(records);
+    const app = await mount(host);
+    await act(async () => { await app.session.switchNetwork({
+      ...app.session.activeProfile, network: 'regtest', electrum: { host: 'regtest.local', port: 50001, tls: false },
+    }); });
+    assert.equal(app.session.walletId, records.includes(testRecord) ? testRecord.id : '');
+    assert.equal(host.events.some(event => event.startsWith('stop:')), false);
+    await app.unmount();
+  }
+});
+
+test('an explicit stop with a stale client selection leaves both daemons running', async () => {
+  const host = new Host([record, newRecord]);
+  const app = await mount(host);
+  host.selectWallet(newRecord.id);
+  await act(async () => { await app.session.disconnect(); });
+  assert.match(app.session.error, /selected wallet changed/i);
+  assert.equal(app.session.walletId, record.id);
+  assert.equal(host.events.some(event => event.startsWith('stop:')), false);
+});
+
+test('losing the connection or pausing the browser session leaves the selected host daemon running', async () => {
+  const host = new Host();
+  const app = await mount(host);
+  host.read = async () => { throw new Error('Connection lost'); };
+  await act(async () => { await app.session.refresh(); });
+  assert.match(app.session.error, /Connection lost/);
+  await app.pause();
+  assert.equal(app.session.client, null);
+  assert.equal(host.events.some(event => event.startsWith('stop:')), false);
 });
 
 test('explicit demo mode uses only a DemoWalletClient and does not overwrite host selection', async () => {

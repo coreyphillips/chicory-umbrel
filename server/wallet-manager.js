@@ -13,6 +13,7 @@ const { Settings } = require('./settings');
 const { TorControl, pickLocalIp } = require('./tor-control');
 const { probeSocksConnect } = require('./socks-probe');
 const { TorHealth } = require('./tor-health');
+const { EventEmitter } = require('node:events');
 const { subscribeToEvents } = require('./node-events');
 const { ChannelEventLog } = require('./channel-events');
 const { DirectFundingFallbackLog } = require('./direct-funding-fallbacks');
@@ -151,6 +152,7 @@ class WalletManager {
 			defaultElectrum: config.defaultElectrum.host ? { ...config.defaultElectrum } : null
 		});
 		this.runtime = new Map();
+		this.receiptEvents = new EventEmitter();
 		// Per-wallet durable channel history (see channel-events.js). Keyed
 		// separately from runtime state so it is readable while a wallet is
 		// stopped and survives runtime resets.
@@ -1703,6 +1705,8 @@ class WalletManager {
 			log: (m) => this._log(id, m),
 			onConnect: () => this._fforReturn(id, { concurrentOnly: true }),
 			onEvent: (name, data) => {
+				if (['payment:received', 'invoice:settled', 'transaction:confirmed', 'transaction:received'].includes(name))
+					this.receiptEvents.emit('change', id);
 				if (name === 'peer:connect') {
 					void this._fforReturn(id, { concurrentOnly: true, peer: data?.pubkey }).catch(err => this._log(id, `Receipt refresh failed: ${err.message}`));
 				}

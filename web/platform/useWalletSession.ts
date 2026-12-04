@@ -94,7 +94,6 @@ export function useWalletSession(
   const generation = useRef(0);
   const action = useRef<Action | null>(null);
   const reading = useRef<object | null>(null);
-  const locks = useRef(0);
 
   const setProfile = useCallback((value: NetworkProfile) => {
     profile.current = value; setActiveProfile(value);
@@ -126,11 +125,8 @@ export function useWalletSession(
     adapter: WalletClientInterface, wallet: WalletRecord, backup: boolean, token: Action,
   ) => {
     if (!valid(token, adapter)) return;
-    const previous = selectedId.current;
-    if (previous && previous !== wallet.id && adapter instanceof UmbrelWalletClient) {
-      await adapter.stopWallet();
-      if (!valid(token, adapter)) return;
-    }
+    // selectWallet invalidates any reviews and reads for the previous selection.
+    // Independently supervised host daemons keep receiving for other clients.
     adapter.selectWallet(wallet.id);
     selectedId.current = wallet.id; setWalletId(wallet.id); setSnapshot(null);
     setWallets(old => [...old.filter(item => item.id !== wallet.id), wallet]);
@@ -153,26 +149,17 @@ export function useWalletSession(
       if (current.current !== exposed || !mounted.current)
         throw new WalletError('Reopen the wallet before creating one.', 'WALLET_CHANGED');
       const token = begin();
-      const lockAt = locks.current;
       setSelecting(true); setError('');
       // Creation gets its own client. Its automatic core selection cannot
       // change the displayed wallet or invalidate a newer session's requests.
       const creator = makeRaw();
       try {
-        if (selectedId.current && raw instanceof UmbrelWalletClient) {
-          await raw.stopWallet();
-          if (!valid(token, exposed)) throw new WalletError('The selected wallet changed.', 'WALLET_CHANGED');
-        }
         const created = await creator.createWallet(input);
         if (!demoMode.current && input?.mnemonic === undefined) {
           try { localStorage.setItem(BACKUP + created.id, 'true'); }
           catch { /* The current session still requires acknowledgement. */ }
         }
         if (!valid(token, exposed)) {
-          // A lock can overtake a create. Stop a known late-created daemon.
-          // A tab closing alone leaves the daemon running, like any other tab.
-          if (locks.current !== lockAt && creator instanceof UmbrelWalletClient)
-            await creator.stopWallet().catch(() => {});
           throw new WalletError('The selected wallet changed. Reopen the wallet to continue.', 'WALLET_CHANGED');
         }
         const { mnemonic: _phrase, warnings: _warnings, ...record } = created;
@@ -218,10 +205,6 @@ export function useWalletSession(
     try {
       if (configured) validateProfile(configured, true);
       const adapter = current.current ?? wrapClient(makeRaw());
-      if (restoring && selectedId.current && adapter instanceof UmbrelWalletClient) {
-        await adapter.stopWallet();
-        if (!valid(token)) return;
-      }
       const [config, records, preferences] = await Promise.all([
         adapter.getConfig(), adapter.listWallets(), loadNetworkPreferences(),
       ]);
@@ -339,10 +322,6 @@ export function useWalletSession(
       if (!valid(token, adapter)) return;
       const selected = records.find(item => item.id === selectedId.current && item.network === next.network) ??
         records.find(item => item.network === next.network);
-      if (!selected && selectedId.current && adapter instanceof UmbrelWalletClient) {
-        await adapter.stopWallet();
-        if (!valid(token, adapter)) return;
-      }
       preferences.selectedNetwork = next.network;
       preferences.profiles[next.network] = next;
       await saveNetworkPreferences(preferences);
@@ -358,18 +337,21 @@ export function useWalletSession(
     finally { finish(token); }
   }, [activate, begin, finish, setProfile, valid]);
 
-  const disconnect = useCallback(async () => {
-    // Lock can overtake a slow connection, create, read or network switch.
+  const leave = useCallback(async (stopSelected: boolean) => {
+    // A stop or local lock can overtake a slow connection, create, read or switch.
     const token = begin(true);
-    locks.current++;
     const adapter = current.current;
     const id = selectedId.current;
     setClosing(true);
     try {
       if (!adapter) return;
-      if (adapter instanceof UmbrelWalletClient && adapter.connection.walletId) await adapter.stopWallet();
+      if (stopSelected && id && adapter instanceof UmbrelWalletClient) {
+        if (adapter.connection.walletId !== id)
+          throw new WalletError('The selected wallet changed. Reopen it before stopping it.', 'WALLET_CHANGED');
+        await adapter.stopWallet();
+      }
       if (!valid(token, adapter)) return;
-      if (!demoMode.current) remember(id, true);
+      if (stopSelected && !demoMode.current) remember(id, true);
       current.current = null; setClient(null); selectedId.current = ''; setWalletId(''); setSnapshot(null);
       setRememberedSession(old => old ? { ...old, locked: true } : null);
       callbacks.current.onCloseSheet(); setError('');
@@ -379,6 +361,7 @@ export function useWalletSession(
       if (valid(token, adapter ?? undefined)) setError(errorMessage(cause));
     } finally { finish(token); }
   }, [begin, finish, valid]);
+  const disconnect = useCallback(() => leave(true), [leave]);
   const acknowledgeBackup = useCallback(() => {
     const id = selectedId.current;
     if (!id) return;
@@ -412,9 +395,9 @@ export function useWalletSession(
     };
   }, []);
   useEffect(() => {
-    if (view.paused) void disconnect();
+    if (view.paused) void leave(false);
     else void connect(undefined, {}, true).catch(() => {});
-  }, [view.paused, connect, disconnect]);
+  }, [view.paused, connect, leave]);
 
   return {
     client, wallets, walletId, snapshot, activeProfile, rememberedSession, deviceHint,

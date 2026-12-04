@@ -55,9 +55,10 @@ async function electrum(method: string, params: unknown[]) {
     });
   });
 }
-const client = (id?: string, now?: () => number) => createHostWalletClient({
+const hostFetch: typeof fetch = (input, init) => fetch(new URL(String(input), manager), init);
+const client = (id?: string, now?: () => number, request = hostFetch) => createHostWalletClient({
   ...(id ? { walletId: id } : {}), now,
-  fetch: (input, init) => fetch(new URL(String(input), manager), init),
+  fetch: request,
 });
 async function fund(id: string, sats: number, confirmed = true) {
   const { address } = await wallet(id, '/address/new', {});
@@ -74,8 +75,15 @@ async function ready(id: string) {
 }
 
 assert.equal(new URL(manager).hostname, '127.0.0.1', 'Only the isolated loopback manager is accepted.');
-const config = await api('/config');
+const config = await until('regtest manager startup', () => api('/config'), Boolean, 30000);
 assert.equal(config.defaultNetwork, 'regtest');
+// The native manager reaches the published port; the packaged manager uses
+// the Electrs service on this test project's private network.
+const managerElectrum = config.defaultElectrum;
+assert.ok(managerElectrum?.tls === false && (
+  (managerElectrum.host === '127.0.0.1' && managerElectrum.port === electrumPort) ||
+  (managerElectrum.host === 'electrs' && managerElectrum.port === 60401)
+), 'The manager must use this isolated chain Electrum endpoint.');
 assert.equal(rpc('getblockchaininfo').chain, 'regtest');
 assert.equal(rpc('getblockhash', 0), GENESIS);
 const header = await until('Electrum ready', () => electrum('blockchain.block.header', [0]));
@@ -107,7 +115,7 @@ const receiving = client(receiver.id);
 assert.ok((await spending.listWallets()).some(record => record.id === sender.id));
 pass('real manager wallets selected through UmbrelWalletClient');
 
-const created = await client().createWallet({ name: `Chicory regtest browser-created ${run}`, network: 'regtest', primaryUri, electrum: { host: '127.0.0.1', port: electrumPort, tls: false } });
+const created = await client().createWallet({ name: `Chicory regtest browser-created ${run}`, network: 'regtest', primaryUri, electrum: managerElectrum });
 assert.equal(created.network, 'regtest');
 await ready(created.id);
 pass('shared browser client created and connected a real wallet', { walletId: created.id });
@@ -145,15 +153,41 @@ const quote = await receiving.quoteReceive({ amountSats: 12000, description: 'Ch
 assert.equal(quote.netSats, 12000 - quote.feeSats);
 const receive = await receiving.receive(quote);
 assert.ok(receive.uri);
-const beforeLightning = await spending.snapshot();
-const review = await spending.prepareSend({ request: receive.bolt11 });
+// Discard the first success response at the client transport boundary. The
+// host has already processed the real POST, but its caller never sees a reply.
+let payPosts = 0;
+let lostResponse = false;
+const interrupted = client(sender.id, undefined, async (input, init) => {
+  const isPay = init?.method === 'POST' &&
+    new URL(String(input), manager).pathname === `/wallets/${sender.id}/api/invoice/pay-safe`;
+  if (isPay) payPosts++;
+  const response = await hostFetch(input, init);
+  if (isPay && response.ok && !lostResponse) {
+    await response.arrayBuffer();
+    lostResponse = true;
+    throw new TypeError('Connection closed before payment response delivery');
+  }
+  return response;
+});
+const beforeLightning = await interrupted.snapshot();
+const review = await interrupted.prepareSend({ request: receive.bolt11 });
 assert.equal(review.amountSats, 12000);
-const paid = await spending.send(review);
-assert.ok(['completed', 'pending'].includes(paid.status), `Lightning payment result ${paid.status}`);
+const paid = await interrupted.send(review);
+assert.ok(lostResponse, 'The host must acknowledge the submission before the response is lost.');
+assert.equal(paid.status, 'uncertain');
+assert.equal(paid.paymentHash, receive.paymentHash);
+assert.equal(payPosts, 1, 'An interrupted spend must never be retried by the transport.');
 const credited = await until('Lightning invoice settled', () => receiving.getReceiveStatus(receive), status => status.phase === 'completed');
 const afterReceive = await receiving.snapshot();
-assert.ok(afterReceive.activity.some(item => item.paymentHash === receive.paymentHash && item.amountSats === 12000 && item.status === 'completed'));
-const afterLightning = await until('sent Lightning amount and actual fee recorded', () => spending.snapshot(), snapshot => snapshot.activity.some(item => item.paymentHash === receive.paymentHash && item.kind === 'sent' && item.status === 'completed' && item.feeKnown === true));
+const receipts = afterReceive.activity.filter(item => item.kind === 'received' && item.paymentHash === receive.paymentHash);
+assert.equal(receipts.length, 1);
+assert.equal(receipts[0].amountSats, 12000);
+assert.equal(receipts[0].status, 'completed');
+// Construct a fresh client, as a browser reload would. Its activity store is
+// empty and reconciliation must obtain the result and fee from the host.
+const reloaded = client(sender.id);
+const afterLightning = await until('sent Lightning amount and actual fee recorded', () => reloaded.snapshot(), snapshot => snapshot.activity.some(item => item.paymentHash === receive.paymentHash && item.kind === 'sent' && item.status === 'completed' && item.feeKnown === true));
+assert.equal(afterLightning.activity.filter(item => item.paymentHash === receive.paymentHash && item.kind === 'sent').length, 1);
 const sentLightning = afterLightning.activity.find(item => item.paymentHash === receive.paymentHash && item.kind === 'sent');
 assert.ok(sentLightning);
 assert.equal(sentLightning.amountSats, 12000);
@@ -162,9 +196,11 @@ assert.ok(sentLightning.feeSats <= review.feeSats);
 // remaining millisatoshi total down. Fractional remainders can differ by 1 sat.
 const balanceDebitSats = beforeLightning.balance.totalSats - afterLightning.balance.totalSats;
 assert.ok([12000 + sentLightning.feeSats - 1, 12000 + sentLightning.feeSats].includes(balanceDebitSats));
-pass('Lightning quote, review, payment and received activity settled', { paymentHash: receive.paymentHash, reviewedFeeSats: review.feeSats, actualFeeSats: sentLightning.feeSats, phase: credited.phase });
-await assert.rejects(() => spending.send(review), error => ['REVIEW_USED', 'INVALID_REVIEW', 'PAYMENT_BUSY'].includes((error as any).code));
-pass('a consumed payment review cannot send twice');
+pass('a dropped Lightning submission response reconciles once after client reload', { paymentHash: receive.paymentHash, reviewedSats: review.amountSats, reviewedFeeSats: review.feeSats, actualFeeSats: sentLightning.feeSats, submissions: payPosts, phase: credited.phase });
+await assert.rejects(() => interrupted.send(review), error => ['REVIEW_USED', 'INVALID_REVIEW', 'PAYMENT_BUSY'].includes((error as any).code));
+await assert.rejects(() => reloaded.prepareSend({ request: receive.bolt11 }), { code: 'ALREADY_SUBMITTED' });
+assert.equal(payPosts, 1);
+pass('a consumed review and a fresh client both refuse to pay the settled invoice again');
 
 const tooMuch = await receiving.receive(await receiving.quoteReceive({ amountSats: 500000 }));
 await assert.rejects(() => spending.prepareSend({ request: tooMuch.bolt11 }), error => (error as any).code === 'INSUFFICIENT_FUNDS');
@@ -209,6 +245,6 @@ assert.equal(restoredLightning.feeKnown, true);
 assert.equal(restoredLightning.status, 'completed');
 pass('wallet restart preserves completed Lightning payment');
 
-const state = { manager, electrum: { host: '127.0.0.1', port: electrumPort, tls: false }, primaryUri, primaryId: primary.id, senderId: sender.id, receiverId: receiver.id, createdId: created.id, evidence };
+const state = { manager, engineVersion: config.engineVersion, electrum: managerElectrum, primaryUri, primaryId: primary.id, senderId: sender.id, receiverId: receiver.id, createdId: created.id, evidence };
 await writeFile(output, JSON.stringify(state, null, 2) + '\n', { mode: 0o600 });
 console.log(`PASS verification state written to ${output}`);

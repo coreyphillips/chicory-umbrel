@@ -15,7 +15,7 @@ export const phase = {
   openingWallet: 'Opening your wallet…',
   closing: 'Closing your wallet…',
   switching: (network: string | null) =>
-    `Closing this wallet and opening ${network || 'the selected network'}…`,
+    `Opening ${network || 'the selected network'}…`,
   erasing: 'Erasing your wallet from this phone…',
   saved: 'This wallet is still on your Umbrel. It could not be opened just now.',
   openDevice: 'Open Umbrel wallet',
@@ -27,6 +27,7 @@ export const phase = {
   retrySetup: 'Retry wallet setup',
   retrySetupHint: 'Asks the wallet to run its Lightning setup again.',
   lockDevice: 'Stop Umbrel wallet',
+  leavePicker: 'Leave wallet picker',
   createWallet: 'Create a wallet',
   restore: 'Restore from recovery phrase',
   networkSettings: 'Network settings',

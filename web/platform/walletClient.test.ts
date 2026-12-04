@@ -197,23 +197,39 @@ test('read failures retain network errors and state-changing failures stay uncer
 
 test('unknown payment outcomes preserve the consumed review and payment lock', async () => {
   let payments = 0;
-  const { client } = fixture((path) => {
+  let priorStatus: string | null = null;
+  const open = () => fixture((path) => {
     if (path === '/api/wallets/wallet-1') return response(record);
     if (path.endsWith('/invoice/decode')) return response({
       paymentHash: HASH, amountSats: 10_000, description: 'Coffee',
       timestamp: NOW / 1000 - 60, expiry: 3600,
     });
+    if (path.endsWith(`/payment?paymentHash=${HASH}`))
+      return priorStatus ? response({ paymentHash: HASH, status: priorStatus }) :
+        Response.json({ ok: false, error: { code: 'NOT_FOUND', message: 'Payment not found' } }, { status: 404 });
     if (path.endsWith('/liquidity')) return response({ sendableSats: 100_000 });
     if (path.endsWith('/peers')) return response([{ pubkey: record.lfbw.primaryPubkey, connected: true }]);
     if (path.endsWith('/payment/estimate')) return response({ estimatedFeeSats: 7 });
     if (path.endsWith('/invoice/pay-safe')) { payments++; throw new TypeError('Connection lost'); }
     throw new Error(`Unexpected path ${path}`);
-  }, record.id);
+  }, record.id).client;
+  const client = open();
+  const other = open();
+  const outstanding = await other.prepareSend({ request: INVOICE });
   const review = await client.prepareSend({ request: INVOICE });
   const result = await client.send(review);
   assert.equal(result.status, 'uncertain');
   await assert.rejects(client.send(review), { code: 'INVALID_REVIEW' });
   await assert.rejects(client.prepareSend({ request: INVOICE }), { code: 'ALREADY_SUBMITTED' });
+  // A second open tab and a new session both consult the host after the
+  // first caller lost its response.
+  for (const status of ['PENDING', 'COMPLETED']) {
+    priorStatus = status;
+    await assert.rejects(other.send(outstanding), { code: 'ALREADY_SUBMITTED' });
+    await assert.rejects(open().prepareSend({ request: INVOICE }), { code: 'ALREADY_SUBMITTED' });
+  }
+  priorStatus = 'FAILED';
+  assert.equal((await open().prepareSend({ request: INVOICE })).amountSats, 10_000);
   assert.equal(payments, 1);
 });
 

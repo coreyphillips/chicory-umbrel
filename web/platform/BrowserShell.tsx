@@ -3,6 +3,8 @@ import type { PropsWithChildren } from 'react';
 import { Glyph } from '../chicory/src/design/glyphs';
 import type { GlyphName } from '../chicory/src/design/glyphs';
 import { Bloom } from '../chicory/src/glyphs/Bloom';
+import { PairedPhones } from './PairedPhones';
+import { HostedReceiptAlerts } from './HostedReceiptAlerts';
 import { useStage } from '../chicory/src/stage/StageContext';
 import type { useWalletSession } from './useWalletSession';
 import type { Phase } from '../chicory/src/stage/phase';
@@ -54,7 +56,15 @@ export function BrowserShell({ session, phase, children }: PropsWithChildren<{
           <span className="browser-network"><i data-connected={!!session.snapshot?.primary.connected} />{wallet?.network || session.activeProfile.network}</span>
         </div>
       </aside>
-      <main id="wallet-workspace" className="browser-stage" tabIndex={-1}>{children}</main>
+      <main id="wallet-workspace" className="browser-stage" tabIndex={-1}>
+        {ready && !choosing && session.snapshot && !session.snapshot.demo && session.walletId === wallet.id &&
+          <HostedReceiptAlerts key={`${wallet.network}:${wallet.id}`} snapshot={session.snapshot}
+            showPreference={active === 'settings' && !state.busy && !state.overlay} />}
+        {ready && !choosing && session.snapshot && !session.snapshot.demo && session.walletId === wallet.id &&
+          active === 'settings' && !state.busy && !state.overlay &&
+          <PairedPhones key={wallet.network + wallet.id} walletId={wallet.id} name={wallet.name} network={wallet.network} />}
+        {children}
+      </main>
     </div>
   );
 }

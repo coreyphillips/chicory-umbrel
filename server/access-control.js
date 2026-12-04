@@ -113,8 +113,8 @@ async function lookupAll(host) {
 	return results.map((r) => r.address);
 }
 
-function createAccessGuard({ log = () => {}, lookup = lookupAll, gateways = hostGateways } = {}) {
-	if (!isEnabled()) {
+function createAccessGuard({ log = () => {}, lookup = lookupAll, gateways = hostGateways, allowTrustAll = true } = {}) {
+	if (allowTrustAll && !isEnabled()) {
 		log('access-control: BEIGNET_TRUST_ALL set; manager API is not source-restricted');
 		const open = (req, res, next) => next();
 		open.strict = open;
