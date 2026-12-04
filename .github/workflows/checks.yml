@@ -33,6 +33,14 @@ jobs:
         with:
           node-version: 24.22.1
           cache: npm
-          cache-dependency-path: server/package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            server/package-lock.json
+      - name: Install the pinned wallet client used by the controller
+        working-directory: .
+        run: |
+          git config --global url."https://github.com/".insteadOf ssh://git@github.com/
+          git config --global --add url."https://github.com/".insteadOf git@github.com:
+          npm ci
       - run: npm ci
       - run: npm test
