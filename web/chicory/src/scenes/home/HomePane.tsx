@@ -128,7 +128,7 @@ export function HomePane({
     // while the wallet opens it takes the tap and waits for the live read.
     const live =
       scene.name === 'send'
-        ? !stale && reviewOpensLive(scene.prefill)
+        ? !stale && reviewOpensLive(scene.prefill, network)
         : !(stale && !opening) && snapshot.balance.receivableSats > 0;
     if (
       landsOn?.live !== live ||

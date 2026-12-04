@@ -268,15 +268,16 @@ function mountBrowserWalletApi(app, manager) {
   const handle = operation => (req, res, next) => Promise.resolve().then(() => operation(req)).then(result => { res.setHeader('Cache-Control', 'no-store'); res.json({ ok: true, result }); }).catch(next);
   app.get('/api/wallets/:id/activity', handle(req => get(req.params.id).activity()));
   const router = express.Router({ mergeParams: true });
-  // Beignet 0.36.1 documents outgoing amountSats as the rounded total debit.
+  // Beignet 0.36.1 and 0.46.2 document outgoing amountSats as the rounded total debit.
   // Name that wire meaning explicitly. A future engine must be verified
   // before opting into this projection; older recipient-amount APIs must not
   // have their fees subtracted a second time.
   router.get('/payments', handle(async req => {
     const record = manager.registry.get(req.params.id);
     if (!record) refuse('NOT_FOUND', 'Wallet not found.', 404);
-    const rows = await manager._daemonCall(record, 'GET', '/payments');
-    if (manager.engineVersion !== '0.36.1') return rows;
+    const query = req.originalUrl.indexOf('?');
+    const rows = await manager._daemonCall(record, 'GET', '/payments' + (query < 0 ? '' : req.originalUrl.slice(query)));
+    if (!['0.36.1', '0.46.2'].includes(manager.engineVersion)) return rows;
     return rows.map(row => row.direction === 'OUTGOING' && row.status === 'COMPLETED' && !row.payAll
       ? { ...row, amountSemantics: 'total-debit-including-fee' } : row);
   }));

@@ -65,7 +65,7 @@ export function createSameOriginWalletFetch(
       cache: 'no-store',
       ...(init.signal ? { signal: init.signal } : {}),
     });
-    if (method !== 'GET' || !/^\/wallets\/[^/]+\/api\/payments$/.test(path) || !response.ok)
+    if (method !== 'GET' || !/^\/wallets\/[^/]+\/api\/payments$/.test(url.pathname) || !response.ok)
       return response;
     const packet = await response.clone().json();
     if (packet?.ok === false || !Array.isArray(packet?.result)) return response;

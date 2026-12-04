@@ -14,10 +14,12 @@
     "test": "node --test web/platform/*.test.ts",
     "check": "npm run typecheck && npm test && npm run build",
     "test:server": "npm --prefix server test",
-    "test:regtest": "node scripts/regtest/payments.ts"
+    "test:regtest": "node scripts/regtest/payments.ts",
+    "postinstall": "patch-package --error-on-fail",
+    "test:regtest:browser": "node scripts/regtest/browser-payment.ts"
   },
   "dependencies": {
-    "@beignet/wallet-core": "github:coreyphillips/beignet-wallet-core#fdbe9dceb3301fc87c2169ab508634f9b1843f1e",
+    "@beignet/wallet-core": "github:coreyphillips/beignet-wallet-core#190854c6d894be911e2bb585d86dbaa816834bf7",
     "@zxing/browser": "^0.1.5",
     "buffer": "^6.0.3",
     "qrcode": "^1.5.4",
@@ -35,11 +37,13 @@
   },
   "devDependencies": {
     "@babel/core": "^7.28.5",
+    "@playwright/test": "1.64.1",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@types/react-test-renderer": "^19.3.0",
     "@vitejs/plugin-react": "^5.1.1",
+    "patch-package": "8.0.1",
     "react-test-renderer": "^19.2.3",
     "typescript": "^6.0.3",
     "vite": "^7.2.2"

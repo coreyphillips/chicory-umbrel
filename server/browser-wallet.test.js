@@ -160,10 +160,11 @@ test('only the verified engine version names completed outgoing debit semantics 
   const outgoing = { direction: 'OUTGOING', status: 'COMPLETED', amountSats: 1002, feeSats: 2 };
   const incoming = { ...outgoing, direction: 'INCOMING' };
   const pending = { ...outgoing, status: 'PENDING' };
+  const routes = [];
   const manager = {
     registry: { get: id => id === 'wallet-one' ? f.options.record : null },
-    paths: () => ({ base: path.dirname(f.file) }), engineVersion: '0.36.1',
-    _daemonCall: async () => [outgoing, incoming, pending],
+    paths: () => ({ base: path.dirname(f.file) }), engineVersion: '0.46.2',
+    _daemonCall: async (_record, _method, route) => { routes.push(route); return [outgoing, incoming, pending]; },
   };
   const app = express(); mountBrowserWalletApi(app, manager);
   const server = await new Promise(resolve => { const instance = app.listen(0, '127.0.0.1', () => resolve(instance)); });
@@ -174,6 +175,9 @@ test('only the verified engine version names completed outgoing debit semantics 
   assert.equal(first.result[0].amountSats, 1002);
   assert.equal(first.result[1].amountSemantics, undefined);
   assert.equal(first.result[2].amountSemantics, undefined);
+  const filtered = await fetch(url + '?limit=5&direction=OUTGOING').then(result => result.json());
+  assert.equal(filtered.result[0].amountSemantics, 'total-debit-including-fee');
+  assert.equal(routes.at(-1), '/payments?limit=5&direction=OUTGOING');
   manager.engineVersion = '0.37.0';
   assert.deepEqual((await fetch(url).then(result => result.json())).result, [outgoing, incoming, pending]);
 });

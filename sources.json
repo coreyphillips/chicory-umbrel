@@ -4,7 +4,12 @@
     "commit": "2af470820d5e6388d0c0312f8f8e8c75d2afac00",
     "destination": "web/chicory",
     "license": "MIT",
-    "notes": "Production UI snapshot with browser adapters, static imports and public network defaults. Tests and native platform projects are excluded."
+    "notes": "Production UI snapshot with browser adapters, static imports and public network defaults. Tests and native platform projects are excluded.",
+    "hostedPaymentOverlays": {
+      "mobile": "01272908395c2cab50939a010177e6538848238d",
+      "desktop": "a463e957bed7652a44a599365600c770e71a2b13",
+      "scope": "Home, Send and Receive interactions, payment identity matching and browser glyphs."
+    }
   },
   "beignet-umbrel": {
     "repository": "https://github.com/coreyphillips/beignet-umbrel",
@@ -15,9 +20,16 @@
   },
   "wallet-core": {
     "repository": "https://github.com/coreyphillips/beignet-wallet-core",
-    "commit": "fdbe9dceb3301fc87c2169ab508634f9b1843f1e",
-    "destination": "package.json dependency"
+    "commit": "190854c6d894be911e2bb585d86dbaa816834bf7",
+    "destination": "package.json dependency",
+    "patch": "patches/@beignet+wallet-core+0.1.0.patch",
+    "notes": "Includes the mobile wallet-core fixes and a hosted check of prior Lightning settlement before review and dispatch."
   },
-  "engineVersion": "0.36.1",
+  "beignet-umbrel-release": {
+    "commit": "37b3156491b54957d7bce0fd2e5e4aaf8a4e7f65",
+    "image": "ghcr.io/coreyphillips/beignet-app:0.44.2@sha256:5f038980322dfa036a08625742f0c3f61404d4a7185551b6919320303d35d1ad",
+    "destination": "Docker engine stage and server/dropped-transactions.js"
+  },
+  "engineVersion": "0.46.2",
   "enginePatches": ["scripts/apply-engine-patches.mjs"]
 }

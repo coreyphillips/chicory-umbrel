@@ -41,3 +41,10 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid #8fa5e4; outlin
   [data-desktop="true"] [data-testid="home-hero"] { max-width: 720px; align-self: center; width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; } .browser-sidebar nav button { transition: none; } }
+
+.browser-stage:has(> .host-receipt-preference, > .host-receipt-notice[data-active="true"]) { flex-direction: column; }
+.host-receipt-preference { display: flex; align-items: center; gap: 10px; padding: 10px 16px; background: #15110f; color: #b9ad9e; font-size: 14px; }
+.host-receipt-preference input { width: 18px; height: 18px; accent-color: #a9baee; }
+.host-receipt-notice[data-active="false"] { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.host-receipt-notice[data-active="true"] { display: flex; align-items: center; flex: none; gap: 10px; padding: 0 12px 0 16px; background: #20271e; color: #b5deb6; font-size: 14px; }
+.host-receipt-notice button { display: grid; place-items: center; margin-left: auto; width: 44px; height: 44px; color: inherit; background: transparent; border: 0; cursor: pointer; }

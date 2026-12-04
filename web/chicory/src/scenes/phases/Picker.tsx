@@ -186,7 +186,7 @@ export function Picker({
         <GlyphButton
           glyph="lock"
           size={SIZES.cog}
-          label={copy.phase.lockDevice}
+          label={copy.phase.leavePicker}
           disabled={selecting}
           onPress={() => {
             disconnect();

@@ -17,6 +17,9 @@ to a browser, backed by a Beignet wallet running on Umbrel.
   Settings without opening a real wallet or contacting a wallet host.
 - The live client uses the same-origin manager API and Umbrel login session.
   Daemon bearer credentials stay on the server.
+- In Settings, each wallet can enable a receipt alert in the open browser.
+  It appears for settled Lightning receipts and confirmed Bitcoin deposits.
+  [Receipt alerts and native phone delivery](docs/remote-receipts.md)
 - The manager supervises wallet daemons, stores durable wallet data, and serves
   the browser build. Tor and multi-architecture container build support are
   included.
@@ -52,7 +55,7 @@ The container image applies the same patch during its build.
 
 ```sh
 npm --prefix server ci
-npm install --prefix .runtime/engine --include=optional --omit=dev beignet@0.36.1
+npm install --prefix .runtime/engine --include=optional --omit=dev beignet@0.46.2
 node scripts/apply-engine-patches.mjs .runtime/engine/node_modules/beignet
 DATA_DIR=/tmp/chicory-development-data \
 BEIGNET_BIN="$PWD/.runtime/engine/node_modules/beignet/dist/cli/cli.js" \

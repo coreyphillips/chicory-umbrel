@@ -134,9 +134,12 @@ const paymentOf = (
 ) =>
   activity.find(
     payment =>
-      (!!result.paymentHash && payment.paymentHash === result.paymentHash) ||
-      (!!result.txid && payment.txid === result.txid) ||
-      (!!result.id && payment.id === submissionId(result.id)),
+      payment.kind === 'sent' &&
+      ((!!result.paymentHash && payment.paymentHash === result.paymentHash) ||
+        (!!result.txid && payment.txid === result.txid) ||
+        (!!result.id && payment.id === submissionId(result.id)) ||
+        (!!result.channelSend?.id &&
+          payment.channelSend?.id === result.channelSend.id)),
   ) ?? null;
 
 /**
@@ -227,6 +230,7 @@ function quoteExpired(): () => void {
 export function SendScreen({
   client,
   initialRequest = '',
+  network,
   scanned = false,
   disabled = false,
   opening = false,
@@ -255,6 +259,7 @@ export function SendScreen({
    * it (`scanned`) and Settings > Auto-pay allows it (`autoPays`).
    */
   initialRequest?: string;
+  network?: WalletSnapshot['wallet']['network'];
   /** `initialRequest` was read by the camera, not brought by a link. */
   scanned?: boolean;
   /** Set when the wallet's balance is too old to spend against. */
@@ -305,7 +310,7 @@ export function SendScreen({
   // and one the parser refuses stays in the well with its cross, so it never
   // takes the accepted look first.
   const [collapsed, setCollapsed] = useState(
-    () => initialRequest !== '' && !requestRefusal(initialRequest),
+    () => initialRequest !== '' && !requestRefusal(initialRequest, network),
   );
   // Without the overlay, the camera is a view inside this screen, so a typed
   // request or amount survives a scan that is cancelled or replaces it.
@@ -340,7 +345,7 @@ export function SendScreen({
   const queuedFor = useRef<string | null>(null);
   const composeBusy = busy || queued;
   const [failure, setFailure] = useState<Failure | null>(() =>
-    requestRefusal(initialRequest),
+    requestRefusal(initialRequest, network),
   );
   // Each refusal of the amount shakes it, the same one again included.
   const [amountShakes, setAmountShakes] = useState(0);
@@ -382,7 +387,10 @@ export function SendScreen({
   // A request that names its amount sets it and locks it, so the amount
   // cannot be changed by accident. What was typed stays for a request that
   // names none.
-  const fixedSats = useMemo(() => fixedAmount(request), [request]);
+  const fixedSats = useMemo(
+    () => fixedAmount(request, network),
+    [request, network],
+  );
   // A request is checked once it is taken, as a chip, rather than letter by
   // letter as it is typed; prepare checks again, so one reviewed straight
   // from the well is held all the same. Read afresh on every render, and
@@ -956,7 +964,7 @@ export function SendScreen({
     dropQuote();
     setRequest(code);
     setScanning(false);
-    const refused = requestRefusal(code);
+    const refused = requestRefusal(code, network);
     if (refused) {
       refuse(refused);
       return false;
@@ -979,7 +987,7 @@ export function SendScreen({
       return;
     }
     if (failure?.target === 'request') return;
-    const refused = requestRefusal(request);
+    const refused = requestRefusal(request, network);
     if (refused) refuse(refused);
     else setCollapsed(true);
   }
@@ -1914,6 +1922,7 @@ export function SendScreen({
           the payment, from the held ring to take another request. */}
         {result ? null : (
           <RequestEntry
+            network={network}
             accessibilityLabel={copy.send.request}
             value={request}
             onChangeText={composing && live ? typed : undefined}

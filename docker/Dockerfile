@@ -8,6 +8,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
 RUN git config --global url."https://github.com/".insteadOf ssh://git@github.com/ && git config --global --add url."https://github.com/".insteadOf git@github.com:
 WORKDIR /app
 COPY package.json package-lock.json ./
+COPY patches ./patches
 RUN npm ci --no-audit --no-fund
 COPY . .
 RUN npm run build
@@ -17,13 +18,10 @@ WORKDIR /app/server
 COPY server/package.json server/package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
 
-FROM ${NODE_IMAGE} AS engine
-ARG BEIGNET_VERSION=0.36.1
-RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ ca-certificates && rm -rf /var/lib/apt/lists/*
+# Use the released Umbrel engine and its matching native dependencies for each architecture.
+FROM ghcr.io/coreyphillips/beignet-app:0.44.2@sha256:5f038980322dfa036a08625742f0c3f61404d4a7185551b6919320303d35d1ad AS engine
 WORKDIR /opt/beignet
-RUN echo '{"private":true,"allowScripts":{"better-sqlite3":true}}' > package.json
-RUN npm install --include=optional --omit=dev --no-audit --no-fund "beignet@${BEIGNET_VERSION}"
-RUN BEIGNET_EXPECTED_VERSION="${BEIGNET_VERSION}" node -e "const p = require('beignet/package.json'); if (p.version !== process.env.BEIGNET_EXPECTED_VERSION) throw new Error('Unexpected Beignet version'); const D = require(require.resolve('better-sqlite3', { paths: [require.resolve('beignet')] })); new D(':memory:').prepare('select 1').get()"
+RUN node -e "const D = require(require.resolve('better-sqlite3', { paths: [require.resolve('beignet')] })); new D(':memory:').prepare('select 1').get()"
 COPY scripts/apply-engine-patches.mjs ./apply-engine-patches.mjs
 RUN node ./apply-engine-patches.mjs /opt/beignet/node_modules/beignet
 
