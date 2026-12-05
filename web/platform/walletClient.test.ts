@@ -374,6 +374,28 @@ test('hosted restore status reaches the picker and the explicit start uses the o
   assert.equal(calls.length, 2);
 });
 
+test('network switching requests the source family through the guarded route and confirms the network', async () => {
+  const settings = { network: 'regtest' as const, editServers: false, electrum: { host: 'lab.local', port: 60401, tls: false }, primaryUri: DEFAULT_PRIMARY_URI };
+  let wrong = false;
+  const { client } = fixture((path, init) => {
+    assert.equal(path, '/api/wallets/wallet-1/network-wallet');
+    assert.equal(init.method, 'POST');
+    assert.equal(new Headers(init.headers).get('x-chicory-related-wallet'), '1');
+    assert.deepEqual(JSON.parse(String(init.body)), settings);
+    assert.ok(init.signal);
+    return response({ record: { ...record, network: wrong ? 'mainnet' : 'regtest', id: 'target', electrum: settings.electrum } });
+  }, record.id);
+  assert.deepEqual(await client.networkWallet(record.id, settings), { id: 'target', electrum: settings.electrum, primaryUri: DEFAULT_PRIMARY_URI });
+  assert.equal(client.connection.walletId, record.id);
+  wrong = true;
+  await assert.rejects(client.networkWallet(record.id, settings), { code: 'INVALID_RESPONSE' });
+});
+
+test('engine readiness identifies the unreachable Electrum endpoint while the supervisor retries', async () => {
+  const { client } = fixture(() => response({ status: 'waiting-electrum', healthy: false, electrum: { host: 'lab.local', port: 60401 } }), record.id);
+  await assert.rejects(client.readyForSnapshot(), { code: 'WAITING_ELECTRUM', message: /lab.local:60401/ });
+});
+
 test('creating a related wallet sends only the named source to the host and does not return a phrase', async () => {
   const seedFrom = { walletId: 'spending', network: 'regtest' as const };
   const { client, calls } = fixture((path, init) => {

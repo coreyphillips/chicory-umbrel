@@ -8,9 +8,23 @@ import { palette } from '../../design/palette';
 import { Bloom } from '../../glyphs/Bloom';
 import { usePaneActive } from '../../stage/panes/Pane';
 import { radius, space, type } from '../../theme';
-import { Working, testNetwork } from './ui';
+import { Row, Working, testNetwork } from './ui';
 
 const words = copy.settings.picker;
+
+/** Explicitly open a different identity, including a wallet created by an earlier version. */
+export function OtherWallets({ wallets, current, onSelect }: {
+  wallets: WalletRecord[];
+  current: string;
+  onSelect: (wallet: WalletRecord) => void;
+}) {
+  return wallets.filter(wallet => wallet.id !== current).map(wallet => {
+    const duplicate = wallets.some(other => other.id !== wallet.id &&
+      other.name === wallet.name && other.network === wallet.network);
+    const label = [wallet.name, wallet.network, ...(duplicate ? [wallet.id.slice(0, 6)] : [])].join(' · ');
+    return <Row key={wallet.id} label={label} onPress={() => onSelect(wallet)} />;
+  });
+}
 
 /**
  * One saved wallet: its mark, its name, a flask on a test network. The one

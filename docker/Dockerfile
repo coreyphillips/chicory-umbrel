@@ -28,7 +28,10 @@ RUN node ./apply-engine-patches.mjs /opt/beignet/node_modules/beignet
 FROM ${NODE_IMAGE}
 ARG APP_VERSION=dev
 ENV APP_VERSION=${APP_VERSION} BIND_HOST=0.0.0.0 NODE_ENV=production PUBLIC_DIR=/app/dist DATA_DIR=/data BEIGNET_BIN=/opt/beignet/node_modules/beignet/dist/cli/cli.js
-RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates gosu && rm -rf /var/lib/apt/lists/*
+# Use umbrelOS's LAN resolver for .local names and Docker DNS for other services.
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates gosu libnss-mdns \
+    && sed -i 's/^hosts:.*/hosts:          files mdns4_minimal dns/' /etc/nsswitch.conf \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=server /app/server/node_modules ./server/node_modules
 COPY server ./server

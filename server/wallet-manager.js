@@ -72,6 +72,7 @@ const { electrumRequests, cachedProbe, discoverServers } = require('./electrum-p
 const lfbw = require('./lfbw');
 const ffor = require('./ffor');
 const netmode = require('./network-mode');
+const { parseElectrumAddress } = require('./electrum-address.ts');
 
 const HEALTH_TIMEOUT_MS = 45000;
 const HEALTH_POLL_MS = 100;
@@ -517,12 +518,13 @@ class WalletManager {
 			const finish = (ok) => {
 				if (done) return;
 				done = true;
+				clearTimeout(timer);
 				socket.destroy();
 				resolve(ok);
 			};
-			socket.setTimeout(timeoutMs);
+			// The deadline covers DNS resolution as well as the TCP handshake.
+			const timer = setTimeout(() => finish(false), timeoutMs);
 			socket.once('connect', () => finish(true));
-			socket.once('timeout', () => finish(false));
 			socket.once('error', () => finish(false));
 		});
 	}
@@ -682,6 +684,7 @@ class WalletManager {
 	}
 
 	_normalizeElectrum(input) {
+		if (typeof input?.host === 'string') input = parseElectrumAddress(input);
 		const host = String((input && input.host) || '').trim();
 		if (!host) throw httpError(400, 'BAD_ELECTRUM', 'Electrum host is required');
 		const port = parseInt(input.port, 10);
@@ -1049,7 +1052,7 @@ class WalletManager {
 				name: 'My wallet', network, electrum, mnemonic: generateWalletMnemonic(),
 				recoveryMode: 'peer-storage', tor: typeof primaryUri === 'string' && primaryUri.includes('.onion:'),
 				lfbw: { enabled: true, primaryUri, trusted: true, initialChannelSats: 0 }
-			}, true).finally(() => { this.firstOpenInFlight = null; });
+			}, { firstOpen: true }).finally(() => { this.firstOpenInFlight = null; });
 		}
 		if (this.firstOpenInFlight) await this.firstOpenInFlight;
 		const walletId = this.firstWalletBackupPendingId();
@@ -1111,6 +1114,53 @@ class WalletManager {
 		});
 	}
 
+	/** Resolve a network switch on the host so the page never needs a seed. */
+	async networkWallet(id, { network, electrum, primaryUri, editServers = true } = {}) {
+		const source = this.registry.get(id);
+		if (!source) throw httpError(404, 'NOT_FOUND', 'The selected wallet is no longer on this host.');
+		if (!SUPPORTED_NETWORKS.includes(network)) throw httpError(400, 'BAD_NETWORK', 'Choose a supported network.');
+		// A quick switch from a new browser has only its profile defaults.
+		// Apply them to a new target. Editing an existing server is explicit.
+		const edit = editServers === false ? null : this._normalizeElectrum(electrum);
+		if (source.network === network) return this._existingNetworkWallet(source, edit);
+
+		const seed = this._seedSource({ walletId: id, network: source.network }, network);
+		const existing = this._walletWithSeed(network, seed.mnemonic);
+		if (existing) return this._existingNetworkWallet(existing, edit);
+		const server = edit || this._normalizeElectrum(electrum);
+		if (typeof primaryUri !== 'string' || !primaryUri.trim())
+			throw httpError(400, 'PRIMARY_REQUIRED', 'Enter a primary node for this network.');
+		const uri = primaryUri.trim();
+		const { record } = await this._provision({
+			name: source.name, network, electrum: server, imported: true, familyId: seed.familyId,
+			mnemonic: seed.mnemonic, tor: uri.includes('.onion:'), recoveryMode: 'peer-storage',
+			lfbw: { enabled: true, primaryUri: uri, trusted: true, initialChannelSats: 0 }
+		}, { networkSource: source, editServers });
+		return { record };
+	}
+
+	async _existingNetworkWallet(rec, electrum) {
+		if (rec.restoreHold)
+			throw httpError(409, 'RESTORED_WALLET_STOPPED', 'Choose this restored wallet in the wallet picker to resume it.');
+		// The network picker edits an address. Keep the wallet's certificate
+		// policy and ranked primaries when revisiting an existing endpoint.
+		const rt = this.runtimeState(rec.id);
+		// Separate browser tabs can switch at the same time. Only one of
+		// them may reconfigure and restart this wallet at a time.
+		while (rt.networkEdit) await rt.networkEdit.catch(() => {});
+		if (this.registry.get(rec.id) !== rec)
+			throw httpError(404, 'NOT_FOUND', 'The network wallet is no longer on this host.');
+		const old = rec.electrum;
+		if (!electrum || (old && old.host === electrum.host && old.port === electrum.port && !!old.tls === electrum.tls))
+			return { record: this.publicRecord(rec.id) };
+		rt.networkEdit = this.updateWallet(rec.id, { electrum });
+		try {
+			return { record: await rt.networkEdit };
+		} finally {
+			delete rt.networkEdit;
+		}
+	}
+
 	/**
 	 * The phrase a related wallet reuses, from the wallet it names. The
 	 * reference must match that wallet's identity and network, and the new
@@ -1147,7 +1197,7 @@ class WalletManager {
 	 * identity. If any existing identity cannot be verified, importing is
 	 * refused rather than guessing that it is different.
 	 */
-	_assertImportIdentityAvailable(network, mnemonic) {
+	_walletWithSeed(network, mnemonic) {
 		const unavailable = () => httpError(
 			409,
 			'WALLET_IDENTITY_UNAVAILABLE',
@@ -1155,6 +1205,7 @@ class WalletManager {
 		);
 		if (this.registry.loadError) throw unavailable();
 		const digest = seedDigest(mnemonic);
+		let match = null;
 		for (const rec of this.registry.list()) {
 			if (!SUPPORTED_NETWORKS.includes(rec.network)) throw unavailable();
 			if (rec.network !== network) continue;
@@ -1167,13 +1218,17 @@ class WalletManager {
 			}
 			if (!bip39.validateMnemonic(existing)) throw unavailable();
 			if (seedDigest(existing) === digest) {
-				throw httpError(
-					409,
-					'WALLET_ALREADY_EXISTS',
-					'A wallet with this recovery phrase already exists on this network. Open the existing wallet instead.'
-				);
+				if (match) throw unavailable();
+				match = rec;
 			}
 		}
+		return match;
+	}
+
+	_assertImportIdentityAvailable(network, mnemonic) {
+		if (this._walletWithSeed(network, mnemonic))
+			throw httpError(409, 'WALLET_ALREADY_EXISTS',
+				'A wallet with this recovery phrase already exists on this network. Open the existing wallet instead.');
 	}
 
 	async importWallet({
@@ -1243,7 +1298,7 @@ class WalletManager {
 		guardianServe,
 		lfbw: lfbwInput,
 		ffor: fforInput
-	}, firstOpen = false) {
+	}, { firstOpen = false, networkSource, editServers = true } = {}) {
 		const net = this._validateNetwork(network);
 		const resolvedElectrum = this._resolveElectrum(electrum);
 		// Before a port is taken: a refused server leaves nothing behind.
@@ -1262,7 +1317,13 @@ class WalletManager {
 		}
 		// No asynchronous work follows this check before the registry is written.
 		// Concurrent imports therefore cannot both claim the same seed and chain.
-		if (imported) this._assertImportIdentityAvailable(net, mnemonic);
+		if (networkSource) {
+			const source = this._seedSource({ walletId: networkSource.id, network: networkSource.network }, net);
+			if (source.mnemonic !== mnemonic)
+				throw httpError(409, 'SEED_SOURCE_MISMATCH', 'The selected wallet changed during the network switch.');
+			const existing = this._walletWithSeed(net, mnemonic);
+			if (existing) return this._existingNetworkWallet(existing, editServers === false ? null : resolvedElectrum);
+		} else if (imported) this._assertImportIdentityAvailable(net, mnemonic);
 		// Channel backup is a Lightning concern; an on-chain only wallet is
 		// created without it (the dashboard does not offer the choice there).
 		const recovery = this._normalizeRecovery(onchainOnly ? 'off' : recoveryMode, null, recoveryAutoApply);
@@ -1307,7 +1368,7 @@ class WalletManager {
 			swaps: lfbw.normalizeSwaps(undefined),
 			port,
 			familyId: familyId || id,
-			running: true,
+			running: !networkSource,
 			...(firstOpen && { firstOpenBackupPending: true }),
 			createdAt: nowIso()
 		};
@@ -1321,8 +1382,11 @@ class WalletManager {
 			mode: 0o600
 		});
 
-		if (firstOpen) this.registry.upsertPersisted(rec);
+		if (firstOpen || networkSource) this.registry.upsertPersisted(rec);
 		else this.registry.upsert(rec);
+		// The session starts the selected network wallet after it commits the
+		// selection. An interrupted switch can reopen this same database.
+		if (networkSource) return { record: this.publicRecord(id) };
 		await this.startWallet(id);
 		if (firstOpen) return;
 		// Lightning-first setup (trust, the direct-funding policy, the peer
@@ -1439,6 +1503,8 @@ class WalletManager {
 		const nextElectrum = electrum !== undefined ? this._normalizeElectrum(electrum) : undefined;
 		if (nextElectrum && this._electrumChanged(nextElectrum, rec.electrum)) {
 			await this._refuseWrongChain(nextElectrum, rec.network, { allow: allowChainMismatch });
+			if (this.registry.get(id) !== rec)
+				throw httpError(404, 'NOT_FOUND', 'The wallet changed while checking its Electrum server.');
 		}
 		if (name !== undefined && String(name).trim()) rec.name = String(name).trim();
 		if (nextElectrum) rec.electrum = nextElectrum;

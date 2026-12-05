@@ -40,7 +40,8 @@ export function createSameOriginWalletFetch(
     let path = url.pathname + url.search;
     let method = init.method ?? 'GET';
     let body = init.body;
-    let related = false;
+    const networkWallet = method === 'POST' && /^\/api\/wallets\/[a-zA-Z0-9_-]{1,128}\/network-wallet$/.test(path);
+    let related = networkWallet;
 
     // The manager deliberately reveals phrases through POST rather than the
     // daemon GET route, so links and prefetches cannot retrieve them.
@@ -76,7 +77,7 @@ export function createSameOriginWalletFetch(
       credentials: 'same-origin',
       redirect: 'error',
       cache: 'no-store',
-      ...(init.signal ? { signal: init.signal } : {}),
+      signal: networkWallet ? AbortSignal.timeout(45_000) : init.signal,
     });
     if (method !== 'GET' || !/^\/wallets\/[^/]+\/api\/payments$/.test(url.pathname) || !response.ok)
       return response;
@@ -127,6 +128,25 @@ export class UmbrelWalletClient extends WalletClient {
     );
   }
 
+  async networkWallet(sourceId: string, input: { network: Network; electrum: ElectrumServer; primaryUri: string; editServers: boolean }) {
+    let result: { record?: Partial<WalletRecord> & { electrum?: ElectrumServer } } | null;
+    try {
+      result = await this._request('/api/wallets/' + encodeURIComponent(sourceId) + '/network-wallet', 'POST', input) as typeof result;
+    } catch (cause) {
+      if (cause instanceof WalletError && cause.code === 'RESULT_UNCERTAIN')
+        throw new WalletError('Umbrel did not confirm the network switch. Reconnect and choose the network again.', 'NETWORK_ERROR');
+      throw cause;
+    }
+    const record = result?.record;
+    if (record?.network !== input.network || typeof record.id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(record.id))
+      throw new WalletError('The host could not confirm the wallet on this network.', 'INVALID_RESPONSE');
+    if (!record.electrum || typeof record.electrum.host !== 'string' || !record.electrum.host ||
+        !Number.isInteger(record.electrum.port) || typeof record.electrum.tls !== 'boolean')
+      throw new WalletError('The host could not confirm the network server.', 'INVALID_RESPONSE');
+    const { host, port, tls } = record.electrum;
+    return { id: record.id, electrum: { host, port, tls }, primaryUri: record.lfbw?.primaryUri ?? input.primaryUri };
+  }
+
   async ensureFirstWallet(input: { network: Network; electrum: ElectrumServer; primaryUri: string }): Promise<string | null> {
     const { network, electrum, primaryUri } = input;
     const result = await this._request('/api/wallets/first-open', 'POST', { network, electrum, primaryUri }) as {
@@ -148,8 +168,13 @@ export class UmbrelWalletClient extends WalletClient {
     const id = this.connection.walletId;
     if (!id) return false;
     const record = await this._request('/api/wallets/' + encodeURIComponent(id)) as {
-      status?: string; healthy?: boolean; lastStartError?: { message?: string };
+      status?: string; healthy?: boolean; electrum?: ElectrumServer; lastStartError?: { message?: string };
     };
+    if (record.status === 'waiting-electrum') {
+      const server = record.electrum;
+      const where = server ? ` at ${server.host}:${server.port}` : '';
+      throw new WalletError(`Umbrel cannot reach the Electrum server${where}. It will retry automatically. You can change networks or edit the server in Settings.`, 'WAITING_ELECTRUM');
+    }
     if (record.status === 'error') throw new WalletError(record.lastStartError?.message || 'The wallet could not start.', 'START_FAILED');
     return record.healthy === true;
   }

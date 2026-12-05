@@ -87,3 +87,21 @@ test('a valid registry file round-trips through load, upsert and remove', () => 
 	assert.equal(again.get('w2').port, 3001);
 	assert.equal(fs.readdirSync(path.dirname(file)).some((f) => f.includes('.corrupt-')), false, 'no copy for a good file');
 });
+
+test('wallets with an Electrum address previously saved in the host field reopen on the specified port and transport', () => {
+	const file = tmpFile();
+	const entries = [
+		rec('w1', { electrum: { host: 'test-host.local:60401:t', port: 50002, tls: true } }),
+		rec('w2', { electrum: { host: '[fd42::1]:60402:s', port: 50002, tls: false } }),
+		rec('w3', { electrum: { host: 'fd42::3', port: 60401, tls: false } }),
+		rec('w4', { electrum: { host: 'test-host.local:60401:t', port: 60402, tls: true, tlsVerify: true } }),
+	];
+	fs.writeFileSync(file, JSON.stringify(entries));
+	const registry = new Registry(file);
+	registry.load();
+	assert.deepEqual(registry.get('w1').electrum, { host: 'test-host.local', port: 60401, tls: false });
+	assert.deepEqual(registry.get('w2').electrum, { host: 'fd42::1', port: 60402, tls: true });
+	assert.deepEqual(registry.get('w3'), entries[2]);
+	assert.deepEqual(registry.get('w4'), entries[3]);
+	assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), entries);
+});

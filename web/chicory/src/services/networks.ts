@@ -1,3 +1,4 @@
+import { parseElectrumAddress } from '../../../../server/electrum-address.ts';
 import mainnetPrimary from '../../../../server/default-primary.json' with { type: 'json' };
 import * as Keychain from 'react-native-keychain';
 import { DEFAULT_PRIMARY_URI } from '@beignet/wallet-core';
@@ -98,6 +99,12 @@ export function validateProfile(
     typeof profile.relayToken !== 'string'
   )
     throw new Error('Network settings are invalid.');
+  if (requireConnection && profile.electrum.host.includes(':')) {
+    // Bare IPv6 addresses are valid. Other colon-delimited input should have
+    // been split into its hostname, port and protocol by the server field.
+    try { new URL('http://[' + profile.electrum.host + ']/'); }
+    catch { throw new Error('Enter an Electrum hostname or an address in host:port:t or host:port:s format.'); }
+  }
   if (requireConnection && !profile.electrum.host.trim())
     throw new Error(`Add an Electrum server for ${profile.network}.`);
 }
@@ -115,8 +122,10 @@ export async function loadNetworkPreferences(): Promise<NetworkPreferences> {
   )
     throw new Error('Saved network settings are invalid.');
   for (const network of NETWORKS) {
-    validateProfile(value.profiles[network]);
-    if (value.profiles[network].network !== network)
+    const profile = value.profiles[network];
+    validateProfile(profile);
+    profile.electrum = parseElectrumAddress(profile.electrum);
+    if (profile.network !== network)
       throw new Error('Network profile does not match its storage slot.');
   }
   // A regtest profile that was never given a server adopts the one this build

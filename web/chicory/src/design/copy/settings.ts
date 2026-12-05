@@ -323,7 +323,7 @@ export const settings = {
     title: 'Network settings',
     select: (network: string) => `Select ${network}`,
     reuses: (network: string, source: string) =>
-      `A new ${network} wallet reuses the recovery phrase from your ${source} wallet. An existing ${network} wallet keeps its own phrase.`,
+      `Your ${network} wallet uses the same recovery phrase as your ${source} wallet.`,
     server: 'Default Electrum server',
     serverHint: 'Server for this network',
     port: 'Default Electrum port',

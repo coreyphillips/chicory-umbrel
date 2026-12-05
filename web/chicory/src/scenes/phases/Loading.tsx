@@ -78,11 +78,13 @@ export function OpeningWallet({
   name,
   network,
   onDisconnect,
+  onNetwork,
   tile,
 }: {
   name?: string;
   network: Network;
   onDisconnect: () => void;
+  onNetwork: () => void;
   /** The shield tile of a recovery phrase still to save, if one is. */
   tile?: ReactNode;
 }) {
@@ -143,6 +145,12 @@ export function OpeningWallet({
         </View>
       </View>
       <View style={[styles.corner, { top: insets.top }]}>
+        <GlyphButton
+          glyph="cog"
+          size={SIZES.cog}
+          label={copy.phase.changeNetwork}
+          onPress={onNetwork}
+        />
         <GlyphButton
           glyph="lock"
           size={SIZES.cog}
@@ -387,7 +395,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     right: space.xl - CORNER_REACH + (CORNER_TARGET - SIZES.cog) / 2,
     height: STATUS_ROW,
-    justifyContent: 'center',
+    flexDirection: 'row', alignItems: 'center', gap: space.xs,
   },
   // Home's pane, laid out as Home lays it out.
   home: {

@@ -138,7 +138,8 @@ export function phaseInput(
     locked: lock.locked,
     prompting: lock.prompting,
     lockError: lock.error,
-    switching: session.switching,
+    // Keep the current wallet or its network editor visible until Umbrel confirms the destination.
+    switching: session.switching && !session.walletId,
     closing: session.closing,
     erasing: session.erasing,
     switchTarget: session.switchTarget,

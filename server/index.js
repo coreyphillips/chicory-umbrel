@@ -352,7 +352,10 @@ async function main() {
 		res.json({ ok: true, result: {} });
 	});
 
-	const relatedOrigin = browserOrigin('x-chicory-related-wallet', 'Open the wallet creation form in Chicory.');
+	const relatedOrigin = browserOrigin('x-chicory-related-wallet', 'Open the wallet settings in Chicory.');
+	api.post('/wallets/:id/network-wallet', ownerGuard, relatedOrigin, asyncHandler(async (req, res) => {
+		res.json({ ok: true, result: await manager.networkWallet(req.params.id, req.body || {}) });
+	}));
 	api.post(
 		'/wallets',
 		(req, res, next) => req.body?.seedFrom === undefined ? next() :

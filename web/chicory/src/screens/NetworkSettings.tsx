@@ -1,3 +1,4 @@
+import { parseElectrumAddress } from '../../../../server/electrum-address.ts';
 import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import type { Network } from '@beignet/wallet-core';
@@ -22,7 +23,6 @@ import {
   loadDevicePreferences,
   validateDeviceSettings,
 } from '../embedded/client';
-import { seedSourceNetwork } from '../embedded/seed';
 
 const words = copy.settings.network;
 
@@ -39,6 +39,7 @@ const words = copy.settings.network;
 export function NetworkSettings({
   initialNetwork,
   showNetwork,
+  sourceNetwork,
   busy = false,
   defaultPrimary = true,
   onApply,
@@ -49,6 +50,7 @@ export function NetworkSettings({
    * is on, as when a switch to it was refused for want of a server.
    */
   showNetwork?: Network;
+  sourceNetwork?: Network;
   busy?: boolean;
   defaultPrimary?: boolean;
   onApply: (profile: NetworkProfile) => Promise<void>;
@@ -59,7 +61,6 @@ export function NetworkSettings({
   const [profile, setProfile] = useState<NetworkProfile | null>(null);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
-  const [seedSource, setSeedSource] = useState<Network | null>(null);
   // A switch replaces this screen with a full-page wait, so anything written
   // after the await below lands on a component nobody is looking at.
   const mounted = useRef(true);
@@ -86,15 +87,6 @@ export function NetworkSettings({
       active = false;
     };
   }, [initialNetwork, showNetwork]);
-  useEffect(() => {
-    let active = true;
-    seedSourceNetwork()
-      .then(network => active && setSeedSource(network))
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, []);
   const disabled = busy || working;
   const update = (fields: Partial<NetworkProfile>) =>
     setProfile(value => value && { ...value, ...fields });
@@ -125,8 +117,8 @@ export function NetworkSettings({
   return (
     <View style={styles.stack}>
       {error ? <Note tone="error">{error}</Note> : null}
-      {profile && seedSource && seedSource !== profile.network ? (
-        <Note glyph="key">{words.reuses(profile.network, seedSource)}</Note>
+      {profile && sourceNetwork && sourceNetwork !== profile.network ? (
+        <Note glyph="key">{words.reuses(profile.network, sourceNetwork)}</Note>
       ) : null}
       {profile && preferences ? (
         <>
@@ -155,7 +147,7 @@ export function NetworkSettings({
               autoCapitalize="none"
               editable={!disabled}
               onChangeText={host =>
-                update({ electrum: { ...profile.electrum, host: host.trim() } })
+                update({ electrum: parseElectrumAddress({ ...profile.electrum, host: host.trim() }) })
               }
             />
             <Field
@@ -180,7 +172,7 @@ export function NetworkSettings({
             />
           </View>
           <View style={styles.group}>
-            {defaultPrimary ? (
+            {defaultPrimary || (sourceNetwork && profile.network !== sourceNetwork) ? (
               <Field
                 label={words.primary}
                 accessibilityHint={words.primaryHint}

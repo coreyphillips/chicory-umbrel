@@ -25,6 +25,16 @@ const {
 	MAX_REPLY_BYTES
 } = require('./electrum-probe');
 
+test('the wallet startup reachability check also times out while resolving a hostname', async t => {
+	const { EventEmitter } = require('node:events');
+	const socket = new EventEmitter();
+	socket.destroy = t.mock.fn();
+	t.mock.method(net, 'connect', () => socket);
+	const manager = Object.create(WalletManager.prototype);
+	assert.equal(await manager._probeTcp('unresolved.local', 60401, 10), false);
+	assert.equal(socket.destroy.mock.callCount(), 1);
+});
+
 const MAINNET = '000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f';
 const TESTNET = '000000000933ea01ad0ee984209779baaec3ced90fa3f408719526f8d77f4943';
 const TESTNET4 = '00000000da84f2bafbbc53dee25a72ae507ff4914b867c565be350b0da8bf043';

@@ -62,7 +62,7 @@ const factories: SessionDependencies = {
 };
 function savedSelection(): { walletId?: string; locked?: boolean } {
   try {
-    const value = JSON.parse(sessionStorage.getItem(KEY) ?? '{}');
+    const value = JSON.parse(sessionStorage.getItem(KEY) ?? localStorage.getItem(KEY) ?? '{}');
     return {
       ...(typeof value?.walletId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(value.walletId)
         ? { walletId: value.walletId } : {}),
@@ -71,8 +71,11 @@ function savedSelection(): { walletId?: string; locked?: boolean } {
   } catch { return {}; }
 }
 function remember(walletId: string, locked: boolean) {
-  try { sessionStorage.setItem(KEY, JSON.stringify({ walletId, locked })); }
-  catch { /* Optional public preference. */ }
+  const value = JSON.stringify({ walletId, locked });
+  // Open tabs keep their own selection. A new tab resumes the exact last wallet,
+  // including when an older installation has several identities on one chain.
+  try { sessionStorage.setItem(KEY, value); } catch { /* Optional tab preference. */ }
+  try { localStorage.setItem(KEY, value); } catch { /* Optional browser preference. */ }
 }
 function pendingBackup(id: string): boolean {
   try { return localStorage.getItem(BACKUP + id) === 'true'; } catch { return true; }
@@ -177,7 +180,7 @@ export function useWalletSession(
     // selectWallet invalidates any reviews and reads for the previous selection.
     // Independently supervised host daemons keep receiving for other clients.
     adapter.selectWallet(wallet.id);
-    clearRead();
+    clearRead(); setError('');
     selectedId.current = wallet.id; setWalletId(wallet.id);
     setWallets(old => [...old.filter(item => item.id !== wallet.id), wallet]);
     if (profile.current.network !== wallet.network) setProfile(defaultProfile(wallet.network));
@@ -197,29 +200,37 @@ export function useWalletSession(
     }
     // A supervised Umbrel wallet often already serves other clients. Attach
     // directly; if it stopped since the list was read, start it once below.
-    const alreadyRunning = adapter instanceof UmbrelWalletClient && wallet.status === 'running';
-    const alreadyStarting = !manual && adapter instanceof UmbrelWalletClient && wallet.status === 'starting';
-    if (manual && wallet.status === 'restored' && adapter instanceof UmbrelWalletClient) await adapter.resumeRestoredWallet();
-    else if (!alreadyRunning && !alreadyStarting) await adapter.startWallet();
-    if (!valid(token, adapter)) return;
-    if (!alreadyRunning && adapter instanceof UmbrelWalletClient) {
-      // The manager can acknowledge the start before the daemon binds HTTP.
-      // Read its inexpensive readiness flag before opening the snapshot.
-      setStartupWatch('engine');
-      return;
-    }
-    try {
-      const read = await adapter.snapshot();
-      if (valid(token, adapter) && selectedId.current === wallet.id && read.wallet.id === wallet.id) {
-        land(read); setError('');
-        if (adapter instanceof UmbrelWalletClient && !connected(read)) setStartupWatch('primary');
+    const selected = () => mounted.current && generation.current === token.generation &&
+      current.current === adapter && selectedId.current === wallet.id;
+    const start = async () => {
+      const hosted = adapter instanceof UmbrelWalletClient;
+      const alreadyRunning = hosted && wallet.status === 'running';
+      const alreadyStarting = !manual && hosted && ['starting', 'waiting-electrum'].includes(wallet.status);
+      if (manual && wallet.status === 'restored' && hosted) await adapter.resumeRestoredWallet();
+      else if (!alreadyRunning && !alreadyStarting) await adapter.startWallet();
+      if (!selected()) return;
+      if (!alreadyRunning && hosted) {
+        setStartupWatch('engine');
+        return;
       }
-    } catch (cause) {
-      if (!stillStarting(cause)) throw cause;
-      if (!valid(token, adapter)) return;
-      if (alreadyRunning) await adapter.startWallet();
-      if (valid(token, adapter)) setStartupWatch('engine');
-    }
+      try {
+        const read = await adapter.snapshot();
+        if (selected() && read.wallet.id === wallet.id) {
+          land(read); setError('');
+          if (hosted && !connected(read)) setStartupWatch('primary');
+        }
+      } catch (cause) {
+        if (!stillStarting(cause)) throw cause;
+        if (!selected()) return;
+        if (alreadyRunning) await adapter.startWallet();
+        if (selected()) setStartupWatch('engine');
+      }
+    };
+    // Once the owner has selected a hosted wallet, connecting its daemon
+    // must not hold the switch, including on a reload of an offline network.
+    if (adapter instanceof UmbrelWalletClient && !manual) {
+      void start().catch(cause => { if (selected()) setError(errorMessage(cause)); });
+    } else await start();
   }, [clearRead, land, setProfile, valid]);
 
   const wrapClient = useCallback((raw: WalletClientInterface): WalletClientInterface => {
@@ -309,7 +320,8 @@ export function useWalletSession(
       const saved = demoMode.current ? {} : savedSelection();
       const hostProfile = (network: Network): NetworkProfile => ({
         ...preferences.profiles[network],
-        ...(config.defaultElectrum ? { electrum: config.defaultElectrum } : {}),
+        ...(config.defaultElectrum && network === (config.defaultNetwork ?? preferences.selectedNetwork)
+          ? { electrum: config.defaultElectrum } : {}),
       });
       let records = listed;
       if (adapter instanceof UmbrelWalletClient && !demoMode.current && !configured && !restoring &&
@@ -399,6 +411,7 @@ export function useWalletSession(
     if (startupWatch === 'primary' && !primaryKeys) return;
     const keys = primaryKeys.split(',');
     const began = Date.now();
+    let waitingForServer = false;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     const selected = () => active && current.current === client && selectedId.current === walletId &&
@@ -417,7 +430,7 @@ export function useWalletSession(
     } else {
       const poll = async () => {
         if (!selected()) return;
-        if (Date.now() - began >= 150_000) {
+        if (!waitingForServer && Date.now() - began >= 150_000) {
           if (startupWatch === 'engine') setError('The wallet is still starting. Refresh to check again.');
           setStartupWatch(null);
           return;
@@ -431,11 +444,15 @@ export function useWalletSession(
           }
         } catch (cause) {
           // Network interruptions can clear before the normal 12-second poll.
+          if (selected() && cause instanceof WalletError && cause.code === 'WAITING_ELECTRUM') {
+            waitingForServer = true;
+            setError(errorMessage(cause));
+          }
           if (selected() && cause instanceof WalletError && cause.code === 'START_FAILED') {
             setError(errorMessage(cause)); setStartupWatch(null); return;
           }
         }
-        if (selected()) timer = setTimeout(poll, Date.now() - began < 10_000 ? 300 : 1000);
+        if (selected()) timer = setTimeout(poll, waitingForServer ? 3000 : Date.now() - began < 10_000 ? 300 : 1000);
       };
       void poll();
     }
@@ -478,35 +495,58 @@ export function useWalletSession(
     }
   }, [selectWallet]);
 
-  const switchNetwork = useCallback(async (next: NetworkProfile) => {
-    validateProfile(next, true);
-    const adapter = current.current;
-    if (!adapter) throw new WalletError('Open the wallet host first.', 'NO_WALLET');
+  const switchNetwork = useCallback(async (next: NetworkProfile, editServers = true) => {
+    try { validateProfile(next, editServers); }
+    catch (cause) { setSwitchError(errorMessage(cause)); throw cause; }
     const token = begin();
     setSwitching(true); setSwitchTarget(next.network); setSwitchError('');
     try {
-      if (next.network === profile.current.network && selectedId.current && adapter instanceof UmbrelWalletClient) {
-        await adapter.updateWalletSettings({ electrum: next.electrum });
-        if (!valid(token, adapter)) return;
+      const adapter = current.current ?? wrapClient(makeRaw());
+      const sourceId = selectedId.current || adapter.connection.walletId || savedSelection().walletId;
+      const preferences = await loadNetworkPreferences();
+      if (!valid(token)) return;
+      let targetId: string | null = null;
+      let destination = next;
+      if (sourceId && adapter instanceof UmbrelWalletClient) {
+        const target = await adapter.networkWallet(sourceId, {
+          network: next.network, electrum: next.electrum, editServers,
+          primaryUri: reachablePrimary(next.primaryUri, irohAvailable.current),
+        });
+        if (!valid(token)) return;
+        targetId = target.id;
+        destination = { ...next, electrum: target.electrum, primaryUri: target.primaryUri };
       }
-      const [records, preferences] = await Promise.all([adapter.listWallets(), loadNetworkPreferences()]);
-      if (!valid(token, adapter)) return;
+      let records = await adapter.listWallets();
+      if (!valid(token)) return;
+      if (!records.length && !targetId && adapter instanceof UmbrelWalletClient) {
+        await adapter.ensureFirstWallet({
+          network: next.network, electrum: next.electrum,
+          primaryUri: reachablePrimary(next.primaryUri, irohAvailable.current),
+        });
+        if (!valid(token)) return;
+        records = await adapter.listWallets();
+        if (!valid(token)) return;
+      }
       const eligible = records.filter(item => item.network === next.network && item.status !== 'restored');
-      const selected = eligible.find(item => item.id === selectedId.current) ?? eligible[0];
+      const selected = targetId ? eligible.find(item => item.id === targetId) : eligible[0];
+      if (targetId && !selected) throw new WalletError('The selected network wallet is unavailable.', 'WALLET_CHANGED');
       preferences.selectedNetwork = next.network;
-      preferences.profiles[next.network] = next;
+      preferences.profiles[next.network] = destination;
       await saveNetworkPreferences(preferences);
-      if (!valid(token, adapter)) return;
-      setProfile(next); setWallets(records); setNetworkEditor(false);
-      if (selected) await activate(adapter, selected, needsBackup(selected.id), token);
-      else {
+      if (!valid(token)) return;
+      current.current = adapter; setClient(adapter);
+      setProfile(destination); setWallets(records); setNetworkEditor(false);
+      if (selected) {
+        if (selected.firstOpenBackupPending) firstWalletBackupPendingId.current = selected.id;
+        await activate(adapter, selected, needsBackup(selected.id), token);
+      } else {
         selectedId.current = ''; setWalletId(''); clearRead(); setRememberedSession(null);
         if (!demoMode.current) remember('', false);
         callbacks.current.onCloseSheet();
       }
-    } catch (cause) { if (valid(token, adapter)) setSwitchError(errorMessage(cause)); throw cause; }
+    } catch (cause) { if (valid(token)) setSwitchError(errorMessage(cause)); throw cause; }
     finally { finish(token); }
-  }, [activate, begin, clearRead, finish, needsBackup, setProfile, valid]);
+  }, [activate, begin, clearRead, finish, makeRaw, needsBackup, setProfile, valid, wrapClient]);
 
   const leave = useCallback(async (stopSelected: boolean) => {
     // A stop or local lock can overtake a slow connection, create, read or switch.
@@ -585,7 +625,7 @@ export function useWalletSession(
 
   return {
     client, wallets, walletId, snapshot, activeProfile, rememberedSession, deviceHint,
-    initializing: initializing && !showingLastBalance, showingLastBalance, connecting: connecting || startupWatch === 'engine', selecting, refreshing, closing, erasing: false,
+    initializing: initializing && !showingLastBalance, showingLastBalance, connecting: connecting || (startupWatch === 'engine' && !error), selecting, refreshing, closing, erasing: false,
     switching, switchTarget, switchError, networkEditor, deviceVisible, error,
     setError, setSwitchError, setNetworkEditor, setDeviceVisible, refresh, manualRefresh,
     retrySetup, selectWallet, openDevice, openWallet, createDefaultWallet,
