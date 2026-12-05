@@ -7,7 +7,7 @@ Umbrel reads `umbrel-app-store.yml` at the root of the store repository and the 
 Publish the matching release tag from the reviewed source revision with the repository's multi-architecture image workflow. The image package must allow anonymous pulls. Use the app's released version in the following commands.
 
 ```sh
-release_version=0.1.1
+release_version=0.1.2
 release_image="ghcr.io/coreyphillips/chicory-umbrel:$release_version"
 release_digest=$(node store/verify-image.mjs --version "$release_version")
 release_dir=$(mktemp -d)
