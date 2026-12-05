@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
+import type { ComponentRef } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
 import Reanimated from 'react-native-reanimated';
 import { AmountField } from '../../components/AmountField';
@@ -10,14 +11,13 @@ import { usePaneActive } from '../../stage/panes/Pane';
 import { radius, space, type as typography } from '../../theme';
 import { AmountCue, AmountFace } from './AmountCue';
 import {
-  CONTROL,
   CONTROL_ROW,
   ErrorPip,
   GlyphButton,
   TARGET,
 } from './controls';
 import type { Focus } from './focus';
-import { useReceiveHost } from './host';
+import { amountControlSize, useReceiveHost } from './host';
 import type { AmountCue as Cue, Refused } from './model';
 import { PRESETS } from './model';
 import { OfflineSwitch } from './OfflineSwitch';
@@ -30,7 +30,7 @@ const NOTE_MAX = 180;
  * The least a pinned step is given, so a slot squeezed flat still leaves the
  * amount room to scroll above the way on; past that the slot scrolls.
  */
-const PINNED_MIN = CONTROL * 3;
+const PINNED_MIN = 200;
 
 /**
  * The amount to ask for (REDESIGN.md 6, Receive): the amount with its cue
@@ -114,7 +114,14 @@ export function FormStep({
   const { bloom } = useBloom();
   const { room } = useReceiveHost();
   const landing = useLaunchLanding(room);
-  const showNote = noteOpen || note !== '';
+  const noteInput = useRef<ComponentRef<typeof TextInput>>(null);
+  const focusNoteOnOpen = useRef(false);
+  // The entering wrapper starts hidden. Focus after it mounts, and only in
+  // response to opening the pencil so that returning to a pane keeps its focus.
+  useLayoutEffect(() => {
+    if (live && noteOpen && focusNoteOnOpen.current) noteInput.current?.focus();
+    focusNoteOnOpen.current = false;
+  }, [live, noteOpen]);
   // A refused amount is radish until another is entered, and the way on
   // waits for that, dimmed (P10, 19-receive-refusal-pip).
   const refusedAmount = !!error?.amount;
@@ -132,9 +139,12 @@ export function FormStep({
           label={copy.receive.addNote}
           size={TARGET}
           tone="bare"
-          expanded={showNote}
+          expanded={noteOpen}
           disabled={busy}
-          onPress={() => onNoteOpen(!noteOpen)}
+          onPress={() => {
+            focusNoteOnOpen.current = !noteOpen;
+            onNoteOpen(!noteOpen);
+          }}
         />
       </View>
       <AmountCue cue={cue} cap={cap} message={amountMessage || undefined} />
@@ -154,9 +164,10 @@ export function FormStep({
   const header = (
     <>
       {tools}
-      {showNote ? (
+      {noteOpen ? (
         <Reanimated.View entering={riseIn(8)} exiting={sceneOut()}>
           <TextInput
+            ref={noteInput}
             accessibilityLabel={copy.receive.note}
             accessibilityHint={copy.receive.noteHint}
             value={note}
@@ -164,7 +175,6 @@ export function FormStep({
             editable={!busy}
             maxLength={NOTE_MAX}
             maxFontSizeMultiplier={1.4}
-            autoFocus={noteOpen && note === ''}
             autoCorrect={false}
             returnKeyType="done"
             selectionColor={bloom}
@@ -230,7 +240,7 @@ export function FormStep({
             glyph="receive"
             label={copy.receive.continue}
             hint={stale ? copy.receive.stale : undefined}
-            size={CONTROL}
+            size={amountControlSize(room)}
             tone="primary"
             turns
             disabled={!stale && (!ready || refusedAmount)}

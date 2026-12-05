@@ -51,6 +51,7 @@ export function CircleControl({
   busy = false,
   stale = false,
   tone = 'bloom',
+  size = CONTROL,
   children,
   ref,
 }: {
@@ -60,6 +61,7 @@ export function CircleControl({
   busy?: boolean;
   stale?: boolean;
   tone?: Tone;
+  size?: number;
   children?: ReactNode;
   ref?: Ref<ComponentRef<typeof View>>;
 }) {
@@ -103,6 +105,7 @@ export function CircleControl({
         style={[
           styles.circle,
           {
+            width: size, height: size, borderRadius: size / 2,
             backgroundColor: dust ? palette.mocha : fill,
             borderColor: dust ? palette.husk : ring,
           },
@@ -122,8 +125,8 @@ export function CircleControl({
           </View>
         )}
         {busy ? (
-          <View style={styles.orbit}>
-            <Orbit size={CONTROL} stroke={RING} color={ring} />
+          <View style={[styles.orbit, { width: size, height: size }]}>
+            <Orbit size={size} stroke={RING} color={ring} />
           </View>
         ) : null}
       </Pressable>
@@ -197,9 +200,6 @@ export function QuoteRefresh({
 
 const styles = StyleSheet.create({
   circle: {
-    width: CONTROL,
-    height: CONTROL,
-    borderRadius: CONTROL / 2,
     borderWidth: RING,
     alignItems: 'center',
     justifyContent: 'center',
@@ -217,7 +217,5 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: -RING,
     left: -RING,
-    width: CONTROL,
-    height: CONTROL,
   },
 });

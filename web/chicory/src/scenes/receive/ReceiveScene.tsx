@@ -10,7 +10,7 @@ import { MINI_STRIP, STATUS_ROW } from '../../stage/layout';
 import { Arriving } from '../../stage/panes/Arriving';
 import { SceneSlot } from '../../stage/panes/SceneSlot';
 import { useSceneBack, useStage } from '../../stage/StageContext';
-import { ReceiveHostContext, slotRoom } from './host';
+import { ReceiveHostContext, paymentSlotPadding, slotRoom } from './host';
 import type { ReceiveHost } from './host';
 
 /**
@@ -69,6 +69,7 @@ export function ReceiveScene({
       <ReceiveHostContext.Provider value={host}>
         <View testID="receive-slot" style={styles.slot} onLayout={measure}>
           <SceneSlot
+            padding={paymentSlotPadding(slot)}
             label={copy.scene.receive}
             offset={STATUS_ROW + MINI_STRIP}
           >

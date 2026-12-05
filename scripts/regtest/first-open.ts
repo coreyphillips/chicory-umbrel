@@ -120,7 +120,7 @@ try {
     const footer = page.locator('.browser-wallet-identity');
     await expect(footer).toHaveAttribute('data-wallet', wallet.id);
     await expect(footer.getByText('regtest', { exact: true })).toBeVisible();
-    await expect(footer.getByText('On Umbrel', { exact: true })).toBeVisible();
+    await expect(footer.getByText('On Umbrel', { exact: true })).toHaveCount(0);
     await expect(footer.getByRole('combobox')).toHaveCount(0);
     await expect(footer.getByText(/^(wallet|my wallet)$/i)).toHaveCount(0);
     await context.close();

@@ -51,6 +51,7 @@ test('concurrent first opens share one wallet identity and never return its secr
 	assert.deepEqual(a, { walletId: m.registry.list()[0].id, backupPending: true });
 	assert.deepEqual(b, a);
 	assert.equal(starts, 1);
+	assert.equal(m.list()[0].firstOpenBackupPending, true);
 	assert.deepEqual(fs.readdirSync(path.join(root, 'wallets')), [a.walletId]);
 	const rec = m.registry.get(a.walletId);
 	assert.equal(rec.network, profile.network);
@@ -68,6 +69,7 @@ test('concurrent first opens share one wallet identity and never return its secr
 	m.acknowledgeFirstWalletBackup(a.walletId);
 	m.registry.upsert(rec); // A daemon callback that already held this record.
 	assert.equal(manager().firstWalletBackupPendingId(), null);
+	assert.equal(manager().list()[0].firstOpenBackupPending, false);
 	assert.deepEqual(await m.ensureFirstWallet(profile), skipped);
 	assert.equal(starts, 1);
 });
@@ -92,6 +94,7 @@ test('registered, held or deliberately removed wallets are never provisioned on 
 	m.registry.upsert(existing);
 	assert.deepEqual(await m.ensureFirstWallet(profile), skipped);
 	m.registry.upsert({ ...existing, restoreHold: true, firstOpenBackupPending: true });
+	assert.equal(m.list()[0].firstOpenBackupPending, false);
 	assert.deepEqual(await m.ensureFirstWallet(profile), skipped);
 	m.registry.remove(existing.id);
 	assert.deepEqual(await manager().ensureFirstWallet(profile), skipped);

@@ -40,6 +40,14 @@ type Remembered = {
   prepared?: boolean; backupPending?: boolean;
 };
 type Action = { generation: number };
+type StartupWatch = 'engine' | 'primary' | 'channels' | null;
+
+const stillStarting = (cause: unknown) => cause instanceof WalletError &&
+  (cause.code === 'NOT_RUNNING' || cause.code === 'PROXY_ERROR');
+
+function connected(read: WalletSnapshot) {
+  return read.primaries?.length ? read.primaries.some(peer => peer.connected) : read.primary.connected;
+}
 const KEY = 'chicory:host-selection';
 const BACKUP = 'chicory:backup-pending:';
 const liveWalletMethods = new Set<PropertyKey>([
@@ -88,7 +96,7 @@ export function useWalletSession(
   const [snapshot, setSnapshot] = useState<WalletSnapshot | null>(null);
   const hasLive = useRef(false);
   const [showingLastBalance, setShowingLastBalance] = useState(false);
-  const [awaitingStart, setAwaitingStart] = useState(false);
+  const [startupWatch, setStartupWatch] = useState<StartupWatch>(null);
   const [activeProfile, setActiveProfile] = useState(() => defaultProfile('mainnet'));
   const profile = useRef(activeProfile);
   const irohAvailable = useRef<boolean | undefined>(undefined);
@@ -142,7 +150,8 @@ export function useWalletSession(
   const land = useCallback((read: WalletSnapshot) => {
     if (read.wallet.id !== selectedId.current || read.wallet.network !== profile.current.network) return;
     hasLive.current = true;
-    setAwaitingStart(false);
+    setStartupWatch(watch => watch === 'engine' || watch === 'primary'
+      ? (connected(read) ? 'channels' : 'primary') : watch);
     setShowingLastBalance(false);
     setSnapshot(old => old?.wallet.id === read.wallet.id && old.wallet.network === read.wallet.network
       ? mergeSnapshot(old, read) : read);
@@ -156,7 +165,7 @@ export function useWalletSession(
 
   const clearRead = useCallback(() => {
     hasLive.current = false;
-    setAwaitingStart(false);
+    setStartupWatch(null);
     setShowingLastBalance(false);
     setSnapshot(null);
   }, []);
@@ -186,17 +195,30 @@ export function useWalletSession(
         }
       }).catch(() => {});
     }
+    // A supervised Umbrel wallet often already serves other clients. Attach
+    // directly; if it stopped since the list was read, start it once below.
+    const alreadyRunning = adapter instanceof UmbrelWalletClient && wallet.status === 'running';
+    const alreadyStarting = !manual && adapter instanceof UmbrelWalletClient && wallet.status === 'starting';
     if (manual && wallet.status === 'restored' && adapter instanceof UmbrelWalletClient) await adapter.resumeRestoredWallet();
-    else await adapter.startWallet();
+    else if (!alreadyRunning && !alreadyStarting) await adapter.startWallet();
     if (!valid(token, adapter)) return;
+    if (!alreadyRunning && adapter instanceof UmbrelWalletClient) {
+      // The manager can acknowledge the start before the daemon binds HTTP.
+      // Read its inexpensive readiness flag before opening the snapshot.
+      setStartupWatch('engine');
+      return;
+    }
     try {
       const read = await adapter.snapshot();
       if (valid(token, adapter) && selectedId.current === wallet.id && read.wallet.id === wallet.id) {
         land(read); setError('');
+        if (adapter instanceof UmbrelWalletClient && !connected(read)) setStartupWatch('primary');
       }
     } catch (cause) {
-      if (!(cause instanceof WalletError && ['NOT_RUNNING', 'PROXY_ERROR'].includes(cause.code))) throw cause;
-      if (valid(token, adapter)) setAwaitingStart(true);
+      if (!stillStarting(cause)) throw cause;
+      if (!valid(token, adapter)) return;
+      if (alreadyRunning) await adapter.startWallet();
+      if (valid(token, adapter)) setStartupWatch('engine');
     }
   }, [clearRead, land, setProfile, valid]);
 
@@ -269,16 +291,21 @@ export function useWalletSession(
     try {
       if (configured) validateProfile(configured, true);
       const adapter = current.current ?? wrapClient(makeRaw());
-      const [listed, preferences] = await Promise.all([
-        adapter.listWallets(), loadNetworkPreferences(),
+      const [listed, preferences, initialConfig] = await Promise.all([
+        adapter.listWallets(), loadNetworkPreferences(), adapter.getConfig(),
       ]);
       if (!valid(token)) return;
-      // Read the backup marker after the list so a wallet just created in
-      // another tab already has its host-side reminder when selected here.
-      const config: UmbrelHostConfig = await adapter.getConfig();
-      if (!valid(token)) return;
+      let config: UmbrelHostConfig = initialConfig;
+      // Hosts before the per-wallet marker only publish it in config. Read
+      // again after their list to cover a first open racing in another tab.
+      if (config.firstWalletBackupPendingId !== undefined && listed.some(wallet => wallet.firstOpenBackupPending === undefined)) {
+        config = await adapter.getConfig();
+        if (!valid(token)) return;
+      }
       irohAvailable.current = config.irohAvailable;
-      firstWalletBackupPendingId.current = config.firstWalletBackupPendingId ?? null;
+      firstWalletBackupPendingId.current = listed.every(wallet => wallet.firstOpenBackupPending !== undefined)
+        ? listed.find(wallet => wallet.firstOpenBackupPending)?.id ?? null
+        : config.firstWalletBackupPendingId ?? null;
       const saved = demoMode.current ? {} : savedSelection();
       const hostProfile = (network: Network): NetworkProfile => ({
         ...preferences.profiles[network],
@@ -353,35 +380,67 @@ export function useWalletSession(
     finally { if (reading.current === token) reading.current = null; }
   }, [land]);
   useEffect(() => {
-    if (!client || !walletId) return;
+    if (!client || !walletId || startupWatch === 'engine') return;
     const wake = () => { if (document.visibilityState === 'visible') void refresh(); };
     const timer = setInterval(wake, 12000);
     document.addEventListener('visibilitychange', wake);
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', wake); };
-  }, [client, walletId, refresh]);
+  }, [client, walletId, refresh, startupWatch]);
 
-  // A daemon start can acknowledge before its HTTP listener opens. Poll the light
-  // manager record until it can serve a live snapshot, then return to the normal cadence.
+  // Once the engine serves a live balance, only check its peers while the
+  // primary connects. Fetching a whole snapshot on every tick fans out into
+  // more than a dozen requests. A connected primary triggers a fresh read
+  // immediately, then two more as the Lightning channels become usable.
+  const primaryKeys = snapshot?.primaries?.length
+    ? snapshot.primaries.map(peer => peer.pubkey.toLowerCase()).join(',')
+    : primaryPubkey(snapshot);
   useEffect(() => {
-    if (!awaitingStart || !walletId || !(client instanceof UmbrelWalletClient)) return;
-    const expires = Date.now() + 150_000;
+    if (!startupWatch || !walletId || !(client instanceof UmbrelWalletClient)) return;
+    if (startupWatch === 'primary' && !primaryKeys) return;
+    const keys = primaryKeys.split(',');
+    const began = Date.now();
     let active = true;
-    let checking = false;
-    const poll = async () => {
-      if (!active || checking || action.current || document.visibilityState !== 'visible') return;
-      checking = true;
-      try {
-        if (Date.now() >= expires) throw new Error('The wallet is still starting. Refresh to check again.');
-        const ready = await client.readyForSnapshot();
-        if (active && ready) await refresh();
-      } catch (cause) {
-        if (active) { setError(errorMessage(cause)); setAwaitingStart(false); }
-      } finally { checking = false; }
-    };
-    const timer = setInterval(poll, 1000);
-    void poll();
-    return () => { active = false; clearInterval(timer); };
-  }, [awaitingStart, client, walletId, refresh]);
+    let timer: ReturnType<typeof setTimeout>;
+    const selected = () => active && current.current === client && selectedId.current === walletId &&
+      client.connection.walletId === walletId;
+    const visible = () => document.visibilityState === 'visible' && !action.current;
+    if (startupWatch === 'channels') {
+      let reads = 0;
+      const settle = async () => {
+        if (!selected()) return;
+        if (visible()) await refresh();
+        if (!selected()) return;
+        if (++reads === 2) setStartupWatch(null);
+        else timer = setTimeout(settle, 4500);
+      };
+      timer = setTimeout(settle, 1500);
+    } else {
+      const poll = async () => {
+        if (!selected()) return;
+        if (Date.now() - began >= 150_000) {
+          if (startupWatch === 'engine') setError('The wallet is still starting. Refresh to check again.');
+          setStartupWatch(null);
+          return;
+        }
+        try {
+          if (visible()) {
+            const ready = startupWatch === 'engine'
+              ? await client.readyForSnapshot()
+              : await client.hasConnectedPrimary(keys);
+            if (ready && selected() && visible()) await refresh();
+          }
+        } catch (cause) {
+          // Network interruptions can clear before the normal 12-second poll.
+          if (selected() && cause instanceof WalletError && cause.code === 'START_FAILED') {
+            setError(errorMessage(cause)); setStartupWatch(null); return;
+          }
+        }
+        if (selected()) timer = setTimeout(poll, Date.now() - began < 10_000 ? 300 : 1000);
+      };
+      void poll();
+    }
+    return () => { active = false; clearTimeout(timer); };
+  }, [startupWatch, client, walletId, primaryKeys, refresh]);
 
   const manualRefresh = useCallback(async () => {
     const adapter = current.current;
@@ -520,13 +579,13 @@ export function useWalletSession(
     };
   }, []);
   useEffect(() => {
-    if (view.paused) void leave(false);
+    if (view.paused) { if (current.current || action.current) void leave(false); }
     else void connect(undefined, {}, true).catch(() => {});
   }, [view.paused, connect, leave]);
 
   return {
     client, wallets, walletId, snapshot, activeProfile, rememberedSession, deviceHint,
-    initializing: initializing && !showingLastBalance, showingLastBalance, connecting: connecting || awaitingStart, selecting, refreshing, closing, erasing: false,
+    initializing: initializing && !showingLastBalance, showingLastBalance, connecting: connecting || startupWatch === 'engine', selecting, refreshing, closing, erasing: false,
     switching, switchTarget, switchError, networkEditor, deviceVisible, error,
     setError, setSwitchError, setNetworkEditor, setDeviceVisible, refresh, manualRefresh,
     retrySetup, selectWallet, openDevice, openWallet, createDefaultWallet,

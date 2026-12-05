@@ -242,3 +242,21 @@ test('the startup poll keeps polling through the rebuild rather than entering th
 	assert.equal(rt.healthy, true);
 	assert.equal(m.logs.filter((l) => l.includes('holding for a guardian restore')).length, 0);
 });
+
+test('a starting daemon is checked again after 100 ms and starts its primary setup immediately', async (t) => {
+	const rt = state();
+	const m = managerWith(rt);
+	let probes = 0;
+	let setups = 0;
+	m._probeHealth = async () => (++probes === 1 ? { kind: 'down' } : { kind: 'ok' });
+	m._onHealthy = async () => { setups++; };
+	t.mock.timers.enable({ apis: ['setTimeout'] });
+	const started = m._pollHealth('w1');
+	await new Promise(resolve => setImmediate(resolve));
+	t.mock.timers.tick(100);
+	await new Promise(resolve => setImmediate(resolve));
+	assert.equal(probes, 2);
+	assert.equal(setups, 1);
+	assert.equal(rt.healthy, true);
+	await started;
+});

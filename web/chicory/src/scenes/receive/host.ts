@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import { SLOT_PADDING } from '../../stage/layout';
+import { PRIMARY_CONTROL, SLOT_PADDING } from '../../stage/layout';
 
 /**
  * What the Receive scene does for the screen it holds, which the screen
@@ -32,6 +32,17 @@ export const ReceiveHostContext = createContext<ReceiveHost>(nothing);
 
 export const useReceiveHost = () => useContext(ReceiveHostContext);
 
+export function paymentSlotPadding(height: number | null) {
+  return {
+    paddingTop: height !== null && height < 290 ? 4 : SLOT_PADDING.top,
+    paddingBottom: height !== null && height < 540 ? 12 : SLOT_PADDING.bottom,
+  };
+}
+
+export function amountControlSize(room?: number): number {
+  return room !== undefined && room < 480 ? 64 : PRIMARY_CONTROL;
+}
+
 /**
  * The room a step has in a slot `height` points tall over a bottom inset of
  * `bottom`: what is left inside the slot's own padding and clear of the
@@ -39,8 +50,6 @@ export const useReceiveHost = () => useContext(ReceiveHostContext);
  * never scrolls by a fraction.
  */
 export function slotRoom(height: number, bottom: number): number {
-  return Math.max(
-    0,
-    Math.floor(height - SLOT_PADDING.top - SLOT_PADDING.bottom - bottom),
-  );
+  const { paddingTop, paddingBottom } = paymentSlotPadding(height);
+  return Math.max(0, Math.floor(height - paddingTop - paddingBottom - bottom));
 }

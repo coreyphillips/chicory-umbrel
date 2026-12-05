@@ -74,7 +74,8 @@ const ffor = require('./ffor');
 const netmode = require('./network-mode');
 
 const HEALTH_TIMEOUT_MS = 45000;
-const HEALTH_POLL_MS = 500;
+const HEALTH_POLL_MS = 100;
+const CHECKPOINT_REBUILD_POLL_MS = 500;
 // How long an edit to a lightning-first wallet's primary waits, before it
 // answers, for the restarted daemon to be linked with its primary again.
 // The phone's engine reconnects before it answers, and the app reads the
@@ -172,6 +173,7 @@ class WalletManager {
 			defaultElectrum: config.defaultElectrum.host ? { ...config.defaultElectrum } : null
 		});
 		this.runtime = new Map();
+		this.shuttingDown = false;
 		this.receiptEvents = new EventEmitter();
 		// Per-wallet durable channel history (see channel-events.js). Keyed
 		// separately from runtime state so it is readable while a wallet is
@@ -252,8 +254,8 @@ class WalletManager {
 					'dial without the proxy, so their .onion peers stay out of reach\n'
 			);
 		}
-		// Publish the inbound hidden service via the app's own Tor before boot
-		// so announce-enabled wallets advertise the onion from the start.
+		// Publish inbound Lightning in parallel with HTTP startup. Only wallets
+		// that announce the onion need the first attempt before they spawn.
 		if (config.torProxyIp && config.torPassword) {
 			const ports = Array.from(
 				{ length: ANNOUNCE_PORT_COUNT },
@@ -268,7 +270,7 @@ class WalletManager {
 				log: (m) => process.stdout.write(`${m}\n`),
 				onPublished: (onion) => this._onOnion(onion)
 			});
-			this.onion = await this.torControl.start();
+			this.firstOnionAttempt = this.torControl.start();
 		}
 		for (const rec of this.registry.list()) {
 			if (rec.running) {
@@ -1675,6 +1677,7 @@ class WalletManager {
 	}
 
 	async startWallet(id, { resumeRestored = false } = {}) {
+		if (this.shuttingDown) throw httpError(503, 'SHUTTING_DOWN', 'The wallet manager is shutting down.');
 		const rec = this.registry.get(id);
 		if (!rec) throw httpError(404, 'NOT_FOUND', 'Wallet not found');
 		if (rec.restoreHold) {
@@ -1699,6 +1702,10 @@ class WalletManager {
 			rt.electrumWait = null;
 		}
 
+		if (this.firstOnionAttempt && rec.announce && !rec.onchainOnly && netmode.usesOnion(netmode.networkMode(rec))) {
+			await this.firstOnionAttempt;
+			if (rt.stopping) return;
+		}
 		const reachable = await this._probeElectrum(rec.electrum);
 		// A stop that arrived while the probe was out wins: stopWallet found
 		// no child to kill and wrote running=false, so spawning now would
@@ -2250,7 +2257,7 @@ class WalletManager {
 				// in progress, not a hold.
 				if (this._rebuildingOnCheckpoint(rec, rt, id)) {
 					if (Date.now() >= deadline) return;
-					await sleep(HEALTH_POLL_MS);
+					await sleep(CHECKPOINT_REBUILD_POLL_MS);
 					continue;
 				}
 				// Up, holding, and staying that way until someone runs the
@@ -4266,6 +4273,7 @@ class WalletManager {
 			healthy: rt.healthy,
 			lastStartError: rt.lastStartError,
 			createdAt: rec.createdAt,
+			firstOpenBackupPending: rec.firstOpenBackupPending === true && !rec.restoreHold,
 			// The backup stamp and whether the wallet has been edited since it
 			// was taken: what is on this record is the half of a wallet no
 			// amount of chain scanning brings back.
@@ -4419,6 +4427,7 @@ class WalletManager {
 	}
 
 	async shutdown() {
+		this.shuttingDown = true;
 		if (this.torControl) this.torControl.stop();
 		this.torProbeStopped = true;
 		if (this.torProbeTimer) {
@@ -4427,6 +4436,7 @@ class WalletManager {
 		}
 		const pending = [];
 		for (const rt of this.runtime.values()) {
+			rt.stopping = true;
 			if (rt.electrumWait) {
 				clearTimeout(rt.electrumWait);
 				rt.electrumWait = null;
@@ -4437,10 +4447,7 @@ class WalletManager {
 			}
 			this._stopDfWatch(rt);
 			this._stopEvents(rt);
-			if (rt.proc) {
-				rt.stopping = true;
-				pending.push(this._killProc(rt.proc));
-			}
+			if (rt.proc) pending.push(this._killProc(rt.proc));
 		}
 		await Promise.all(pending);
 	}

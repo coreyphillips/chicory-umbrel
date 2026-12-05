@@ -108,7 +108,7 @@ export function AmountField({
       symbol={symbol}
     >
       {presets?.length ? (
-        <View style={styles.presets}>
+        <View {...{ dataSet: { amountPresets: 'true' } }} style={styles.presets}>
           {presets.map(preset => (
             <Chip
               key={preset}
@@ -135,6 +135,5 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     flexWrap: 'wrap',
     gap: space.xs,
-    paddingVertical: space.xs,
   },
 });

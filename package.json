@@ -1,13 +1,13 @@
 {
   "name": "chicory-umbrel",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "license": "MIT",
   "type": "module",
   "description": "Chicory's wallet interface for a self-hosted Umbrel wallet.",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
-    "build": "vite build",
+    "build": "vite build && node scripts/compress-assets.mjs",
     "preview": "vite preview --host 127.0.0.1",
     "start": "node server/index.js",
     "typecheck": "tsc --noEmit",

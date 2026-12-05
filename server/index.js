@@ -11,6 +11,7 @@ const { browserOrigin } = require('./browser-origin');
 const { releaseUpstreamOnClose } = require('./proxy-release');
 const { mountPhoneControl } = require('./phone-control');
 const { mountPaymentNotes } = require('./payment-notes');
+const { mountBrowserAssets } = require('./browser-assets');
 const { mountWarmBalances } = require('./warm-balance');
 const { mountBrowserWalletApi, atomicSave } = require('./browser-wallet');
 const { createWalletDrains } = require('./wallet-drain');
@@ -337,7 +338,10 @@ async function main() {
 		res.json({ ok: true, result: manager.guardianCandidates() })
 	);
 
-	api.get('/wallets', (req, res) => res.json({ ok: true, result: manager.list() }));
+	api.get('/wallets', (req, res) => {
+		res.set('Cache-Control', 'no-store');
+		res.json({ ok: true, result: manager.list() });
+	});
 
 	const firstOpenOrigin = browserOrigin('x-chicory-first-open', 'Open your wallet in Chicory.');
 	api.post('/wallets/first-open', ownerGuard, firstOpenOrigin, asyncHandler(async (req, res) => {
@@ -604,13 +608,15 @@ async function main() {
 		app.use('/vendor/swagger', express.static(swaggerPath));
 	}
 	const publicDir = process.env.PUBLIC_DIR || path.join(__dirname, '..', 'dist');
+	mountBrowserAssets(app, publicDir);
 	app.use(express.static(publicDir));
 	// Client-side routing fallback: serve index.html for non-API GET routes.
 	app.get('*', (req, res, next) => {
 		if (
 			req.path.startsWith('/api') ||
 			req.path.startsWith('/wallets') ||
-			req.path.startsWith('/vendor')
+			req.path.startsWith('/vendor') ||
+			req.path.startsWith('/assets/')
 		) {
 			return next();
 		}

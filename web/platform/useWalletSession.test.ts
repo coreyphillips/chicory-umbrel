@@ -83,6 +83,7 @@ class Host extends UmbrelWalletClient {
   override async getConfig() { this.events.push('config'); return this.config(); }
   override async listWallets() { this.events.push('list'); return this.list ? this.list() : this.records; }
   override async resumeRestoredWallet() { this.events.push(`resume:${this.connection.walletId}`); }
+  override async readyForSnapshot() { this.events.push('ready'); return true; }
   override async startWallet() { this.events.push(`start:${this.connection.walletId}`); await this.start(); }
   override async stopWallet() { this.events.push(`stop:${this.connection.walletId}`); await this.stop(); }
   override async refreshWallet() { this.events.push('reconnect'); await this.reconnect(); }
@@ -452,7 +453,7 @@ test('a saved locked wallet waits for an explicit open instead of auto-starting 
   assert.equal(host.events.some(item => item.startsWith('start:')), false);
   await act(async () => { await app.session.openWallet(); });
   assert.equal(app.session.walletId, record.id);
-  assert.ok(reopen.events.includes(`start:${record.id}`));
+  assert.ok(reopen.events.includes(`snapshot:${record.id}`));
 });
 
 test('Welcome network setup never reopens a saved wallet from a different network', async () => {
@@ -595,7 +596,7 @@ test('a restored wallet stays in the picker until its owner chooses it', async (
 test('a returning wallet labels original figures and gates payment calls until a fresh read', async () => {
   const host = new Host();
   const blocked = deferred<void>();
-  host.start = () => blocked.promise;
+  host.read = async () => { await blocked.promise; return snapshot(record); };
   const at = Date.now() - 1000;
   const { balance } = snapshot(record, 777);
   const writes: number[] = [];
@@ -655,6 +656,59 @@ test('a hidden or restored wallet never requests its saved balance', async () =>
   await act(async () => { await app.session.selectWallet(host.records[0]); });
   assert.equal(reads, 0);
   assert.equal(app.session.showingLastBalance, false);
+});
+
+test('a stopped wallet is started once and waits for readiness before requesting its snapshot', async () => {
+  const host = new Host([{ ...record, status: 'stopped' }]);
+  const ready = deferred<boolean>();
+  host.readyForSnapshot = () => ready.promise;
+  const app = await mount(host);
+  assert.deepEqual(host.events.filter(event => event.startsWith('start:')), ['start:wallet-1']);
+  assert.ok(!host.events.some(event => event.startsWith('snapshot:')));
+  await act(async () => ready.resolve(true));
+  assert.equal(app.session.snapshot?.balance.totalSats, 100);
+  assert.equal(app.session.connecting, false);
+});
+
+test('an opening wallet follows its existing start without issuing another start request', async () => {
+  const host = new Host([{ ...record, status: 'starting' }]);
+  const app = await mount(host);
+  assert.ok(host.events.includes('ready'));
+  assert.ok(!host.events.includes('start:wallet-1'));
+  assert.equal(app.session.snapshot?.wallet.id, record.id);
+});
+
+test('the running wallet path overlaps list and config and uses the marker from that wallet list', async () => {
+  const host = new Host();
+  const list = deferred<WalletRecord[]>();
+  host.list = () => list.promise;
+  host.config = async () => ({ defaultNetwork: 'mainnet', firstWalletBackupPendingId: null } as HostConfig);
+  const app = await mount(host);
+  assert.ok(host.events.includes('config'), 'config starts before the list resolves');
+  await act(async () => list.resolve([{ ...record, firstOpenBackupPending: true }]));
+  assert.equal(app.session.rememberedSession?.backupPending, true);
+  assert.equal(host.events.filter(event => event === 'config').length, 1);
+  assert.ok(!host.events.includes('start:wallet-1'));
+  assert.equal(app.session.snapshot?.wallet.id, record.id);
+});
+
+test('a live balance stays usable while the primary reconnects and the next read follows the peer', async () => {
+  const host = new Host();
+  const peer = deferred<boolean>();
+  const keys: string[][] = [];
+  host.hasConnectedPrimary = async (pubkeys) => { keys.push(pubkeys); return peer.promise; };
+  const first = snapshot(record, 10);
+  first.primary.connected = false;
+  let read = first;
+  host.read = async () => read;
+  const app = await mount(host);
+  assert.equal(app.session.connecting, false);
+  assert.equal(app.session.showingLastBalance, false);
+  assert.deepEqual(keys, [[DEFAULT_PRIMARY_URI.split('@')[0]]]);
+  read = snapshot(record, 100);
+  await act(async () => peer.resolve(true));
+  assert.equal(app.session.snapshot?.primary.connected, true);
+  assert.equal(app.session.snapshot?.balance.totalSats, 100);
 });
 
 test('an acknowledged daemon start recovers from NOT_RUNNING as soon as the manager is ready', async () => {

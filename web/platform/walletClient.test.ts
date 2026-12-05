@@ -47,13 +47,46 @@ function fixture(
 test('lists only Lightning-first wallets and retains shared selection validation', async () => {
   const { client, calls } = fixture(path => {
     assert.equal(path, '/api/wallets');
-    return response([record, { ...record, id: 'ordinary', lfbw: { enabled: false } }]);
+    return response([{ ...record, firstOpenBackupPending: true }, { ...record, id: 'ordinary', lfbw: { enabled: false } }]);
   });
-  assert.deepEqual((await client.listWallets()).map(wallet => wallet.id), ['wallet-1']);
+  const list = await client.listWallets();
+  assert.deepEqual(list.map(wallet => wallet.id), ['wallet-1']);
+  assert.equal(list[0].firstOpenBackupPending, true);
   client.selectWallet('wallet-1');
   assert.equal(client.connection.walletId, 'wallet-1');
   assert.throws(() => client.selectWallet('../other'), { code: 'INVALID_WALLET' });
   assert.equal(calls.length, 1);
+});
+
+test('startup watches only connected, configured peers for the currently selected wallet', async () => {
+  const peers = Promise.withResolvers<Response>();
+  const { client, calls } = fixture(() => peers.promise, record.id);
+  const key = record.lfbw.primaryPubkey;
+  const pending = client.hasConnectedPrimary([key]);
+  client.selectWallet('wallet-2');
+  peers.resolve(response([{ pubkey: key.toUpperCase(), state: 'ready' }, { pubkey: 'other', state: 'disconnected' }]));
+  assert.equal(await pending, false, 'a late peer read belongs to the old wallet');
+  const open = fixture(() => response([{ pubkey: key.toUpperCase(), connected: true }]), record.id).client;
+  assert.equal(await open.hasConnectedPrimary(['different']), false);
+  assert.equal(await open.hasConnectedPrimary(['different', key]), true);
+  assert.deepEqual(calls.map(call => call.path), ['/wallets/wallet-1/api/peers']);
+});
+
+test('the initial snapshot reads supported channel activity alongside a pending daemon read', async () => {
+  const info = Promise.withResolvers<Response>();
+  const { client, calls } = fixture(path => {
+    if (path === '/api/config') return response({ channelSendAvailable: true });
+    if (path === '/api/wallets/wallet-1') return response(record);
+    if (path.endsWith('/api/info')) return info.promise;
+    return response([]);
+  }, record.id);
+  await client.getConfig();
+  const read = client.snapshot();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.filter(call => call.path === '/api/config').length, 1);
+  assert.ok(calls.some(call => call.path.endsWith('/api/channel-send/list')));
+  info.resolve(response(null, 503));
+  await assert.rejects(read);
 });
 
 test('new wallet creation remains on the create route and selects its record', async () => {

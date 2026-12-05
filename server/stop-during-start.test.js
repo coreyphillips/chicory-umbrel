@@ -59,6 +59,18 @@ function harness() {
 
 const tick = () => new Promise((r) => setImmediate(r));
 
+test('shutdown cancels a pending start and refuses a late restart without changing the boot preference', async () => {
+	const { m, rec } = harness();
+	const starting = m.startWallet(rec.id);
+	await m.shutdown();
+	m.releaseProbe(true);
+	await starting;
+	await assert.rejects(m.startWallet(rec.id), { code: 'SHUTTING_DOWN' });
+	assert.equal(m.runtimeState(rec.id).proc, null);
+	assert.equal(spawned.length, 0);
+	assert.equal(rec.running, true);
+});
+
 test('a stop during the Electrum probe cancels the start: nothing spawns, running stays false', async () => {
 	const { m, rec } = harness();
 	const rt = m.runtimeState('w1');
