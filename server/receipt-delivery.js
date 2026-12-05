@@ -25,12 +25,13 @@ function createReceiptDelivery({
   snapshot,
   directory = path.join(config.dataDir, 'receipt-delivery'),
   providers,
+  getAmountFormat,
   now = Date.now,
   intervalMs = 30000,
   log = console.warn,
 }) {
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-  providers ??= createReceiptProviders(directory);
+  providers ??= createReceiptProviders(directory, process.env, { getAmountFormat });
   const dbFile = path.join(directory, 'delivery.sqlite');
   const db = new DatabaseSync(dbFile);
   fs.chmodSync(dbFile, 0o600);

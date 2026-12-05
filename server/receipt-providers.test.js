@@ -33,7 +33,9 @@ test('Web Push encrypts only the fields requested by this phone and pads detaile
     keys: { p256dh: receiver.getPublicKey().toString('base64url'), auth: auth.toString('base64url') },
   };
   const messages = [], sizes = [];
+  let hostFormat = null;
   const provider = createReceiptProviders(dir, env, {
+    getAmountFormat: () => { if (hostFormat instanceof Error) throw hostFormat; return hostFormat; },
     post: async (request) => {
       assert.equal(request.endpoint, sub.endpoint);
       assert.equal(request.headers['Content-Encoding'], 'aes128gcm');
@@ -66,15 +68,24 @@ test('Web Push encrypts only the fields requested by this phone and pads detaile
   const send = (subscription, receipt) => provider.send(subscription, crypto.randomUUID(), new AbortController().signal, receipt);
   assert.equal(await send(sub, summary), 'sent');
   assert.equal(await send(detailed, summary), 'sent');
+  hostFormat = 'btc';
+  assert.equal(await send(detailed, { ...summary, amountFormat: 'sats' }), 'sent');
+  hostFormat = 'sats';
+  assert.equal(await send(detailed, summary), 'sent');
+  hostFormat = new Error('unreadable display preference');
+  assert.equal(await send(detailed, summary), 'sent');
   assert.equal(await send(detailed, { count: 3, amountSats: -1, method: 'private' }), 'sent');
   assert.equal(await send(detailed, { count: 0 }), 'sent');
   assert.deepEqual(messages, [
     { type: 'chicory.receipt.v1' },
-    { type: 'chicory.receipt.v1', receipt: { count: 1, amountSats: 2100, method: 'lightning' } },
+    ...['symbol', 'btc', 'sats'].map(amountFormat => ({
+      type: 'chicory.receipt.v1', receipt: { count: 1, amountSats: 2100, amountFormat, method: 'lightning' },
+    })),
+    { type: 'chicory.receipt.v1', receipt: { count: 1, method: 'lightning' } },
     { type: 'chicory.receipt.v1', receipt: { count: 3 } },
     { type: 'chicory.receipt.v1' },
   ]);
-  assert.equal(sizes[1], sizes[2]);
+  assert.equal(new Set(sizes.slice(1, -1)).size, 1);
 });
 test('APNs signs a provider token and issues a user-visible production notification to the pinned app', async (t) => {
   const dir = directory(t);

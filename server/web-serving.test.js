@@ -73,6 +73,26 @@ test('the manager serves the selected browser build and keeps missing API routes
   const saved = await fetch(settings, { headers });
   assert.equal(saved.headers.get('cache-control'), 'no-store');
   assert.deepEqual(await saved.json(), { ok: true, result: enable });
+  const amountFormat = origin + '/api/amount-format';
+  const saveFormat = body => fetch(amountFormat, { method: 'PUT', headers, body: JSON.stringify(body) });
+  assert.equal((await fetch(amountFormat)).status, 403);
+  assert.equal((await fetch(amountFormat, { ...put, headers: { ...headers, Origin: 'https://other.invalid' } })).status, 403);
+  assert.deepEqual(await (await fetch(amountFormat, { headers })).json(), { ok: true, result: { format: null } });
+  for (const body of [{}, { format: 'EUR' }, { format: 'btc', onlyIfUnset: 'false' }])
+    assert.equal((await saveFormat(body)).status, 400);
+  assert.deepEqual(await (await saveFormat({ format: 'sats', onlyIfUnset: true })).json(),
+    { ok: true, result: { format: 'sats' } });
+  const chosen = { ok: true, result: { format: 'btc' } };
+  assert.deepEqual(await (await saveFormat({ format: 'btc' })).json(), chosen);
+  assert.deepEqual(await (await saveFormat({ format: 'symbol', onlyIfUnset: true })).json(), chosen);
+  assert.deepEqual(await (await fetch(amountFormat, { headers })).json(), chosen);
+  const file = path.join(dir, 'data', 'amount-format.json');
+  assert.deepEqual(JSON.parse(await fs.readFile(file, 'utf8')), { format: 'btc' });
+  assert.equal((await fs.stat(file)).mode & 0o777, 0o600);
+  await fs.writeFile(file, '{');
+  assert.equal((await fetch(amountFormat, { headers })).status, 503);
+  assert.equal((await saveFormat({ format: 'symbol', onlyIfUnset: true })).status, 503);
+  assert.deepEqual(await (await saveFormat({ format: 'btc' })).json(), chosen);
   const switchWallet = origin + '/api/wallets/missing/network-wallet';
   const switchRequest = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' };
   assert.equal((await fetch(switchWallet, switchRequest)).status, 403);

@@ -1,6 +1,6 @@
-export async function phoneAdmin<T>(path: string, method = 'GET', body: object = {}): Promise<T> {
+export async function phoneAdmin<T>(path: string, method = 'GET', body: object = {}, signal?: AbortSignal): Promise<T> {
   const response = await fetch(path, {
-    method, cache: 'no-store', credentials: 'same-origin', redirect: 'error',
+    method, signal, cache: 'no-store', credentials: 'same-origin', redirect: 'error',
     headers: { 'X-Chicory-Pairing': '1', ...(method === 'GET' ? {} : { 'Content-Type': 'application/json' }) },
     ...(method === 'GET' ? {} : { body: JSON.stringify(body) }),
   });

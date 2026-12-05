@@ -49,17 +49,60 @@ async function run() {
   assert.match(records.find(r => r.id === receiverId).name, /^Chicory regtest receiving /);
   const key = crypto.randomBytes(32).toString('hex');
   const browser = await chromium.launch(process.env.CHICORY_TEST_CHROMIUM ? { executablePath: process.env.CHICORY_TEST_CHROMIUM } : {});
-  async function openPairedPhones(walletId, width = 1360) {
+  async function openWallet(walletId, width, legacyFormat) {
     const page = await browser.newPage({ viewport: { width, height: width < 900 ? 640 : 900 } });
     await page.route('**/*', route => new URL(route.request().url()).origin === manager ? route.continue() : route.abort());
     await page.addInitScript(id => sessionStorage.setItem('chicory:host-selection', JSON.stringify({ walletId: id, locked: false })), walletId);
+    if (legacyFormat) await page.addInitScript(format => {
+      const service = 'com.beignet.wallet.balance-face';
+      localStorage.setItem('chicory:public-preference:' + service, JSON.stringify({
+        username: 'beignet-balance-face', password: format, service,
+      }));
+    }, legacyFormat);
     await page.goto(manager);
     const area = width < 900 ? page.getByRole('main') : page.getByRole('navigation', { name: 'Wallet' });
     await expect(page.locator('.browser-wallet-identity')).toHaveAttribute('data-wallet', walletId, { timeout: 60_000 });
     await expect(area.getByRole('button', { name: 'Send', exact: true }).first()).toBeEnabled({ timeout: 60_000 });
+    return { page, area };
+  }
+  async function openPairedPhones(walletId, width = 1360) {
+    const { page, area } = await openWallet(walletId, width);
     await area.getByRole('button', { name: 'Settings', exact: true }).first().click();
     await page.getByRole('button', { name: 'Paired phones' }).click();
     return page;
+  }
+  async function checkAmountFormat() {
+    const readFormat = async () => {
+      const response = await fetch(manager + '/api/amount-format', { headers: { 'X-Chicory-Pairing': '1' } });
+      assert.equal(response.status, 200);
+      return (await response.json()).result.format;
+    };
+    assert.equal(await readFormat(), null, 'Start with an unmigrated host.');
+    const { page } = await openWallet(receiverId, 1360, 'sats');
+    await expect.poll(readFormat).toBe('sats');
+    const balance = page.getByRole('button', { name: /^Total balance / }).first();
+    for (const next of ['symbol', 'btc']) {
+      await balance.click();
+      await expect.poll(readFormat).toBe(next);
+    }
+    await page.close();
+
+    const { page: narrow } = await openWallet(receiverId, 375, 'sats');
+    const narrowBalance = narrow.getByRole('button', { name: /^Total balance / }).first();
+    await expect(narrowBalance).toHaveAccessibleName(/ BTC$/);
+    assert.equal(await readFormat(), 'btc', 'An older local preference must not replace the saved host choice.');
+
+    const demoWrites = [];
+    narrow.on('request', req => {
+      if (new URL(req.url()).pathname === '/api/amount-format') demoWrites.push(req.method());
+    });
+    await narrow.goto(manager + '/?demo');
+    const demoBalance = narrow.getByRole('button', { name: /^Total balance / }).first();
+    await demoBalance.click();
+    assert.deepEqual(demoWrites, [], 'Demo display preferences stay in the browser.');
+    assert.equal(await readFormat(), 'btc');
+    await narrow.close();
+    console.log('PASS migrated the saved browser display, selected symbol and BTC on the balance and preserved the host preference across stale and demo browsers');
   }
   async function pair(walletId, spend) {
     const page = await openPairedPhones(walletId);
@@ -106,6 +149,7 @@ async function run() {
     return { rpc, wallet: (action, ...args) => rpc({ op: 'wallet', action, args }) };
   }
   try {
+    if (process.env.REGTEST_DISTRIBUTOR_CONTAINER) await checkAmountFormat();
     const payer = await pair(senderId, true);
     const payee = await pair(receiverId, false);
     const distributor = process.env.REGTEST_DISTRIBUTOR_CONTAINER;
@@ -172,7 +216,7 @@ async function run() {
       // The payee endpoint last ran during invoice creation. No receiver RPC
       // or browser is active until the distributor confirms decryption.
       await expect.poll(count, { timeout: 75_000 }).toBe(1);
-      console.log('PASS encrypted amount and payment method reached the isolated HTTPS distributor while the receiving phone endpoint was closed');
+      console.log('PASS encrypted amount, selected BTC format and payment method reached the isolated HTTPS distributor while the receiving phone endpoint was closed');
     }
     await expect.poll(() => payee.wallet('getReceiveStatus', request).phase, { timeout: 60_000 }).toBe('completed');
     const receipts = payee.wallet('snapshot').activity.filter(a => a.paymentHash === request.paymentHash && a.kind === 'received');

@@ -25,10 +25,12 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { haptics } from '../design/haptics';
 import {
   DEFAULT_FACE,
+  cachedFacePreference,
   loadFacePreference,
   saveFacePreference,
 } from '../services/facePreference';
 import type { Face } from '../services/facePreference';
+import { pendingFormatKey } from '../../../platform/amountFormat';
 import { useBalanceVisibility } from '../services/useBalanceVisibility';
 import { beginTransition } from '../motion/idle';
 import { dropAway, riseFrom } from '../motion/presets';
@@ -132,20 +134,40 @@ export function useCanvasView() {
   const [symbol, setSymbol] = useState(DEFAULT_FACE.symbol);
   const [filter, setFilter] = useState('All');
   const [query, setQuery] = useState('');
-  const chosen = useRef(false);
+  const selection = useRef(0);
   useEffect(() => {
-    let active = true;
-    loadFacePreference().then(face => {
-      if (!active || chosen.current) return;
-      setUnit(face.unit);
-      setSymbol(face.symbol);
-    });
+    const apply = (version: number, face: Face) => {
+      if (version === selection.current) {
+        setUnit(face.unit);
+        setSymbol(face.symbol);
+      }
+    };
+    const refresh = () => {
+      const version = ++selection.current;
+      void loadFacePreference().then(face => apply(version, face));
+    };
+    const onVisible = () => { if (!document.hidden) refresh(); };
+    const onStorage = (event: StorageEvent) => {
+      if (!document.hidden && event.key === pendingFormatKey && event.newValue === null) refresh();
+    };
+    const version = selection.current;
+    // Paint the last known format as soon as storage is available.
+    void cachedFacePreference().then(face => apply(version, face));
+    void loadFacePreference().then(face => apply(version, face));
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', refresh);
+    window.addEventListener('online', refresh);
+    window.addEventListener('storage', onStorage);
     return () => {
-      active = false;
+      selection.current++;
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('online', refresh);
+      window.removeEventListener('storage', onStorage);
     };
   }, []);
   const setFace = useCallback((face: Face) => {
-    chosen.current = true;
+    selection.current++;
     setUnit(face.unit);
     setSymbol(face.symbol);
     saveFacePreference(face);

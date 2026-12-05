@@ -1,5 +1,6 @@
 'use strict';
 const { browserOrigin } = require('./browser-origin');
+const { mountAmountFormat } = require('./amount-format');
 
 const path = require('node:path');
 const { PhonePairing, fail } = require('./phone-pairing');
@@ -10,10 +11,11 @@ const { createReceiptDelivery } = require('./receipt-delivery');
 function mountPhoneControl(app, { manager, dataDir, origin, strictGuard }) {
   const createClient = options => createControllerWalletClient({ ...options, origin });
   const pairing = new PhonePairing({ manager, file: path.join(dataDir, 'phone-control', 'pairing.json'), createClient });
+  const getAmountFormat = mountAmountFormat(app, dataDir, strictGuard);
   let delivery;
   try {
     delivery = createReceiptDelivery({
-      manager, directory: path.join(dataDir, 'receipt-delivery'), isApproved: grant => pairing.isApproved(grant),
+      manager, getAmountFormat, directory: path.join(dataDir, 'receipt-delivery'), isApproved: grant => pairing.isApproved(grant),
       snapshot: async grant => {
         const authorize = () => {
           if (!pairing.isApproved(grant)) fail('DEVICE_NOT_PAIRED', 'Phone authorization expired.', 403);
