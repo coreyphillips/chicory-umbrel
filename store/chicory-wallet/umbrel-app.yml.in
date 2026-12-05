@@ -1,20 +1,30 @@
 manifestVersion: 1
 id: chicory-wallet
 name: Chicory
-tagline: A Lightning-first Bitcoin wallet
-category: Finance
+tagline: Self-custodial Bitcoin and Lightning wallet
+icon: __ASSETS__/icon.png
+category: bitcoin
 version: "__VERSION__"
 port: 3016
 description: >-
-  Chicory brings its native wallet interface to your Umbrel. Send and receive
-  Bitcoin and Lightning payments with explicit amount and fee reviews.
-  Your wallet runs on your Umbrel and keeps working when the browser closes.
+  Send and receive Bitcoin and Lightning payments from a wallet running on
+  your Umbrel. Review amounts and fees, search payment history, and manage
+  Lightning primaries. Your wallet stays online when you close the browser.
+
+
+  You can also pair Chicory on your phone by scanning a QR code in Settings.
+  Your Umbrel keeps the wallet keys and signs payments.
 developer: Corey Phillips
-website: https://github.com/coreyphillips/chicory-umbrel
-repo: https://github.com/coreyphillips/chicory-umbrel
-support: https://github.com/coreyphillips/chicory-umbrel/issues
+website: __GITHUB__
+repo: __GITHUB__
+support: __GITHUB__/issues
 submitter: Corey Phillips
-submission: https://github.com/coreyphillips/chicory-umbrel
+submission: __GITHUB__
+gallery:
+  - __ASSETS__/gallery/1.jpg
+  - __ASSETS__/gallery/2.jpg
 dependencies: []
+path: ""
 releaseNotes: >-
-  Initial Chicory browser foundation. Bundles Beignet 0.46.2.
+  Includes the hosted Chicory wallet, QR phone pairing over iroh and
+  configurable incoming payment notifications.

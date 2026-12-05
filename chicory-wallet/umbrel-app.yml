@@ -1,0 +1,30 @@
+manifestVersion: 1
+id: chicory-wallet
+name: Chicory
+tagline: Self-custodial Bitcoin and Lightning wallet
+icon: https://raw.githubusercontent.com/coreyphillips/chicory-umbrel/main/chicory-wallet/icon.png
+category: bitcoin
+version: "0.1.0"
+port: 3016
+description: >-
+  Send and receive Bitcoin and Lightning payments from a wallet running on
+  your Umbrel. Review amounts and fees, search payment history, and manage
+  Lightning primaries. Your wallet stays online when you close the browser.
+
+
+  You can also pair Chicory on your phone by scanning a QR code in Settings.
+  Your Umbrel keeps the wallet keys and signs payments.
+developer: Corey Phillips
+website: https://github.com/coreyphillips/chicory-umbrel
+repo: https://github.com/coreyphillips/chicory-umbrel
+support: https://github.com/coreyphillips/chicory-umbrel/issues
+submitter: Corey Phillips
+submission: https://github.com/coreyphillips/chicory-umbrel
+gallery:
+  - https://raw.githubusercontent.com/coreyphillips/chicory-umbrel/main/chicory-wallet/gallery/1.jpg
+  - https://raw.githubusercontent.com/coreyphillips/chicory-umbrel/main/chicory-wallet/gallery/2.jpg
+dependencies: []
+path: ""
+releaseNotes: >-
+  Includes the hosted Chicory wallet, QR phone pairing over iroh and
+  configurable incoming payment notifications.
