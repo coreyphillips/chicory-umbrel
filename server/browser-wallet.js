@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('fs');
+const { atomicSave } = require('./atomic-save');
 const path = require('path');
 const crypto = require('crypto');
 const express = require('express');
@@ -50,17 +51,6 @@ function scriptFor(address, network) {
     return bitcoinAddress.toOutputScript(address, chain);
   } catch { refuse('INVALID_ADDRESS', 'Enter a Bitcoin address on this wallet\'s network.'); }
 }
-function atomicSave(file, value) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const temporary = `${file}.tmp`;
-  const fd = fs.openSync(temporary, 'w', 0o600);
-  try { fs.writeFileSync(fd, JSON.stringify(value)); fs.fsyncSync(fd); }
-  finally { fs.closeSync(fd); }
-  fs.renameSync(temporary, file);
-  const directory = fs.openSync(path.dirname(file), 'r');
-  try { fs.fsyncSync(directory); } finally { fs.closeSync(directory); }
-}
-
 /** Public request links and splice identities live beside their wallet data. */
 class BrowserWallet {
   constructor({ record, file, call, query, save = atomicSave }) {

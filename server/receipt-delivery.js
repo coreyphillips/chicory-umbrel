@@ -56,8 +56,22 @@ function createReceiptDelivery({
   let running,
     scheduled,
     closed = false;
+  const canDeliver = providers.canDeliver ?? (() => true);
   const changes = new Map();
   const sends = new Map();
+  function setAndroidSettings(value) {
+    const settings = providers.setAndroidSettings(value);
+    for (const row of phones.all()) {
+      if (canDeliver(JSON.parse(row.subscription))) continue;
+      // Keep enrollment and the observer, but drop alerts for a disabled route.
+      sends.get(row.id)?.abort();
+      q('DELETE FROM pending WHERE id=?').run(row.id);
+      q('UPDATE phones SET version=?, attempts=0, next=0 WHERE id=?').run(randomUUID(), row.id);
+    }
+    schedule();
+    return settings;
+  }
+
   function revoke(grant) {
     if (closed) return;
     const id = grantKey(grant);
@@ -83,7 +97,8 @@ function createReceiptDelivery({
       revoke(grant);
       return { enabled: false };
     }
-    const sub = JSON.stringify(providers.validate(value));
+    const subscription = providers.validate(value);
+    const sub = JSON.stringify(subscription);
     const id = grantKey(grant),
       operation = Symbol();
     changes.set(id, operation);
@@ -95,6 +110,8 @@ function createReceiptDelivery({
         const observer = new ReceiptObserver();
         observer.observe(checkSnapshot(await snapshot(grant), grant));
         baseline = JSON.stringify(observer.checkpoint());
+        // The owner may have changed the allowed origins while loading the snapshot.
+        providers.validate(subscription);
       }
       if (closed || changes.get(id) !== operation || !isApproved(grant)) throw denied();
       row = phone.get(id);
@@ -141,9 +158,15 @@ function createReceiptDelivery({
         if (!row || row.version !== old.version) continue;
         const observer = new ReceiptObserver(JSON.parse(row.checkpoint));
         const receipts = observer.observe(current);
+        const subscription = JSON.parse(row.subscription);
+        const deliver = canDeliver(subscription);
         db.exec('BEGIN IMMEDIATE');
         try {
-          for (const receipt of receipts) insertPending.run(row.id, receipt, randomUUID(), now());
+          if (deliver) {
+            for (const receipt of receipts) insertPending.run(row.id, receipt, randomUUID(), now());
+          } else {
+            q('DELETE FROM pending WHERE id=?').run(row.id);
+          }
           q('DELETE FROM pending WHERE id=? AND created<?').run(row.id, now() - DAY);
           q('UPDATE phones SET checkpoint=? WHERE id=?').run(JSON.stringify(observer.checkpoint()), row.id);
           db.exec('COMMIT');
@@ -151,7 +174,7 @@ function createReceiptDelivery({
           db.exec('ROLLBACK');
           throw error;
         }
-        if (row.next > now()) continue;
+        if (!deliver || row.next > now()) continue;
         const batch = pending.all(row.id).filter((item) => observer.isConfirmed(item.receipt));
         if (!batch.length) continue;
         const controller = new AbortController();
@@ -160,7 +183,7 @@ function createReceiptDelivery({
         let outcome;
         try {
           outcome = await providers.send(
-            JSON.parse(row.subscription),
+            subscription,
             batch[0].notification,
             controller.signal
           );
@@ -218,6 +241,8 @@ function createReceiptDelivery({
   schedule();
   return {
     capabilities: providers.capabilities,
+    getAndroidSettings: providers.androidSettings,
+    setAndroidSettings,
     setSubscription,
     revoke,
     reconcile,

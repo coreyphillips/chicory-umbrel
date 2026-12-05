@@ -6,6 +6,7 @@ const https = require('node:https');
 const http2 = require('node:http2');
 const { createPrivateKey, sign, ECDH } = require('node:crypto');
 const webPush = require('web-push');
+const { atomicSave } = require('./atomic-save');
 
 const TYPE = 'chicory.receipt.v1';
 const failure = (code, message, statusCode = 400) => Object.assign(new Error(message), { code, statusCode });
@@ -161,22 +162,55 @@ function createReceiptProviders(
   env = process.env,
   { connect = http2.connect, post = postEncrypted, request = fetch, log = console.warn } = {}
 ) {
-  const allowed = new Set();
-  const contact = env.CHICORY_WEBPUSH_SUBJECT;
+  const settingsFile = path.join(directory, 'android-settings.json');
+  const contact = env.CHICORY_WEBPUSH_SUBJECT || 'https://github.com/coreyphillips/chicory-umbrel/issues';
+  let allowed = new Set();
   let keys;
-  try {
-    for (const value of (env.CHICORY_UNIFIEDPUSH_ORIGINS || '')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean)) {
-      const url = new URL(value);
-      if (url.protocol !== 'https:' || url.origin !== value) throw unavailable();
-      allowed.add(url.origin);
+
+  function androidSettings() {
+    return { enabled: !!keys, origins: [...allowed] };
+  }
+
+  function configureAndroid(value, persist) {
+    if (typeof value?.enabled !== 'boolean' || !Array.isArray(value.origins))
+      throw failure('INVALID_RECEIPT_SETTINGS', 'Choose whether Android notifications are enabled and select a push server.');
+    const origins = new Set();
+    for (const valueOrigin of value.origins) {
+      const origin = typeof valueOrigin === 'string' && valueOrigin.trim();
+      const url = origin && URL.parse(origin);
+      if (!url || !/^https:\/\/[^/?#@\\\s*]+\/?$/i.test(origin) || !url.hostname)
+        throw failure('INVALID_RECEIPT_SETTINGS', 'Enter an exact HTTPS server address without a path, credentials, query, or fragment.');
+      origins.add(url.origin);
     }
-    if (allowed.size && contact) {
-      const pair = vapidKeys(directory);
+    if (value.enabled && origins.size === 0)
+      throw failure('INVALID_RECEIPT_SETTINGS', 'Choose at least one HTTPS push server.');
+    let pair;
+    if (value.enabled) {
+      pair = keys || vapidKeys(directory);
       webPush.getVapidHeaders('https://example.com', contact, pair.publicKey, pair.privateKey, 'aes128gcm');
-      keys = pair;
+    }
+    // Do not activate a new policy if saving it failed. The VAPID key is
+    // intentionally kept on disk when the owner pauses or changes servers.
+    if (persist) atomicSave(settingsFile, { enabled: value.enabled, origins: [...origins] });
+    allowed = origins;
+    keys = pair;
+    return androidSettings();
+  }
+
+  try {
+    let saved;
+    try {
+      saved = fs.readFileSync(settingsFile, 'utf8');
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    if (saved !== undefined) {
+      configureAndroid(JSON.parse(saved), false);
+    } else {
+      const origins = (env.CHICORY_UNIFIEDPUSH_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean);
+      // Preserve the environment format and its opt-in requirements on upgrade.
+      if (origins.some(origin => URL.parse(origin)?.origin !== origin)) throw unavailable();
+      configureAndroid({ enabled: !!(origins.length && env.CHICORY_WEBPUSH_SUBJECT), origins }, false);
     }
   } catch {
     log('Chicory UnifiedPush configuration is unavailable.');
@@ -248,6 +282,9 @@ function createReceiptProviders(
       unifiedpush: !!keys,
       ...(keys ? { vapidPublicKey: keys.publicKey } : {}),
     }),
+    androidSettings,
+    setAndroidSettings: value => configureAndroid(value, true),
+    canDeliver: sub => sub.provider !== 'unifiedpush' || (!!keys && allowed.has(URL.parse(sub.endpoint)?.origin)),
     validate,
     async send(subscription, id, signal) {
       const sub = validate(subscription);

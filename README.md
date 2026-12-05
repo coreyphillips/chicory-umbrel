@@ -47,8 +47,9 @@ Chicory mobile build that includes pairing.
   archive. Current channel databases require a separate recovery procedure.
 - Pair Chicory mobile in Settings using the wallet's iroh QR and the matching
   six-digit code. The phone can view and receive, with a separate spending grant.
-  Android UnifiedPush and iOS APNs deliver optional incoming payment alerts
-  while the phone app is closed. The browser also has a foreground receipt alert.
+  To receive payment notifications while Chicory is closed on Android, enable
+  a push server in **Settings > Paired phones** on Umbrel, then enable alerts
+  on the paired phone. iOS supports APNs. The browser has a foreground receipt alert.
   [Receipt alerts and native phone delivery](docs/remote-receipts.md)
 - The manager supervises wallet daemons, stores durable wallet data, and serves
   the browser build. Tor and multi-architecture container build support are

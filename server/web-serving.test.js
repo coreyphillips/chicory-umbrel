@@ -59,6 +59,20 @@ test('the manager serves the selected browser build and keeps missing API routes
   assert.equal((await fetch(phones + '/invite', { method: 'POST', headers: {
     'X-Chicory-Pairing': '1', Origin: origin, 'Content-Type': 'text/plain',
   }, body: '{}' })).status, 403);
+  const settings = origin + '/api/receipt-settings';
+  const headers = { 'X-Chicory-Pairing': '1', 'Content-Type': 'application/json' };
+  const enable = { enabled: true, origins: ['https://push.example.org'] };
+  const put = { method: 'PUT', body: JSON.stringify(enable) };
+  assert.equal((await fetch(settings)).status, 403);
+  assert.equal((await fetch(settings, { ...put, headers: { ...headers, Origin: 'https://other.invalid' } })).status, 403);
+  assert.equal((await fetch(settings, { ...put, headers: { ...headers, 'Content-Type': 'text/plain' } })).status, 403);
+  const invalidSettings = await fetch(settings, { ...put, headers, body: JSON.stringify({ enabled: true, origins: [] }) });
+  assert.equal(invalidSettings.status, 400);
+  assert.equal((await invalidSettings.json()).error.code, 'INVALID_RECEIPT_SETTINGS');
+  assert.deepEqual(await (await fetch(settings, { ...put, headers })).json(), { ok: true, result: enable });
+  const saved = await fetch(settings, { headers });
+  assert.equal(saved.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await saved.json(), { ok: true, result: enable });
   const switchWallet = origin + '/api/wallets/missing/network-wallet';
   const switchRequest = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' };
   assert.equal((await fetch(switchWallet, switchRequest)).status, 403);

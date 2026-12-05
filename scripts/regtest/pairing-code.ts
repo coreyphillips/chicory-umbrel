@@ -63,7 +63,7 @@ export async function checkPairingCode(page: Page) {
         assert.ok(await field.evaluate(input => input.selectionStart === 0 && input.selectionEnd === input.value.length));
         assert.ok(await field.inputValue() === decoded[0], 'Manual copy must select the QR payload.');
       } else {
-        await expect(dialog.getByRole('status')).toHaveText('Pairing code copied.');
+        await expect(dialog.getByRole('status').filter({ hasText: 'Pairing code copied.' })).toBeVisible();
         await expect.poll(async () => await clipboard.evaluate(({ state }) => state.text) === decoded[0]).toBe(true);
       }
     }

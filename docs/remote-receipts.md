@@ -9,11 +9,11 @@ In the Umbrel browser, open **Settings > This browser** and turn on **Receipt al
 ## Pair a phone
 
 1. Open the wallet in Chicory on Umbrel. In **Settings**, choose **Paired phones**, then **Pair a phone**.
-2. On the phone, choose **Scan Umbrel pairing code** from the wallet picker. A phone already using a local wallet can open the picker in Settings. Scan the QR on Umbrel.
+2. On the phone, open **Settings > Scan Umbrel pairing code** and scan the QR on Umbrel.
 3. Compare the six digits on both screens, choose whether the phone may send payments, and approve on Umbrel. The QR expires after five minutes. View and receive is the default permission.
 4. The phone opens the host's balance, Activity, Send and Receive screens. The next launch reconnects to the same host. Recovery, channel administration and wallet shutdown stay on Umbrel. To remove access, use **Revoke access** in **Paired phones**.
 
-The iroh connection uses the host identity from the QR and a separate phone identity held in device secure storage. A sleep, disconnect or phone restart leaves the node running on Umbrel. An existing phone wallet keeps its own seed, channels and funds. Open **Choose wallet** to return to it. To move value deliberately, create a receive request on the destination wallet, switch back to the source and review the payment and fees. Pairing itself moves zero sats.
+The iroh connection uses the host identity from the QR and a separate phone identity held in device secure storage. A sleep, disconnect or phone restart leaves the node running on Umbrel. An existing phone wallet keeps its own seed, channels and funds. In the paired phone’s Settings, select **Use wallet on this phone** to return to it. To move value deliberately, create a receive request on the destination wallet, switch back to the source and review the payment and fees. Pairing itself moves zero sats.
 
 ## Receive a native notification
 
@@ -36,4 +36,10 @@ For a private development installation with your own Chicory signing identity, t
 
 ### Android
 
-Install a UnifiedPush distributor on the phone. On Umbrel, set `CHICORY_UNIFIEDPUSH_ORIGINS` to the exact HTTPS origins of distributors you trust, separated by commas, for example `https://push.example.org`. Set `CHICORY_WEBPUSH_SUBJECT` to the operator's monitored contact, for example `mailto:admin@example.org`, and recreate the manager. The host generates its VAPID key in the same private data volume. The distributor receives an encrypted Web Push message and delivery metadata. The native receiver decrypts the message and posts the system notification without opening the wallet. Android 13 and newer require notification permission. After manually force-stopping the app, reopen it to resume delivery. [UnifiedPush implementations](https://unifiedpush.org/developers/implementations/) · [Android notification permission](https://developer.android.com/develop/ui/compose/notifications/notification-permission)
+1. In Chicory on Umbrel, open **Settings > Paired phones**. Under **Android payment notifications**, choose **Enable with ntfy.sh** to use the public service. For a self-hosted distributor, choose **Use a custom server** and enter its HTTPS origin, for example `https://push.example.org`.
+2. On the phone, install and open ntfy. It uses the public server by default and works without an account. For a custom server, select the same server in the distributor’s settings. [ntfy setup on Android](https://unifiedpush.org/users/distributors/ntfy/)
+3. In the paired Chicory mobile app, open **Settings > Enable incoming payment notifications**, allow notifications and select your distributor. Keep Chicory open until it shows **Umbrel confirmed notifications for this phone**. You can then close Chicory.
+
+The Umbrel setting applies to all wallets on this host. Each paired phone opts in separately. The distributor receives the encrypted notice and can see its delivery time. The Android receiver decrypts it and posts the notification while the wallet app is closed. After manually force-stopping Chicory in Android Settings, reopen Chicory to resume delivery. [Android notification permission](https://developer.android.com/develop/ui/compose/notifications/notification-permission)
+
+Umbrel keeps the provider preference and the private Web Push signing key in its persistent data volume. You can change servers in Chicory without restarting the manager. Existing installations can still supply the defaults through `CHICORY_UNIFIEDPUSH_ORIGINS` and `CHICORY_WEBPUSH_SUBJECT`. The saved Android setting takes precedence.

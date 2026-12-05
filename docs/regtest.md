@@ -314,14 +314,20 @@ docker run -d --name "$manager_container" --network "${COMPOSE_PROJECT_NAME}_def
   -v "$run_dir/tls/cert.pem:/test-ca.pem:ro" -e NODE_EXTRA_CA_CERTS=/test-ca.pem \
   -e DEFAULT_NETWORK=regtest -e DEFAULT_ELECTRUM_HOST=electrs \
   -e DEFAULT_ELECTRUM_PORT=60401 -e DEFAULT_ELECTRUM_TLS=false \
-  -e CHICORY_CONTROL_LOCAL_ONLY=1 -e CHICORY_UNIFIEDPUSH_ORIGINS=https://distributor:8443 \
-  -e CHICORY_WEBPUSH_SUBJECT=mailto:regtest@example.org "$image"
+  -e CHICORY_CONTROL_LOCAL_ONLY=1 "$image"
 export REGTEST_MANAGER_URL="http://$(docker port "$manager_container" 3000)"
 export REGTEST_STATE_FILE="$run_dir/phone-wallets.json"
 node scripts/regtest/payments.ts
 REGTEST_MANAGER_CONTAINER="$manager_container" REGTEST_DISTRIBUTOR_CONTAINER="$distributor" \
   node scripts/regtest/phone-payments.cjs
 ```
+
+The test starts with Android notifications off. It enables ntfy.sh in desktop
+Settings and verifies that the local recipient cannot enroll with that choice.
+At phone width it changes the server to the isolated distributor, turns
+notifications off and reopens Settings to enable them with the saved server.
+The paired receiver then enrolls using the original VAPID public key. No
+message is sent to ntfy.sh.
 
 The sender pays a 1,000-sat Lightning invoice over iroh and a second submission
 of the consumed review is rejected. While the receiver endpoint and browser

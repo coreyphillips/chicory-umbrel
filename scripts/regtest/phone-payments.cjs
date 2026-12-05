@@ -49,13 +49,20 @@ async function run() {
   assert.match(records.find(r => r.id === receiverId).name, /^Chicory regtest receiving /);
   const key = crypto.randomBytes(32).toString('hex');
   const browser = await chromium.launch(process.env.CHICORY_TEST_CHROMIUM ? { executablePath: process.env.CHICORY_TEST_CHROMIUM } : {});
-  async function pair(walletId, spend) {
-    const page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+  async function openPairedPhones(walletId, width = 1360) {
+    const page = await browser.newPage({ viewport: { width, height: width < 900 ? 640 : 900 } });
     await page.route('**/*', route => new URL(route.request().url()).origin === manager ? route.continue() : route.abort());
     await page.addInitScript(id => sessionStorage.setItem('chicory:host-selection', JSON.stringify({ walletId: id, locked: false })), walletId);
     await page.goto(manager);
-    await page.getByRole('navigation', { name: 'Wallet' }).getByRole('button', { name: 'Settings' }).click();
+    const area = width < 900 ? page.getByRole('main') : page.getByRole('navigation', { name: 'Wallet' });
+    await expect(page.locator('.browser-wallet-identity')).toHaveAttribute('data-wallet', walletId, { timeout: 60_000 });
+    await expect(area.getByRole('button', { name: 'Send', exact: true }).first()).toBeEnabled({ timeout: 60_000 });
+    await area.getByRole('button', { name: 'Settings', exact: true }).first().click();
     await page.getByRole('button', { name: 'Paired phones' }).click();
+    return page;
+  }
+  async function pair(walletId, spend) {
+    const page = await openPairedPhones(walletId);
     await page.getByRole('button', { name: 'Pair a phone' }).click();
     const qr = page.getByRole('button', { name: 'Copy pairing code', exact: true }).locator('img');
     await expect(qr).toBeVisible();
@@ -92,7 +99,7 @@ async function run() {
     await expect(page.locator('.paired-phones-code')).toHaveText(claim.code);
     if (spend) await page.getByRole('checkbox', { name: 'Allow this phone to send payments' }).check();
     await page.getByRole('button', { name: 'Codes match, approve phone' }).click();
-    await expect(page.locator('.paired-phones section').filter({ has: page.getByRole('heading', { name: label }) })
+    await expect(page.getByRole('dialog', { name: 'Paired phones' }).locator('section').filter({ has: page.getByRole('heading', { name: label }) })
       .getByRole('button', { name: 'Revoke access' })).toBeVisible();
     assert.equal(rpc({ op: 'status' }).permissions.spend, spend);
     await page.close();
@@ -114,8 +121,40 @@ async function run() {
         return output ? output.split('\n').length : 0;
       };
       assert.equal(count(), 0, 'Choose a fresh distributor for this run');
-      assert.equal(payee.rpc({ op: 'status' }).notifications.unifiedpush, true);
+      const origin = new URL(subscription.endpoint).origin;
+      assert.equal(origin, 'https://distributor:8443');
+      assert.equal(payee.rpc({ op: 'status' }).notifications.unifiedpush, false, 'Start without a push provider.');
+      const desktop = await openPairedPhones(receiverId);
+      const settings = page => page.getByRole('region', { name: 'Android payment notifications' });
+      await settings(desktop).getByRole('button', { name: 'Enable with ntfy.sh' }).click();
+      await expect(settings(desktop).getByRole('button', { name: 'Change servers' })).toBeVisible();
+      const ntfy = payee.rpc({ op: 'status' }).notifications;
+      assert.equal(ntfy.unifiedpush, true);
+      assert.ok(ntfy.vapidPublicKey);
+      assert.throws(() => payee.rpc({ op: 'notifications', subscription }), { code: 'INVALID_SUBSCRIPTION' });
+      await desktop.close();
+
+      const mobile = await openPairedPhones(receiverId, 320);
+      await settings(mobile).getByRole('button', { name: 'Change servers' }).click();
+      const servers = settings(mobile).getByRole('textbox', { name: 'Allowed push servers' });
+      await expect(servers).toHaveValue('https://ntfy.sh');
+      await servers.fill(origin);
+      await settings(mobile).getByRole('button', { name: 'Save servers' }).click();
+      await expect(servers).toHaveCount(0);
+      const dialog = mobile.getByRole('dialog', { name: 'Paired phones' });
+      assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'Phone settings should fit a 320px window.');
+      await settings(mobile).getByRole('button', { name: 'Turn off notifications' }).click();
+      await expect(settings(mobile).getByRole('button', { name: 'Enable notifications' })).toBeVisible();
+      assert.equal(payee.rpc({ op: 'status' }).notifications.unifiedpush, false);
+      await mobile.close();
+
+      const reopened = await openPairedPhones(receiverId);
+      await settings(reopened).getByRole('button', { name: 'Enable notifications' }).click();
+      await expect(settings(reopened).getByRole('button', { name: 'Turn off notifications' })).toBeVisible();
+      assert.equal(payee.rpc({ op: 'status' }).notifications.vapidPublicKey, ntfy.vapidPublicKey);
+      await reopened.close();
       assert.deepEqual(payee.rpc({ op: 'notifications', subscription }), { enabled: true });
+      console.log('PASS enabled Android push in desktop Settings, changed server at phone width and resumed on the existing pairing');
     }
     const snapshot = payee.wallet('snapshot');
     assert.equal(snapshot.wallet.id, receiverId);
