@@ -4,7 +4,7 @@ name: Chicory
 tagline: Self-custodial Bitcoin and Lightning wallet
 icon: https://raw.githubusercontent.com/coreyphillips/chicory-umbrel/main/chicory-wallet/icon.png
 category: bitcoin
-version: "0.1.4"
+version: "0.1.5"
 port: 3016
 description: >-
   Send and receive Bitcoin and Lightning payments from a wallet running on
@@ -26,7 +26,7 @@ gallery:
 dependencies: []
 path: ""
 releaseNotes: >-
-  Overview keeps payment actions and recent activity in reach on short screens.
-  Activity keeps the selected payment visible on desktop and supports faster
-  keyboard search. Settings labels and switches work better on narrow screens.
-  Under Paired phones, tap the pairing QR to copy its invitation.
+  Switching networks opens the same recovery phrase across mainnet, testnet
+  and regtest. Choose a configured network once to open it. If Electrum is
+  unavailable, you can change its address or switch wallets while Chicory
+  retries. Paste a full Electrum address to fill its port and transport.
