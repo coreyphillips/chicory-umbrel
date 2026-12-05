@@ -27,7 +27,7 @@ https.createServer({ cert: fs.readFileSync('/tls/cert.pem'), key: fs.readFileSyn
     const message = JSON.parse(ece.decrypt(Buffer.concat(bytes), {
       version: 'aes128gcm', privateKey: key, authSecret: auth,
     }));
-    assert.deepEqual(message, { type: 'chicory.receipt.v1', receipt: { count: 1, amountSats: 1000, method: 'lightning' } });
+    assert.deepEqual(message, { type: 'chicory.receipt.v1', receipt: { count: 1, amountSats: 1000, amountFormat: 'btc', method: 'lightning' } });
     fs.appendFileSync('/tmp/phone-deliveries.jsonl', JSON.stringify(message) + '\n', { mode: 0o600 });
     res.writeHead(201).end();
   } catch { res.writeHead(400).end(); }

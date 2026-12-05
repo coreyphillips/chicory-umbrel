@@ -160,7 +160,7 @@ function appleProvider(env, connect) {
 function createReceiptProviders(
   directory,
   env = process.env,
-  { connect = http2.connect, post = postEncrypted, request = fetch, log = console.warn } = {}
+  { connect = http2.connect, post = postEncrypted, request = fetch, log = console.warn, getAmountFormat = () => null } = {}
 ) {
   const settingsFile = path.join(directory, 'android-settings.json');
   const contact = env.CHICORY_WEBPUSH_SUBJECT || 'https://github.com/coreyphillips/chicory-umbrel/issues';
@@ -294,8 +294,14 @@ function createReceiptProviders(
       const payload = { type: TYPE };
       if (sub.showDetails && Number.isSafeInteger(receipt?.count) && receipt.count > 0) {
         payload.receipt = { count: receipt.count };
-        if (Number.isSafeInteger(receipt.amountSats) && receipt.amountSats > 0)
-          payload.receipt.amountSats = receipt.amountSats;
+        if (Number.isSafeInteger(receipt.amountSats) && receipt.amountSats > 0) {
+          try {
+            payload.receipt.amountFormat = getAmountFormat() ?? 'symbol';
+            payload.receipt.amountSats = receipt.amountSats;
+          } catch {
+            // A damaged display preference must not prevent delivery of the receipt.
+          }
+        }
         if (['bitcoin', 'lightning', 'direct-funding'].includes(receipt.method))
           payload.receipt.method = receipt.method;
       }

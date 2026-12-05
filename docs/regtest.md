@@ -333,7 +333,7 @@ The sender pays a 1,000-sat Lightning invoice over iroh and a second submission
 of the consumed review is rejected. While the receiver endpoint and browser
 are closed, the HTTPS recipient checks VAPID authorization, decrypts the
 AES-128-GCM Web Push payload and verifies a single Lightning receipt for
-exactly 1,000 sats. The test then reconnects the receiver, checks that the payment
+exactly 1,000 sats with the BTC display format selected in the browser. The test then reconnects the receiver, checks that the payment
 appears once in Activity and revokes both grants. Set `CHICORY_TEST_CHROMIUM`
 to a Chromium executable if the browser installed for Playwright is unavailable.
 After the run, remove the two test containers and then bring down the dedicated
