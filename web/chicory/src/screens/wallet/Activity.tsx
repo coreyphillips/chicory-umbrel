@@ -2,7 +2,6 @@ import React, {
   useCallback,
   useDeferredValue,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -18,7 +17,7 @@ import type {
 } from 'react-native';
 import { FlatList } from 'react-native-gesture-handler';
 import type { PanGesture } from 'react-native-gesture-handler';
-import Reanimated, { useSharedValue } from 'react-native-reanimated';
+import Reanimated from 'react-native-reanimated';
 import type { AnimatedStyle, SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Activity, WalletSnapshot } from '@beignet/wallet-core';
@@ -35,7 +34,7 @@ import {
   sectionLayout,
 } from '../../scenes/activity/model';
 import type { ActivitySection } from '../../scenes/activity/model';
-import { usePaneActive } from '../../stage/panes/Pane';
+import { Pane, usePaneActive } from '../../stage/panes/Pane';
 import type { Rect } from '../../stage/scene';
 import { useWalletNotes } from '../../scenes/activity/WalletNotes';
 import { useStableActivity } from '../../stage/useStableActivity';
@@ -97,7 +96,7 @@ export function ActivityScreen({
   refreshError,
   onRetry,
   sheet,
-  liftedId,
+  selectedId,
 }: {
   snapshot: WalletSnapshot;
   onDetail: (item: Activity, rect?: Rect) => void;
@@ -115,7 +114,7 @@ export function ActivityScreen({
   refreshError?: string;
   onRetry?: () => void;
   sheet?: SheetBinding;
-  liftedId?: string;
+  selectedId?: string;
 }) {
   const live = usePaneActive();
   const opened = sheet ? sheet.opened : true;
@@ -148,9 +147,7 @@ export function ActivityScreen({
     known.current = new Set(activity.map(item => item.id));
   }, [activity]);
   const back = sheet?.rowsBack;
-  const selectedRow = useSharedValue(liftedId ?? '');
-  useLayoutEffect(() => { selectedRow.set(liftedId ?? ''); }, [liftedId, selectedRow]);
-  const lifted = sheet?.lifted ?? selectedRow;
+  const lifted = sheet?.lifted;
   const rowList = useMemo<RowList>(
     () => ({
       seen: id => !known.current || known.current.has(id),
@@ -171,6 +168,7 @@ export function ActivityScreen({
       ) : (
         <ActivityRow
           item={row.item}
+          selected={selectedId === row.item.id}
           privateNote={row.privateNote}
           band={row.band}
           hidden={hidden}
@@ -181,14 +179,14 @@ export function ActivityScreen({
           onPress={onDetail}
         />
       ),
-    [hidden, unit, symbol, test, onDetail],
+    [hidden, unit, symbol, test, onDetail, selectedId],
   );
   const { bottom } = useSafeAreaInsets();
   const inset = sheet ? sheet.bottomInset : bottom;
 
   return (
     <View style={styles.fill}>
-      <View style={styles.edge}>
+      <Pane active={opened} style={styles.edge}>
         <FilterBar
           usable={live && opened}
           filter={filter}
@@ -202,7 +200,7 @@ export function ActivityScreen({
           test={test}
           style={sheet?.barStyle}
         />
-      </View>
+      </Pane>
       <Reanimated.View style={[styles.fill, sheet?.listStyle]}>
         {banner ? <View style={styles.banner}>{banner}</View> : null}
         <RowListContext value={rowList}>
@@ -249,7 +247,7 @@ export function ActivityScreen({
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  edge: { paddingHorizontal: space.xl },
+  edge: { paddingHorizontal: space.xl, width: '100%', maxWidth: 640, alignSelf: 'center' },
   banner: { paddingHorizontal: space.xl, paddingBottom: space.md },
   content: {
     paddingHorizontal: space.xl,

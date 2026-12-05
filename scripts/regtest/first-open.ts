@@ -4,6 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chromium, expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
+import { checkPairingCode } from './pairing-code.ts';
 import { checkRecoveryConcealment } from './recovery-concealment.ts';
 
 const origin = new URL(process.env.REGTEST_MANAGER_URL ?? '');
@@ -60,14 +61,17 @@ async function checkSettings(page: Page, layout: 'desktop' | 'phone') {
     await page.screenshot({ path: join(evidence, `settings-${layout}-controls.png`) });
   }
   for (const name of ['Paired phones', 'Wallet backups']) {
-    await main.getByRole('button', { name, exact: true }).click();
+    const trigger = main.getByRole('button', { name, exact: true });
+    await trigger.click();
     const dialog = page.getByRole('dialog', { name, exact: true });
     await expect(dialog).toBeVisible();
-    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    if (layout === 'desktop') await page.keyboard.press('Escape');
+    else await dialog.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(dialog).toHaveCount(0);
+    await expect(trigger).toBeFocused();
   }
   await expect(receipts).not.toBeChecked();
-  await receipts.click();
+  await main.getByText('Receipt alerts', { exact: true }).click();
   await expect(receipts).toBeChecked();
   await page.reload();
   await settingsButton().click();
@@ -140,6 +144,16 @@ try {
   await page.reload();
   await checkRecoveryConcealment(page);
   console.log('A late recovery phrase response stayed hidden after focus loss, and hiding the page concealed an open phrase.');
+  for (const width of [1360, 320]) {
+    const pairing = await visit(false, width);
+    try {
+      const controls = width >= 900 ? pairing.page.getByRole('navigation', { name: 'Wallet' }) : pairing.page.getByRole('main');
+      await controls.getByRole('button', { name: 'Settings', exact: true }).first().click();
+      await pairing.page.getByRole('button', { name: 'Paired phones', exact: true }).click();
+      await checkPairingCode(pairing.page);
+    } finally { await pairing.context.close(); }
+  }
+  console.log('Desktop and phone pairing codes match the visible QR and expire after copying.');
 } finally {
   together.resolve();
   await browser.close();

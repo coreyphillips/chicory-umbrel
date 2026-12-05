@@ -95,8 +95,9 @@ public key and iroh endpoint ID with the wallet configuration after each open.
 
 Start a separate manager as above with an empty data directory, and run
 `npm run build` in that checkout. Use a primary on a second local regtest
-node so the manager under test starts empty. Set `primary_pubkey` and
-`primary_port` to that node's public key and Lightning listen port.
+node so the manager under test starts empty. Start the test manager with
+`CHICORY_CONTROL_LOCAL_ONLY=1` to keep its phone pairing listener on loopback.
+Set `primary_pubkey` and `primary_port` to that node's public key and Lightning listen port.
 
 ```sh
 manager_port=$(sed -n 's/^chicory manager listening on :\([0-9]*\) .*/\1/p' "$run_dir/manager.log")
@@ -109,7 +110,9 @@ The check supplies the local primary in the two initial browsers' public
 network settings. It opens both together and verifies they share a single
 unfunded wallet and recovery reminder. It reopens that wallet in a clean
 browser and checks the Settings controls, dialogs and receipt preference at
-desktop and phone widths. The recovery check uses a public test phrase to
+desktop and phone widths. It decodes the displayed pairing QR, checks that
+tapping it copies the issued invitation, and exercises the clipboard fallback
+and invitation expiry. The recovery check uses a public test phrase to
 verify that leaving the page conceals the words. To save Settings screenshots,
 set `REGTEST_SCREENSHOT_DIR`.
 Set `CHICORY_TEST_CHROMIUM` to use an installed Chromium executable.

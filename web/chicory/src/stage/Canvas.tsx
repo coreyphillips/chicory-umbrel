@@ -300,7 +300,10 @@ export function Canvas({
   const [measured, setMeasured] = useState({ width: 0, height: 0, x: 0, y: 0 });
   const height = measured.height || windowHeight;
   const windowWidth = measured.width || viewportWidth;
-  const sideWidth = desktop ? activityWidth(windowWidth, scene.name === 'activity') : 0;
+  const { stack } = state;
+  const expandedActivity = scene.name === 'activity' ||
+    (scene.name === 'detail' && stack.at(-1)?.name === 'activity');
+  const sideWidth = desktop ? activityWidth(windowWidth, expandedActivity) : 0;
   const mainWidth = windowWidth - sideWidth;
   const onLayout = useCallback(
     (event: LayoutChangeEvent) => {
@@ -312,7 +315,6 @@ export function Canvas({
     [],
   );
 
-  const { stack } = state;
   const layout = useMemo(
     () => {
       const at = canvasLayout({ scene, stack, overlay });
@@ -636,7 +638,7 @@ export function Canvas({
                     <ActivityScreen snapshot={snapshot} onDetail={actions.openDetail}
                       filter={view.filter} onFilter={view.setFilter} query={view.query} onQuery={view.setQuery}
                       hidden={view.hidden} unit={view.unit} symbol={view.symbol}
-                      liftedId={scene.name === 'detail' ? scene.item.id : undefined}
+                      selectedId={scene.name === 'detail' ? scene.item.id : undefined}
                       refreshError={session.error} onRetry={session.manualRefresh} />
                   </PrimaryFor>
                 </Pane>
@@ -969,7 +971,7 @@ const styles = StyleSheet.create({
   clipped: { overflow: 'hidden' },
   browserHeading: { position: 'absolute', top: 0, left: 82, height: STATUS_ROW, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   browserTitle: { fontSize: 17, fontWeight: '500', color: colors.text, letterSpacing: 0.1 },
-  privacy: { padding: 10, borderRadius: 12 },
+  privacy: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 12 },
   browserForm: { width: '100%', maxWidth: 600, alignSelf: 'center' },
   browserSettings: { width: '100%', maxWidth: 720, alignSelf: 'center' },
   browserActivity: { position: 'absolute', top: 0, right: 0, bottom: 0, backgroundColor: colors.surface, borderLeftWidth: 1, borderColor: '#302822', paddingTop: 12 },

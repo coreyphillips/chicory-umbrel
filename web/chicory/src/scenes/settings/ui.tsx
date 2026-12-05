@@ -824,7 +824,7 @@ export function Toggle({
   const { epoch, onShown } = useShowing();
   const ios = Platform.OS === 'ios';
   return (
-    <View style={styles.toggle}>
+    <label style={{ ...styles.toggle, display: 'flex', cursor: disabled || !live ? 'default' : 'pointer' }}>
       {glyph}
       <Text {...wholeWords(label)} style={styles.toggleLabel}>
         {label}
@@ -849,7 +849,7 @@ export function Toggle({
           }
         />
       </View>
-    </View>
+    </label>
   );
 }
 

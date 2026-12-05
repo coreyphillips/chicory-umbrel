@@ -57,7 +57,7 @@ async function run() {
     await page.getByRole('navigation', { name: 'Wallet' }).getByRole('button', { name: 'Settings' }).click();
     await page.getByRole('button', { name: 'Paired phones' }).click();
     await page.getByRole('button', { name: 'Pair a phone' }).click();
-    const qr = page.getByRole('img', { name: /Scan this invitation/ });
+    const qr = page.getByRole('button', { name: 'Copy pairing code', exact: true }).locator('img');
     await expect(qr).toBeVisible();
     const png = PNG.sync.read(Buffer.from((await qr.getAttribute('src')).split(',')[1], 'base64'));
     // The native dialog supplies a square QR raster with four quiet modules.

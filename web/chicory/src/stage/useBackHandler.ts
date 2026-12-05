@@ -57,6 +57,8 @@ export function useBackHandler(phase: Phase['kind']) {
     const subscription = Platform.OS === 'web' ? null : BackHandler.addEventListener('hardwareBackPress', handleBack);
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.repeat || event.defaultPrevented) return;
+      // Let a modal cancel or dismiss itself before the underlying scene takes Escape.
+      if (document.querySelector('dialog[open]')) return;
       if (handleBack()) { event.preventDefault(); event.stopPropagation(); }
     };
     window.addEventListener('keydown', escape);

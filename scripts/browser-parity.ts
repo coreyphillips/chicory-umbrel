@@ -3,7 +3,10 @@ import { once } from 'node:events';
 import { chromium, expect } from '@playwright/test';
 import QRCode from 'qrcode';
 import { preview } from 'vite';
+import { checkOverviewLayout } from './overview-layout.ts';
+import { checkActivityLayout } from './activity-layout.ts';
 import { checkPaymentLayout } from './payment-layout.ts';
+import { checkSettingsLayout } from './settings-layout.ts';
 import { checkPaymentReviewLayout } from './payment-review-layout.ts';
 
 // Serve the built app on loopback. The demo gets no wallet API or external network.
@@ -64,6 +67,9 @@ try {
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(nav('Send')).toHaveCount(0);
     await expect(button('Review payment')).toBeVisible();
+    await checkOverviewLayout(page, origin);
+    await checkActivityLayout(page, origin);
+    await checkSettingsLayout(page, origin);
     await checkPaymentReviewLayout(page, origin, request);
     await checkPaymentLayout(browser, origin);
     assert.deepEqual(errors, []);

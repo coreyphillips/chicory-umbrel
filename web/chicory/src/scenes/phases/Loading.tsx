@@ -39,6 +39,8 @@ import { DAY_HEIGHT, ROW_GAP, ROW_HEIGHT, ROW_RING } from '../activity/model';
 import { GRIP_HEIGHT } from '../activity/sheet';
 import {
   HOME,
+  TIGHT_HOME,
+  tightHome,
   PANE_SETTLE_MS,
   STATUS_ROW,
   heroBox,
@@ -99,6 +101,7 @@ export function OpeningWallet({
   const { height, fontScale } = useWindowDimensions();
   const at = stops(height, insets);
   const belowStatus = insets.top + STATUS_ROW;
+  const tight = tightHome(at.home - belowStatus);
   const [page] = useState(() => ({
     entering: riseIn(overlap.rise, flying ? 0 : overlap.enterDelay),
     // It leaves as the canvas builds in over it, fading in place: a page
@@ -153,18 +156,18 @@ export function OpeningWallet({
           { top: belowStatus, height: at.home - belowStatus },
         ]}
       >
-        <View style={styles.middle}>
+        <View style={[styles.middle, tight && { gap: TIGHT_HOME.gap }]}>
           <Wave
             ref={focus}
             label={copy.phase.opening}
-            height={heroBox(fontScale, PixelRatio.get())}
+            height={heroBox(fontScale, PixelRatio.get(), tight)}
           />
           <View style={styles.vessel}>
             <View style={styles.hairline} />
           </View>
         </View>
         <View
-          style={styles.bar}
+          style={[styles.bar, tight && { paddingTop: TIGHT_HOME.rowTop, paddingBottom: TIGHT_HOME.rowBottom }]}
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
         >

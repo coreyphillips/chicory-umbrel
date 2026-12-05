@@ -105,6 +105,7 @@ const TONES: Record<AmountVisual['tone'], string> = {
 export const ActivityRow = React.memo(function ActivityRowItem({
   item,
   privateNote,
+  selected = false,
   onPress,
   hidden = false,
   unit = 'sats',
@@ -115,6 +116,7 @@ export const ActivityRow = React.memo(function ActivityRowItem({
 }: {
   item: Activity;
   privateNote?: string;
+  selected?: boolean;
   onPress: (item: Activity, rect?: Rect) => void;
   hidden?: boolean;
   unit?: Unit;
@@ -195,6 +197,7 @@ export const ActivityRow = React.memo(function ActivityRowItem({
         <Pressable
           ref={ref}
           accessibilityRole="button"
+          aria-current={selected || undefined}
           // Hiding the balance has to hide it from the screen reader too, or
           // the amount is simply announced out loud instead of shown.
           accessibilityLabel={label}
@@ -205,6 +208,8 @@ export const ActivityRow = React.memo(function ActivityRowItem({
             styles.row,
             band && [styles.band, BANDS[band]],
             item.status === 'expired' && styles.expired,
+            selected && styles.selected,
+            selected && band && styles.selectedBand,
             pressed && styles.pressed,
           ]}
         >
@@ -323,6 +328,14 @@ const styles = StyleSheet.create({
     backgroundColor: palette.honeyWash,
   },
   expired: { opacity: EXPIRED_OPACITY },
+  selected: {
+    marginHorizontal: -ROW_BAND,
+    paddingHorizontal: ROW_BAND,
+    borderRadius: radius.md,
+    backgroundColor: palette.bloomSoft,
+  },
+  // Keep the amber attention band visible while marking the current payment.
+  selectedBand: { backgroundColor: palette.honeyWash, outlineColor: palette.bloom, outlineWidth: 1, outlineStyle: 'solid' },
   pressed: { backgroundColor: palette.mocha },
   middle: { flex: 1, gap: NOTE_GAP, justifyContent: 'center' },
   amount: { alignSelf: 'flex-start' },

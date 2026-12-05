@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import type { Ref } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import type { HostInstance, StyleProp, ViewStyle } from 'react-native';
@@ -72,7 +72,16 @@ export function FilterBar({
     },
     [primary],
   );
+  const searchButton = useRef<HostInstance>(null);
+  const moveFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (moveFocus.current && usable) {
+      (open ? primary : searchButton).current?.focus();
+      moveFocus.current = false;
+    }
+  }, [open, usable, primary]);
   const close = () => {
+    moveFocus.current = true;
     onQuery?.('');
     onSearching(false);
   };
@@ -86,6 +95,7 @@ export function FilterBar({
       {open ? (
         <Reanimated.View
           key="search"
+          {...{ dataSet: { activitySearch: 'true' } }}
           entering={searchOpens()}
           exiting={sceneOut()}
           style={styles.search}
@@ -101,7 +111,12 @@ export function FilterBar({
             onBlur={() => {
               if (!query) onSearching(false);
             }}
-            autoFocus={searching && !query}
+            onKeyPress={event => {
+              if (event.nativeEvent.key === 'Escape') {
+                event.preventDefault();
+                close();
+              }
+            }}
             selectionColor={test ? palette.slate : palette.bloom}
             autoCorrect={false}
             autoCapitalize="none"
@@ -118,7 +133,7 @@ export function FilterBar({
           key="chips"
           entering={riseIn(0)}
           exiting={sceneOut()}
-          style={styles.chips}
+          style={[styles.chips, !!refreshError && styles.withRetry]}
         >
           {FILTERS.map(({ value, glyph }, index) => (
             <FilterChip
@@ -148,7 +163,11 @@ export function FilterBar({
             <GlyphButton
               glyph="search"
               label={copy.activity.search}
-              onPress={usable ? () => onSearching(true) : undefined}
+              ref={searchButton}
+              onPress={usable ? () => {
+                moveFocus.current = true;
+                onSearching(true);
+              } : undefined}
             />
           ) : null}
         </Reanimated.View>
@@ -242,15 +261,18 @@ function GlyphButton({
   hint,
   color = palette.steam,
   onPress,
+  ref,
 }: {
   glyph: GlyphName;
   label: string;
   hint?: string;
   color?: string;
   onPress?: () => void;
+  ref?: Ref<HostInstance>;
 }) {
   return (
     <Pressable
+      ref={ref}
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityHint={hint}
@@ -272,21 +294,24 @@ function GlyphButton({
 const styles = StyleSheet.create({
   bar: { height: BAR_HEIGHT, justifyContent: 'center' },
   chips: { flexDirection: 'row', alignItems: 'center', gap: space.xxs },
+  withRetry: { gap: 0 },
   chip: {
     width: 44,
-    height: 36,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
   disc: {
     ...StyleSheet.absoluteFill,
+    top: 4,
+    bottom: 4,
     borderRadius: radius.round,
     backgroundColor: palette.mocha,
   },
   spacer: { flex: 1 },
   glyphButton: {
-    width: GLYPH_WIDTH,
-    height: 36,
+    width: 44,
+    height: 44,
     borderRadius: radius.round,
     alignItems: 'center',
     justifyContent: 'center',
@@ -296,7 +321,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.xs,
-    height: 40,
+    height: 44,
     paddingLeft: space.sm,
     borderRadius: radius.round,
     backgroundColor: palette.mocha,

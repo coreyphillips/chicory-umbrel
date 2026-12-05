@@ -60,6 +60,8 @@ import type { HeroFrame, Launch } from '../../scenes/home/motion';
 import { isTestNetwork } from '../../scenes/home/visual';
 import {
   HOME,
+  TIGHT_HOME,
+  tightHome,
   PANE_SETTLE_MS,
   PRIMARY_CONTROL,
   heroBox,
@@ -236,7 +238,9 @@ export function HomeScreen({
   // pane around them does change, so it has all three read again: the circle
   // would otherwise fly from where it used to be, and the balance would rest
   // behind what the scene draws.
-  const readPlaces = useCallback(() => {
+  const [tight, setTight] = useState(false);
+  const readPlaces = useCallback((event: LayoutChangeEvent) => {
+    setTight(tightHome(event.nativeEvent.layout.height));
     readSend();
     readReceive();
     heroHolder.current?.measure((_x, y, _width, height) => frame.set({ y, height }));
@@ -432,17 +436,17 @@ export function HomeScreen({
   // under it (REDESIGN.md 2.3: layout moves by transform only). A new text
   // size starts afresh.
   const { fontScale } = useWindowDimensions();
-  const [tallest, setTallest] = useState({ fontScale, height: 0 });
+  const [tallest, setTallest] = useState({ fontScale, tight, height: 0 });
   const heroHeight = Math.max(
-    heroBox(fontScale, PixelRatio.get()),
-    tallest.fontScale === fontScale ? tallest.height : 0,
+    heroBox(fontScale, PixelRatio.get(), tight),
+    tallest.fontScale === fontScale && tallest.tight === tight ? tallest.height : 0,
   );
   const measureFigures = (event: LayoutChangeEvent) => {
     const { height } = event.nativeEvent.layout;
     setTallest(last =>
-      last.fontScale === fontScale && last.height >= height
+      last.fontScale === fontScale && last.tight === tight && last.height >= height
         ? last
-        : { fontScale, height },
+        : { fontScale, tight, height },
     );
   };
   // The scale the hero is drawn at, which its unit holds its size against.
@@ -535,7 +539,7 @@ export function HomeScreen({
     <GestureDetector gesture={pan}>
       <View style={styles.fill} onLayout={readPlaces}>
         <Reanimated.View style={[styles.stack, stackStyle]}>
-          <Reanimated.View style={[styles.middle, veiled]}>
+          <Reanimated.View style={[styles.middle, tight && { gap: TIGHT_HOME.gap }, veiled]}>
             <View ref={heroHolder} onLayout={measureHero}>
             <Reanimated.View
               testID="home-hero"
@@ -555,7 +559,7 @@ export function HomeScreen({
                 onLongPress={toggleMask}
                 delayLongPress={400}
                 onLayout={measureFigures}
-                style={styles.balance}
+                style={[styles.balance, tight && { paddingVertical: 0 }]}
               >
                 <Reanimated.View
                   style={figuresStyle}
@@ -577,6 +581,7 @@ export function HomeScreen({
                         masked={hidden}
                         stale={stale}
                         variant="hero"
+                        maxHeroSize={tight ? TIGHT_HOME.figureSize : undefined}
                         room={room}
                         scaled={heroScale}
                         accessibilityLabel={label}
@@ -593,6 +598,7 @@ export function HomeScreen({
                         masked={hidden}
                         stale={stale}
                         variant="hero"
+                        maxHeroSize={tight ? TIGHT_HOME.figureSize : undefined}
                         room={room}
                         scaled={heroScale}
                         accessibilityLabel={label}
@@ -629,7 +635,11 @@ export function HomeScreen({
               Receive (REDESIGN.md 9). Each circle fades on its own. An
               entry's key says only where its entrance stands, the same for
               all three, so each slot's key names its action too. */}
-          <View testID="home-bar" onLayout={measureRow} style={styles.bar}>
+          <View
+            testID="home-bar"
+            onLayout={measureRow}
+            style={[styles.bar, tight && { paddingTop: TIGHT_HOME.rowTop, paddingBottom: TIGHT_HOME.rowBottom }]}
+          >
             <Reanimated.View
               key={`send:${sendEntry.key}`}
               testID="home-slot"
