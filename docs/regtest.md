@@ -326,14 +326,14 @@ The test starts with Android notifications off. It enables ntfy.sh in desktop
 Settings and verifies that the local recipient cannot enroll with that choice.
 At phone width it changes the server to the isolated distributor, turns
 notifications off and reopens Settings to enable them with the saved server.
-The paired receiver then enrolls using the original VAPID public key. No
-message is sent to ntfy.sh.
+The paired receiver then opts in to receipt details using the original VAPID
+public key. No message is sent to ntfy.sh.
 
 The sender pays a 1,000-sat Lightning invoice over iroh and a second submission
 of the consumed review is rejected. While the receiver endpoint and browser
 are closed, the HTTPS recipient checks VAPID authorization, decrypts the
-AES-128-GCM Web Push payload and verifies that it contains only the generic
-receipt type. The test then reconnects the receiver, checks that the payment
+AES-128-GCM Web Push payload and verifies a single Lightning receipt for
+exactly 1,000 sats. The test then reconnects the receiver, checks that the payment
 appears once in Activity and revokes both grants. Set `CHICORY_TEST_CHROMIUM`
 to a Chromium executable if the browser installed for Playwright is unavailable.
 After the run, remove the two test containers and then bring down the dedicated

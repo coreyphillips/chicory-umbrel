@@ -185,7 +185,9 @@ function createReceiptDelivery({
           outcome = await providers.send(
             subscription,
             batch[0].notification,
-            controller.signal
+            controller.signal,
+            subscription.provider === 'unifiedpush' && subscription.showDetails === true
+              ? observer.summarize(batch.map(item => item.receipt)) : undefined
           );
         } catch {
           outcome = 'retry';

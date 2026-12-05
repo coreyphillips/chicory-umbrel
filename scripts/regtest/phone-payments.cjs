@@ -130,6 +130,7 @@ async function run() {
       await expect(settings(desktop).getByRole('button', { name: 'Change servers' })).toBeVisible();
       const ntfy = payee.rpc({ op: 'status' }).notifications;
       assert.equal(ntfy.unifiedpush, true);
+      assert.equal(ntfy.receiptDetails, true);
       assert.ok(ntfy.vapidPublicKey);
       assert.throws(() => payee.rpc({ op: 'notifications', subscription }), { code: 'INVALID_SUBSCRIPTION' });
       await desktop.close();
@@ -171,7 +172,7 @@ async function run() {
       // The payee endpoint last ran during invoice creation. No receiver RPC
       // or browser is active until the distributor confirms decryption.
       await expect.poll(count, { timeout: 75_000 }).toBe(1);
-      console.log('PASS encrypted Web Push reached the isolated HTTPS distributor while the receiving phone endpoint was closed');
+      console.log('PASS encrypted amount and payment method reached the isolated HTTPS distributor while the receiving phone endpoint was closed');
     }
     await expect.poll(() => payee.wallet('getReceiveStatus', request).phase, { timeout: 60_000 }).toBe('completed');
     const receipts = payee.wallet('snapshot').activity.filter(a => a.paymentHash === request.paymentHash && a.kind === 'received');
