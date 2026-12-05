@@ -265,6 +265,30 @@ export function primariesConnected(
   };
 }
 
+/** A compressed public key, as the engine names a peer. */
+const NODE_ID = /^0[23][0-9a-f]{64}$/i;
+
+/**
+ * The primaries' public keys, lower case, as `snapshot` knows them: every
+ * ranked primary's, else the wallet record's own `primaryPubkey`, else the
+ * key before the `@` of the primary's URI. Empty when none is a public key,
+ * as before a wallet's first read, which leaves the primary unknown.
+ */
+export function primaryPubkeys(
+  snapshot: Partial<WalletSnapshot> | null | undefined,
+): Set<string> {
+  const ranked = primariesOf(snapshot ?? {})
+    .map(primary => primary.pubkey)
+    .filter(key => NODE_ID.test(key))
+    .map(key => key.toLowerCase());
+  if (ranked.length > 0) return new Set(ranked);
+  const named = snapshot?.wallet?.lfbw?.primaryPubkey ?? '';
+  if (NODE_ID.test(named)) return new Set([named.toLowerCase()]);
+  const uri = snapshot?.primary?.uri ?? '';
+  const front = uri.slice(0, Math.max(0, uri.indexOf('@')));
+  return NODE_ID.test(front) ? new Set([front.toLowerCase()]) : new Set();
+}
+
 /** Anything off mainnet: play money, drawn in slate so it never passes for real. */
 export const isTestNetwork = (network: string) => network !== 'mainnet';
 

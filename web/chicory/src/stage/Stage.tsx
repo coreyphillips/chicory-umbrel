@@ -31,6 +31,7 @@ import type { useWalletSession } from '../services/useWalletSession';
 import { LockScreen } from '../scenes/phases/Locked';
 import { Transit } from '../scenes/phases/Transit';
 import { Opening } from '../scenes/phases/Opening';
+import { WalletNotesProvider } from '../scenes/activity/WalletNotes';
 import { Saved } from '../scenes/phases/Saved';
 import { Welcome } from '../scenes/phases/Welcome';
 import { Picker } from '../scenes/phases/Picker';
@@ -97,7 +98,8 @@ export function Stage({
     networkEditor,
     activeProfile,
   } = session;
-  const stale = useStale(snapshot?.updatedAt);
+  const aged = useStale(snapshot?.updatedAt);
+  const stale = aged || session.showingLastBalance;
   // The network the launch restore opens on, once it is known: until then
   // the session's profile is a stand-in for mainnet, and the loader holds
   // back rather than chase in bloom and turn slate midway.
@@ -111,6 +113,9 @@ export function Stage({
     () => wallets.find(wallet => wallet.id === walletId),
     [wallets, walletId],
   );
+  const seedWallet = client && !client.demo
+    ? wallets.find(wallet => wallet.id === client.connection.walletId && wallet.network !== activeProfile.network)
+    : undefined;
   const walletsOnNetwork = useMemo(
     () => wallets.filter(wallet => wallet.network === activeProfile.network),
     [wallets, activeProfile.network],
@@ -227,6 +232,7 @@ export function Stage({
       content = (
         <Picker
           wallets={walletsOnNetwork}
+          offerSeedChoice={!!seedWallet}
           activeProfile={activeProfile}
           error={error}
           switchError={session.switchError}
@@ -278,23 +284,31 @@ export function Stage({
           onApplyNetwork={session.switchNetwork}
           onDisconnect={session.disconnect}
           loadPhrase={() => client.getRecoveryPhrase()}
+          client={client}
         />
       ) : null;
       break;
     case 'wallet':
       content =
         client && snapshot ? (
-          <Canvas
-            scene={state.scene}
-            overlay={state.overlay}
+          <WalletNotesProvider
+            wallet={snapshot.wallet}
+            activity={snapshot.activity}
+            key={JSON.stringify([snapshot.wallet.network, snapshot.wallet.id])}
             client={client}
-            snapshot={snapshot}
-            session={session}
-            stale={stale}
-            backup={backup}
-            view={view}
-            arrival={arrival}
-          />
+          >
+            <Canvas
+              scene={state.scene}
+              overlay={state.overlay}
+              client={client}
+              snapshot={snapshot}
+              session={session}
+              stale={stale}
+              backup={backup}
+              view={view}
+              arrival={arrival}
+            />
+          </WalletNotesProvider>
         ) : null;
       break;
   }
@@ -309,6 +323,7 @@ export function Stage({
         key={overlay.key}
         client={client}
         profile={activeProfile}
+        sourceWallet={seedWallet}
         restoring={overlay.restoring}
         onCreated={wallet => session.selectWallet(wallet, true)}
       />
@@ -435,13 +450,15 @@ export function Stage({
             >
               {/* On iOS the native cover the switcher keeps is plain, and
                   this one is what shows for a moment on the way back, so it
-                  is plain there too: one look, not a step to the mark. */}
-              {Platform.OS === 'ios' ? null : (
+                  is plain there too: one look, not a step to the mark. A
+                  hidden browser page paints nothing, so on the desktop the
+                  mark would never be seen. */}
+              {Platform.OS === 'android' ? (
                 <Bloom
                   size={SIZES.loader}
                   tone={bloomTone(activeProfile.network)}
                 />
-              )}
+              ) : null}
             </View>
           </LayoutAnimationConfig>
         ) : null}
@@ -524,6 +541,8 @@ export function shownBy(snapshot: WalletSnapshot): string {
     primary.connected,
     primary.setup,
     primary.setupError ?? null,
+    // Another ranked primary coming or going redraws too.
+    snapshot.primaries?.map(entry => [entry.pubkey, entry.connected, entry.setup, entry.isReceiveTarget]) ?? null,
     lfbw ? [lfbw.enabled, lfbw.setup ?? null, lfbw.setupError ?? null] : null,
     activity.map(item => [
       item.id,

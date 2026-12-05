@@ -29,11 +29,13 @@ import { useStage } from '../StageContext';
 export function CreateSheet({
   client,
   profile,
+  sourceWallet,
   restoring,
   onCreated,
 }: {
   client: WalletAdapter;
   profile: NetworkProfile;
+  sourceWallet?: WalletRecord;
   restoring: boolean;
   onCreated: (wallet: WalletRecord) => Promise<void>;
 }) {
@@ -48,6 +50,7 @@ export function CreateSheet({
           <CreateWalletScreen
             client={client}
             profile={profile}
+            sourceWallet={sourceWallet}
             initialRestoring={restoring}
             onCreated={onCreated}
             onBusy={actions.setBusy}

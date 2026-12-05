@@ -15,6 +15,8 @@ async function fixture(t, version = '0.46.2') {
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'beignet', version }));
   fs.writeFileSync(path.join(dir, 'dist/cli/beignet-node.js'), patch.ORIGINAL_METHOD);
   fs.writeFileSync(path.join(dir, 'dist/cli/daemon.js'), 'const address = await node.getNewAddress();\nreturn success({ address });\nreturn success({ address, bip21: uri.value });');
+  fs.appendFileSync(path.join(dir, 'dist/cli/daemon.js'), '\n' + patch.RECEIVED_ROUTE + '\n' + patch.FUNDING_SEND);
+  fs.writeFileSync(path.join(dir, 'dist/cli/routes.js'), patch.RECEIVED_SCOPE);
   return { dir, patch };
 }
 test('the engine patch is version-checked, shape-checked and idempotent', async t => {
@@ -56,4 +58,21 @@ test('fresh addresses advance durably and wait for their exact subscription befo
   assert.equal(await pending, fresh);
   node.wallet.generateNewReceiveAddress = async () => ({ isErr: () => false, value: { address: current } });
   await assert.rejects(node.getFreshReceiveAddress(), { code: 'RECEIVE_ADDRESS_LIMIT' });
+});
+
+test('the daemon guards direct funding before it starts and returns only public sender-record fields', async () => {
+  const { INVOICE_GUARD, SENT_ROUTE } = await import('../scripts/apply-engine-patches.mjs');
+  const record = { requestId: 'id', offerId: 'offer', status: 'SIGNED_PENDING', fundingTxid: 'tx',
+    witness: ['private'], receiptPreimage: 'secret', offerBody: 'signed', spentTxid: 'input' };
+  const node = { listDirectFundingPayments: () => [record] };
+  const handlers = vm.runInNewContext(`({ ${SENT_ROUTE} })`, { node, success: data => data });
+  assert.deepEqual(JSON.parse(JSON.stringify(handlers['GET /direct-funding/sent']())), [{
+    requestId: 'id', offerId: 'offer', status: 'SIGNED_PENDING', fundingTxid: 'tx',
+  }]);
+  const admit = vm.runInNewContext(`(body => { ${INVOICE_GUARD} return 'admitted'; })`, { node, failure: code => code });
+  for (const outcome of ['live', 'settled', 'gone']) {
+    node.paymentOutcome = hash => { assert.equal(hash, 'invoice'); return outcome; };
+    assert.equal(admit({ paymentHash: 'invoice' }), outcome === 'gone' ? 'admitted' : 'DUPLICATE_PAYMENT');
+  }
+  assert.equal(admit({}), 'admitted');
 });

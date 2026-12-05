@@ -26,6 +26,9 @@ export const settings = {
     summary: (name: string, network: string) => `${name}, ${network}.`,
     connected: 'Primary connected',
     connecting: 'Primary connecting',
+    /** The card's status with several primaries: how many answer. */
+    count: (connected: number, total: number) =>
+      `${connected} of ${total} primaries connected`,
   },
 
   wallet: {
@@ -85,7 +88,9 @@ export const settings = {
     change: 'Change primary node',
     save: 'Save primary node',
     scan: 'Scan primary node QR',
-    iroh: "Iroh is experimental. Your primary node and its relay can see your Umbrel's IP address. Use this for a node you control. Tor remains the default.",
+    iroh: "An Iroh relay can see your Umbrel's IP address. A direct connection also shares it with the primary node. You can enter the same node's onion address as a backup.",
+    porch:
+      "A Porch relay forwards encrypted traffic to the node. The relay can see when your Umbrel connects and, unless it uses Tor, its IP address.",
     fallback: 'Optional Tor fallback URI',
     fallbackHint:
       'Use the onion address for the same node key. Lightning falls back to Tor if Iroh is slow or unavailable.',
@@ -99,6 +104,56 @@ export const settings = {
     notReconnected:
       'Primary node saved. Your wallet has not reconnected to it yet; existing channels remain available.',
     retried: 'Connection setup requested. Your wallet will update shortly.',
+  },
+
+  /**
+   * The Primary node row when the wallet ranks several primaries
+   * (coreyphillips/beignet#1924): the list of nodes, each with how full it
+   * is, the way to drag one up or down, to open one for its address and to
+   * remove it, the fill target the list shares once there are two, and the
+   * way to add another. The add form keeps the one-primary panel's control
+   * names, which the suites look up.
+   */
+  primaries: {
+    heading: 'Primary nodes',
+    count: (connected: number, total: number) =>
+      `${connected} of ${total} connected`,
+    rank: (rank: number) => `Rank ${rank}`,
+    /** The bolt beside the node the next receive goes to, and its words. */
+    receiveTarget: 'Next receive goes here',
+    /** What a full bar stands for, under a node's balance. */
+    of: (amount: string) => `of ${amount}`,
+    channelsLabel: 'Channels',
+    channels: (count: number) =>
+      count === 1 ? '1 channel' : `${count} channels`,
+    noChannel: 'No channel yet',
+    /** A screen reader's way to reorder, where a finger drags the grip. */
+    moveUp: 'Move up',
+    moveDown: 'Move down',
+    showDetails: 'Shows the node address and more',
+    hideDetails: 'Hides the node address',
+    remove: 'Remove node',
+    removeKeeps:
+      'Its channels and funds stay in your wallet. New receives stop going to it.',
+    confirmRemove: 'Remove this primary node',
+    add: 'Add a primary node',
+    addHint: 'The new node is ranked last. Drag it up to fill it sooner.',
+    threshold: 'Fill target in sats',
+    thresholdHint:
+      'Receives fill each node to this amount, in rank order, before moving on to the next.',
+    saveThreshold: 'Save fill target',
+    retryAll: 'Retry connections',
+    adding: 'Adding your primary node…',
+    added: 'Primary node added.',
+    addedNotConnected:
+      'Primary node added. Your wallet has not connected to it yet.',
+    removing: 'Removing the primary node…',
+    removed: 'Primary node removed. Its channels and funds stay.',
+    reordering: 'Saving the order…',
+    reordered: 'Primary order saved.',
+    savingThreshold: 'Saving the fill target…',
+    thresholdSaved: 'Fill target saved.',
+    targetUnconfirmed: 'Node added. Check the fill target before the next receive.',
   },
 
   /** The group of what moves money out of this wallet, or this wallet away. */
@@ -239,6 +294,8 @@ export const settings = {
     defaultName: 'Everyday wallet',
     network: 'Network',
     primary: 'Primary node',
+    useNewPhrase: 'Use a new recovery phrase',
+    usePhraseFrom: (source: string) => `Use the recovery phrase from ${source}`,
     reuses: (source: string) =>
       `Uses the same recovery phrase as your ${source} wallet.`,
     mainnet:
@@ -280,6 +337,8 @@ export const settings = {
     relayToken: 'Relay token',
     save: 'Save network settings',
     use: (network: string) => `Use ${network}`,
+    /** Beside the switch while it waits for a server, in the same words the switch refuses with. */
+    needsServer: (network: string) => `Add an Electrum server for ${network}.`,
     loading: 'Loading saved network settings…',
     failed: 'Could not change networks.',
   },

@@ -15,6 +15,9 @@
  * (BEIGNET_TOR_PROXY_ONION_ONLY, beignet #963, engine 0.22.0).
  */
 const net = require('net');
+const { isIrohPrimary, isIrohUri, parseNodeUri } = require('./lfbw');
+const defaultIrohPrimary = parseNodeUri(require('./default-primary.json').uri);
+const { irohModuleMissing } = require('./engine');
 
 const MODES = ['tor', 'clearnet', 'hybrid'];
 const DEFAULT_MODE = 'hybrid';
@@ -185,15 +188,19 @@ function validateNetworkChoice({ mode, publicHost, onchainOnly } = {}) {
 	}
 }
 
-/** Iroh is an opt-in listener independent of the routing mode. */
-function normalizeIroh(input, { existing, available = false, onchainOnly = false } = {}) {
+/**
+ * Iroh is an opt-in listener independent of the routing mode. `available`
+ * is whether a listener can run here; `engineAvailable` is the engine's own
+ * support, which says why when it cannot.
+ */
+function normalizeIroh(input, { existing, available = false, engineAvailable = available, onchainOnly = false } = {}) {
 	const value = input === undefined ? (existing || { enabled: false }) : input;
 	const bad = (message) => httpError(400, 'BAD_IROH', message);
 	if (!value || typeof value !== 'object' || Array.isArray(value)) throw bad('Iroh settings must be an object.');
 	if (value.enabled !== undefined && typeof value.enabled !== 'boolean') throw bad('Iroh enabled must be true or false.');
 	const enabled = !onchainOnly && (value.enabled ?? existing?.enabled ?? false);
 	if (enabled && !available && input !== undefined) {
-		throw httpError(400, 'IROH_UNSUPPORTED', 'The bundled engine does not support Iroh.');
+		throw httpError(400, 'IROH_UNSUPPORTED', engineAvailable ? `${irohModuleMissing()}.` : 'The bundled engine does not support Iroh.');
 	}
 	const relays = !enabled || value.relays === undefined ? existing?.relays : value.relays === null ? undefined : value.relays;
 	if (relays !== undefined && (!Array.isArray(relays) || relays.length > 16)) throw bad('Provide at most 16 relay URLs.');
@@ -209,8 +216,38 @@ function normalizeIroh(input, { existing, available = false, onchainOnly = false
 	return { enabled, ...(normalized?.length ? { relays: [...new Set(normalized)] } : {}) };
 }
 
+/**
+ * The daemon's Iroh env. The opt-in listener is the wallet's own `iroh`
+ * block. A lightning-first wallet whose primary is an Iroh link needs the
+ * endpoint as well, because the engine dials Iroh only through it; that one
+ * runs as the phone runs it, discovery off on the default relays, so nothing
+ * about the wallet is published and only a peer given its address reaches it.
+ * `available` is the engine's support alone: where the native module is
+ * missing the engine still needs Iroh on to dial such a primary, which it
+ * then reaches through the onion fallback (issue #80).
+ */
 function irohEnv(rec, available) {
-	if (!available || rec.onchainOnly || rec.iroh?.enabled !== true) return {};
+	if (!available || rec.onchainOnly) return {};
+	// The built-in primary promises a relay-only connection. Enforce it
+	// locally even if the peer later advertises a direct address. The engine
+	// uses one endpoint for every Iroh peer of this wallet.
+	if (usesDefaultIrohPrimary(rec)) {
+		const relays = new Set([defaultIrohPrimary.transport.relayUrl, ...(rec.iroh?.enabled ? rec.iroh.relays || [] : [])]);
+		// Other primaries may use private relays chosen by the owner. Include
+		// those explicit addresses while keeping discovery and direct paths off.
+		for (const uri of primaryUris(rec)) {
+			if (!isIrohUri(uri)) continue;
+			const { relayUrl } = parseNodeUri(uri).transport;
+			if (relayUrl) relays.add(relayUrl);
+		}
+		return {
+			BEIGNET_IROH: 'true', BEIGNET_IROH_DISCOVERY: 'false',
+			BEIGNET_IROH_RELAY_ONLY: 'true', BEIGNET_IROH_RELAYS: [...relays].join(',')
+		};
+	}
+	if (rec.iroh?.enabled !== true) {
+		return isIrohPrimary(rec.lfbw) ? { BEIGNET_IROH: 'true', BEIGNET_IROH_DISCOVERY: 'false' } : {};
+	}
 	return {
 		BEIGNET_IROH: 'true',
 		BEIGNET_IROH_DISCOVERY: rec.iroh.relays?.length ? 'false' : 'true',
@@ -218,7 +255,18 @@ function irohEnv(rec, available) {
 	};
 }
 
+function primaryUris(rec) {
+	return [rec.lfbw.primaryUri, ...(rec.lfbw.primaries || []).map(entry => entry?.uri)];
+}
+
+function usesDefaultIrohPrimary(rec) {
+	if (!rec.lfbw?.enabled || rec.network !== 'mainnet') return false;
+	const endpoint = defaultIrohPrimary.pubkey + '@iroh:' + defaultIrohPrimary.transport.endpointId;
+	return primaryUris(rec).some(uri => typeof uri === 'string' && uri.split('?')[0].toLowerCase() === endpoint);
+}
+
 module.exports = {
+	usesDefaultIrohPrimary,
 	normalizeIroh,
 	irohEnv,
 	MODES,

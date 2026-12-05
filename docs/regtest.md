@@ -23,7 +23,7 @@ both published services free loopback ports.
 ## Prepare the host engine
 
 The production image uses the Beignet 0.46.2 engine from the pinned Beignet Umbrel image and applies the project-owned
-fresh-address patch during its engine stage. For local development, install
+host patch during its engine stage. For local development, install
 the engine in a separate directory rather than patching a source checkout:
 
 ```sh
@@ -37,6 +37,10 @@ the ordinary `/address/new` route. The bridge explicitly requests `fresh:true`
 and requires a matching acknowledgement. The patched method advances the
 durable receive index and registers its exact Electrum subscription before
 acknowledging the address. It respects the wallet's unused-address gap limit.
+The same patch checks the Lightning invoice outcome before a direct-funding
+send and provides a read-only view of signed funding records. The host keeps
+the reviewed payment ID and the request ID inside its envelope so Activity
+can recover the signed transaction after a lost reply or failed journal write.
 
 ## Start the test manager
 
@@ -279,3 +283,40 @@ Compose project as described above.
 ```sh
 docker rm -f "$manager_container" "$distributor"
 ```
+
+## Hosted wallet parity checks
+
+The arm64 image passed all 13 funded checks and the browser payment flow on a
+fresh regtest chain. In a separate direct-funding payment, the payer signed
+200,000 sats. Its Activity row went from pending to completed when the
+transaction confirmed. Submitting the original review after restarting the
+payer returned the same transaction. The engine had one sender record.
+The transaction ID was
+`6efe683a2a78a9abd9f92aa2047a276994bf71ec5f5592d1734bda1858e40a1d`.
+
+A hosted wallet then reviewed and submitted a cooperative drain. Bitcoin Core
+credited the destination 375,888 sats, matching the completed Activity row for
+`060da6a7a541c7d9ab14a4868227aca12603537a7a1450b75394cf062b50ef47`.
+
+## Hosted Iroh primary
+
+Start a fresh loopback regtest manager on the isolated chain described above.
+For a private rendezvous relay, install the official relay with
+`cargo install --locked --version 1.2.0 --features server iroh-relay`. Create
+a temporary configuration file specifying `http_bind_addr = "127.0.0.1:38572"`
+and `enable_metrics = false`, then run `iroh-relay --dev --config-path` with
+that file. Use a free loopback port for this run.
+
+With the empty manager and relay running, execute:
+
+```sh
+REGTEST_MANAGER_URL="http://127.0.0.1:${manager_port}" \
+REGTEST_IROH_RELAY_URL="http://127.0.0.1:38572" node scripts/regtest/iroh-primary.ts
+```
+
+The test creates two Lightning primaries and a spending wallet through the
+shared wallet client. It adds an Iroh peer to a running TCP wallet, changes
+the first primary to Iroh, reorders both nodes and sets a receive threshold.
+After restarting the wallet it checks each authenticated peer's transport and
+endpoint ID, the order, the onion fallback and the threshold. A peer may
+report either a direct or relayed Iroh path.

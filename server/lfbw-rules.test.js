@@ -29,16 +29,79 @@ function normalize(input, extra = {}) {
 		network: 'regtest',
 		selfId: 'w1',
 		available: true,
+		// The computer has the native Iroh module, as most do (issue #80).
+		irohModule: true,
 		getRecord: (id) => (id === 'p1' ? primaryRec() : extra.records && extra.records[id]),
 		...extra
 	});
 }
 
-test('parseNodeUri takes pubkey@host:port and nothing else', () => {
+test('parseNodeUri takes pubkey@host:port', () => {
 	const parsed = lfbw.parseNodeUri(`${PK.toUpperCase()}@node.example:9735`);
 	assert.deepEqual(parsed, { pubkey: PK, host: 'node.example', port: 9735, uri: `${PK}@node.example:9735` });
-	for (const bad of ['', 'abc', `${PK}@host`, `${PK}@host:0`, `${PK}@host:70000`, `zz@host:9735`]) {
-		assert.throws(() => lfbw.parseNodeUri(bad), /pubkey@host:port|1\.\.65535/, bad);
+	assert.deepEqual(lfbw.parseNodeUri(`${PK}@[::1]:9735`), { pubkey: PK, host: '::1', port: 9735, uri: `${PK}@[::1]:9735` });
+	for (const bad of ['', 'abc', `${PK}@host`, `${PK}@host:0`, `${PK}@host:70000`, `zz@host:9735`, `04${'ab'.repeat(32)}@host:9735`]) {
+		assert.throws(() => lfbw.parseNodeUri(bad), /public key@host:port|between 1 and 65535/, bad);
+	}
+});
+
+// The shape a phone pairs with: an Iroh endpoint id and the relay it sits
+// on, here the public n0 relay with its fully qualified trailing dot.
+const ENDPOINT = '8e'.repeat(32);
+const RELAY = 'https://use1-1.relay.n0.iroh.link./';
+const IROH_URI = `${PK2}@iroh:${ENDPOINT}?relay=${encodeURIComponent(RELAY)}`;
+const ONION = 'a'.repeat(56) + '.onion';
+
+test('parseNodeUri takes the Iroh link the phone accepts, relay and all', () => {
+	assert.equal(IROH_URI, `${PK2}@iroh:${ENDPOINT}?relay=https%3A%2F%2Fuse1-1.relay.n0.iroh.link.%2F`);
+	assert.deepEqual(lfbw.parseNodeUri(`  ${PK2.toUpperCase()}@IROH:${ENDPOINT.toUpperCase()}?relay=${encodeURIComponent(RELAY)}  `), {
+		pubkey: PK2,
+		host: ENDPOINT,
+		port: 0,
+		transport: { type: 'iroh', endpointId: ENDPOINT, relayUrl: RELAY },
+		uri: IROH_URI
+	});
+	assert.deepEqual(lfbw.parseNodeUri(`${PK2}@iroh:${ENDPOINT}`), {
+		pubkey: PK2,
+		host: ENDPOINT,
+		port: 0,
+		transport: { type: 'iroh', endpointId: ENDPOINT },
+		uri: `${PK2}@iroh:${ENDPOINT}`
+	});
+	assert.equal(
+		lfbw.parseNodeUri(`${PK2}@iroh:r2hi5duor2hi5duor2hi5duor2hi5duor2hi5duor2hi5duor2ha`).uri,
+		`${PK2}@iroh:${ENDPOINT}`,
+		'a base32 endpoint id is the same endpoint in hex'
+	);
+	for (const bad of [
+		`${PK2}@iroh:`,
+		`${PK2}@iroh:${'8e'.repeat(31)}`,
+		`${PK2}@iroh:${ENDPOINT}?relay=${encodeURIComponent(RELAY)}&relay=${encodeURIComponent(RELAY)}`,
+		`${PK2}@iroh:${ENDPOINT}?via=${encodeURIComponent(RELAY)}`,
+		`${PK2}@iroh:${ENDPOINT}?relay=${encodeURIComponent('ftp://relay.example/')}`,
+		`${PK2}@iroh:${ENDPOINT}?relay=${encodeURIComponent('https://user:pw@relay.example/')}`
+	]) {
+		assert.throws(() => lfbw.parseNodeUri(bad), /Iroh|relay/i, bad);
+	}
+});
+
+test('an Iroh primary may fall back to an onion for the same node key, and nothing else may', () => {
+	const iroh = lfbw.parseNodeUri(IROH_URI);
+	assert.equal(lfbw.parsePrimaryFallback(iroh, ''), undefined);
+	assert.equal(lfbw.parsePrimaryFallback(iroh, null), undefined);
+	assert.deepEqual(lfbw.parsePrimaryFallback(iroh, `${PK2}@${ONION}:9735`), {
+		pubkey: PK2,
+		host: ONION,
+		port: 9735,
+		uri: `${PK2}@${ONION}:9735`
+	});
+	for (const [primary, fallback] of [
+		[iroh, `${PK}@${ONION}:9735`],
+		[iroh, `${PK2}@lsp.example:9735`],
+		[iroh, IROH_URI],
+		[lfbw.parseNodeUri(`${PK2}@lsp.example:9735`), `${PK2}@${ONION}:9735`]
+	]) {
+		assert.throws(() => lfbw.parsePrimaryFallback(primary, fallback), /onion address for the same primary node key/, fallback);
 	}
 });
 
@@ -90,8 +153,160 @@ test('an external primary is a node URI, trusted for zero-conf unless declined, 
 	assert.equal(normalize({ enabled: true, primaryUri: `${PK2}@lsp.example:9735`, trusted: false }).trusted, false);
 	assert.throws(
 		() => normalize({ enabled: true, primaryUri: 'garbage' }),
-		(err) => err.code === 'BAD_LFBW_PEER' && /pubkey@host:port/.test(err.message)
+		(err) => err.code === 'BAD_LFBW_PEER' && /public key@host:port/.test(err.message)
 	);
+});
+
+test('an external Iroh primary is stored with its onion fallback, and refused by an engine without Iroh', () => {
+	const block = normalize({ enabled: true, primaryUri: IROH_URI }, { irohAvailable: true });
+	assert.equal(block.mode, 'external');
+	assert.equal(block.primaryUri, IROH_URI);
+	assert.equal(block.primaryPubkey, PK2);
+	assert.equal(block.primaryFallbackUri, null);
+	assert.equal(lfbw.isIrohPrimary(block), true);
+	assert.equal(lfbw.isIrohPrimary(normalize({ enabled: true, primaryUri: `${PK2}@lsp.example:9735` })), false);
+	assert.equal(lfbw.isIrohPrimary(normalize({ enabled: true, primaryWalletId: 'p1' })), false);
+
+	const withFallback = normalize(
+		{ enabled: true, primaryUri: IROH_URI, primaryFallbackUri: `${PK2}@${ONION}:9735` },
+		{ irohAvailable: true }
+	);
+	assert.equal(withFallback.primaryFallbackUri, `${PK2}@${ONION}:9735`);
+	// An edit naming the same primary and no fallback keeps the stored one;
+	// null clears it, and a different primary does not inherit it.
+	const kept = normalize({ enabled: true, primaryUri: IROH_URI, trusted: false }, { irohAvailable: true, existing: withFallback });
+	assert.equal(kept.primaryFallbackUri, `${PK2}@${ONION}:9735`);
+	const cleared = normalize(
+		{ enabled: true, primaryUri: IROH_URI, primaryFallbackUri: null },
+		{ irohAvailable: true, existing: withFallback }
+	);
+	assert.equal(cleared.primaryFallbackUri, null);
+	const moved = normalize(
+		{ enabled: true, primaryUri: `${PK2}@iroh:${'9f'.repeat(32)}` },
+		{ irohAvailable: true, existing: withFallback }
+	);
+	assert.equal(moved.primaryFallbackUri, null);
+
+	const refused = (input, extra) =>
+		assert.throws(() => normalize(input, extra), (err) => err.status === 400 && err.code === 'BAD_LFBW_PEER');
+	refused({ enabled: true, primaryUri: IROH_URI, primaryFallbackUri: `${PK}@${ONION}:9735` }, { irohAvailable: true });
+	refused({ enabled: true, primaryUri: `${PK2}@lsp.example:9735`, primaryFallbackUri: `${PK2}@${ONION}:9735` }, { irohAvailable: true });
+	assert.throws(
+		() => normalize({ enabled: true, primaryUri: IROH_URI }, { irohAvailable: false }),
+		(err) => err.status === 400 && err.code === 'IROH_UNSUPPORTED'
+	);
+	assert.equal(
+		normalize({ enabled: true, primaryUri: `${PK2}@lsp.example:9735` }, { irohAvailable: false }).primaryUri,
+		`${PK2}@lsp.example:9735`,
+		'a TCP primary needs no Iroh'
+	);
+});
+
+test('without the Iroh module an Iroh primary is taken only with its onion fallback (issue #80)', () => {
+	// An Intel Mac build: the engine knows Iroh and has no native module for it.
+	const here = { irohAvailable: true, irohModule: false };
+	const fallbackUri = `${PK2}@${ONION}:9735`;
+	const unsupported = (run, pattern) =>
+		assert.throws(run, (err) => err.status === 400 && err.code === 'IROH_UNSUPPORTED' && pattern.test(err.message));
+
+	// A bare link could never connect, so it is refused where it is entered,
+	// with what to change.
+	unsupported(() => normalize({ enabled: true, primaryUri: IROH_URI }, here), /^This app has no Iroh module for this computer \(.+ on .+\), so it cannot connect through an Iroh link alone\. Use another address for the node, or add its onion address as the Tor fallback\.$/);
+	// With the fallback the engine reaches the node through Tor, so it stays.
+	const withFallback = normalize({ enabled: true, primaryUri: IROH_URI, primaryFallbackUri: fallbackUri }, here);
+	assert.equal(withFallback.primaryUri, IROH_URI);
+	assert.equal(withFallback.primaryFallbackUri, fallbackUri);
+	// An edit that names no fallback keeps the stored one; clearing it is refused.
+	assert.equal(normalize({ enabled: true, primaryUri: IROH_URI, trusted: false }, { ...here, existing: withFallback }).primaryFallbackUri, fallbackUri);
+	unsupported(() => normalize({ enabled: true, primaryUri: IROH_URI, primaryFallbackUri: null }, { ...here, existing: withFallback }), /Tor fallback/);
+	// A different Iroh address does not inherit the fallback, so it needs its own.
+	unsupported(() => normalize({ enabled: true, primaryUri: `${PK2}@iroh:${'9f'.repeat(32)}` }, { ...here, existing: withFallback }), /Tor fallback/);
+
+	// A record that already holds the bare link, from a version that took
+	// it, is left as it is on an edit of something else.
+	const held = normalize({ enabled: true, primaryUri: IROH_URI }, { irohAvailable: true });
+	const edited = normalize({ enabled: true, primaryUri: IROH_URI, trusted: false }, { ...here, existing: held });
+	assert.equal(edited.primaryUri, IROH_URI);
+	assert.equal(edited.primaryFallbackUri, null);
+	assert.equal(edited.trusted, false);
+
+	// An engine without Iroh is the other reason and reads as before, fallback or not.
+	unsupported(() => normalize({ enabled: true, primaryUri: IROH_URI, primaryFallbackUri: fallbackUri }, { irohAvailable: false, irohModule: false }), /^The bundled engine does not support Iroh/);
+	// A plain address needs neither.
+	assert.equal(normalize({ enabled: true, primaryUri: `${PK2}@lsp.example:9735` }, here).primaryUri, `${PK2}@lsp.example:9735`);
+	// A caller that does not say whether the module is there is refused.
+	unsupported(
+		() => lfbw.normalizeLfbw({ enabled: true, primaryUri: IROH_URI }, { network: 'regtest', selfId: 'w1', available: true, irohAvailable: true, getRecord: () => null }),
+		/no Iroh module/
+	);
+});
+
+test('a Porch link is a primary on an engine that routes its dial, alone or in a ranked list (coreyphillips/beignet#1980)', () => {
+	const route = 'a'.repeat(32);
+	const url = `wss://relay.example/v1/p/${route}`;
+	const PORCH_URI = `${PK2}@${url}`;
+	const here = { porchAvailable: true };
+
+	// The parser's own form: the relay's host, port 0 and the URL to dial.
+	assert.deepEqual(lfbw.parseNodeUri(`${PK2.toUpperCase()}@WSS://Relay.Example:443/v1/p/${route}`), {
+		pubkey: PK2,
+		host: 'relay.example',
+		port: 0,
+		transport: { type: 'ws', url },
+		uri: PORCH_URI
+	});
+	assert.equal(lfbw.isPorchUri(PORCH_URI), true);
+	assert.equal(lfbw.isPorchUri(`${PK2}@lsp.example:9735`), false);
+	assert.equal(lfbw.isPorchUri(`${PK2}@iroh:${'8e'.repeat(32)}`), false);
+
+	const block = normalize({ enabled: true, primaryUri: PORCH_URI }, here);
+	assert.equal(block.mode, 'external');
+	assert.equal(block.primaryUri, PORCH_URI);
+	assert.equal(block.primaryPubkey, PK2);
+	assert.equal(block.primaryFallbackUri, null);
+	assert.deepEqual(block.primaries.map((e) => [e.pubkey, e.uri, e.fallbackUri]), [[PK2, PORCH_URI, null]]);
+	// It needs neither Iroh nor its module.
+	assert.equal(normalize({ enabled: true, primaryUri: PORCH_URI }, { ...here, irohAvailable: false, irohModule: false }).primaryUri, PORCH_URI);
+	// Beside a TCP primary in a ranked list, in the order given.
+	const ranked = normalize({ enabled: true, primaries: [{ uri: `${PK}@lsp.example:9735` }, { uri: PORCH_URI, trusted: false }] }, here);
+	assert.deepEqual(ranked.primaries.map((e) => [e.uri, e.trusted]), [[`${PK}@lsp.example:9735`, true], [PORCH_URI, false]]);
+
+	// The relay is not the node: no onion fallback, and no other WebSocket address.
+	const bad = (input, pattern) => assert.throws(() => normalize(input, here), (err) => err.status === 400 && err.code === 'BAD_LFBW_PEER' && pattern.test(err.message));
+	bad({ enabled: true, primaryUri: PORCH_URI, primaryFallbackUri: `${PK2}@${ONION}:9735` }, /fallback must be an onion address/);
+	bad({ enabled: true, primaryUri: `${PK2}@ws://relay.example/v1/p/${route}` }, /must use wss:\/\//);
+	bad({ enabled: true, primaryUri: `${PK2}@wss://relay.example/v1/p/${route}?x=1` }, /Invalid Porch link/);
+	bad({ enabled: true, primaryUri: `${PK2}@wss://relay.example/elsewhere` }, /Invalid Porch link/);
+	bad({ enabled: true, primaryUri: `${PK2}@wss://${ONION}/v1/p/${route}` }, /cannot name an onion relay/);
+	// A relay on this computer or its own network may be reached without TLS.
+	assert.equal(normalize({ enabled: true, primaryUri: `${PK2}@ws://127.0.0.1:2114/v1/p/${route}` }, here).primaryUri, `${PK2}@ws://127.0.0.1:2114/v1/p/${route}`);
+
+	// Nothing is signed into a direct-funding request as the node's address.
+	const cfg = lfbw.directFundingConfig({ mode: 'external', trusted: true }, { pubkey: PK2, relayHost: null, relayPort: 0, transport: { type: 'ws', url } });
+	assert.equal(cfg.lspPubkey, PK2);
+	assert.equal('lspHost' in cfg, false);
+	assert.equal('lspPort' in cfg, false);
+});
+
+test('a Porch link is refused on an engine that would dial its relay outside the wallet\'s route', () => {
+	const PORCH_URI = `${PK2}@wss://relay.example/v1/p/${'a'.repeat(32)}`;
+	const unsupported = (run) =>
+		assert.throws(run, (err) => err.status === 400 && err.code === 'PORCH_UNSUPPORTED' && err.message === 'The bundled engine does not support Porch links, so it cannot reach this primary node.');
+	unsupported(() => normalize({ enabled: true, primaryUri: PORCH_URI }, { porchAvailable: false }));
+	// A caller that does not say is refused: the gate fails closed.
+	unsupported(() => normalize({ enabled: true, primaryUri: PORCH_URI }));
+	unsupported(() => normalize({ enabled: true, primaries: [{ uri: `${PK}@lsp.example:9735` }, { uri: PORCH_URI }] }, { porchAvailable: false }));
+	// A record that already holds the link is left as it is on an edit of
+	// something else: it is not dialed (the manager's half), and refusing it
+	// here would refuse every other edit of the wallet with it.
+	const held = normalize({ enabled: true, primaryUri: PORCH_URI }, { porchAvailable: true });
+	const edited = normalize({ enabled: true, primaryUri: PORCH_URI, trusted: false }, { porchAvailable: false, existing: held });
+	assert.equal(edited.primaryUri, PORCH_URI);
+	assert.equal(edited.trusted, false);
+	// A different link is a new one, and is refused.
+	unsupported(() => normalize({ enabled: true, primaryUri: `${PK2}@wss://relay.example/v1/p/${'b'.repeat(32)}` }, { porchAvailable: false, existing: held }));
+	// A plain address is taken either way.
+	assert.equal(normalize({ enabled: true, primaryUri: `${PK2}@lsp.example:9735` }, { porchAvailable: false }).primaryUri, `${PK2}@lsp.example:9735`);
 });
 
 test('re-normalizing against the same primary keeps setup state; a new primary starts over', () => {
@@ -259,6 +474,16 @@ test('the direct-funding policy names the primary as liquidity peer and relay, s
 	);
 });
 
+test('an Iroh primary is signed in as the relay only through its onion fallback', () => {
+	const bare = lfbw.directFundingConfig({ mode: 'external', trusted: true }, { pubkey: PK2, relayHost: null, relayPort: 0 });
+	assert.equal(bare.lspPubkey, PK2);
+	assert.equal('lspHost' in bare, false, 'the engine fails the call on a null host, so the key is left out');
+	assert.equal('lspPort' in bare, false);
+	const fallback = lfbw.directFundingConfig({ mode: 'external', trusted: true }, { pubkey: PK2, relayHost: ONION, relayPort: 9735 });
+	assert.equal(fallback.lspHost, ONION);
+	assert.equal(fallback.lspPort, 9735);
+});
+
 
 test('a payer reaches the wallet at its public address, else its onion, else not directly at all', () => {
 	assert.deepEqual(lfbw.walletReach({ onionAddress: 'abcd.onion:9101', listenPort: 9101 }), { host: 'abcd.onion', port: 9101 });
@@ -331,6 +556,7 @@ test('an open order sweeps the quoted max into a channel with the primary, zero-
 	const internal = lfbw.channelizeOrder({ action: 'open' }, { txQuote: { maxSendSats: 48000 }, feeNormal: 7, mode: 'internal', trusted: true, primary });
 	assert.deepEqual(internal, {
 		action: 'open',
+		path: '/channel/connect-and-open',
 		body: { pubkey: PK, host: '127.0.0.1', port: 9101, amountSats: 48000, satsPerVbyte: 7, max: true, trusted: true }
 	});
 	const untrusted = lfbw.channelizeOrder({ action: 'open' }, { txQuote: { maxSendSats: 48000 }, feeNormal: 0, mode: 'internal', trusted: false, primary });
@@ -368,6 +594,31 @@ test('an external primary is first asked to sell inbound in a dual-funded open, 
 		{ txQuote: { maxSendSats: 30000 }, feeNormal: 7, mode: 'external', blockHeight: 500, primary }
 	);
 	assert.equal(small.action, 'open', 'too small to buy inbound alongside: a plain open');
+});
+
+test('an Iroh primary opens on the live connection, having no host and port to dial', () => {
+	const primary = {
+		pubkey: PK2,
+		connectHost: ENDPOINT,
+		connectPort: 0,
+		transport: { type: 'iroh', endpointId: ENDPOINT, relayUrl: RELAY }
+	};
+	const plain = lfbw.channelizeOrder(
+		{ action: 'open' },
+		{ txQuote: { maxSendSats: 30000 }, feeNormal: 7, mode: 'external', trusted: true, blockHeight: 500, primary }
+	);
+	assert.deepEqual(plain, {
+		action: 'open',
+		path: '/channel/open',
+		body: { pubkey: PK2, amountSats: 30000, satsPerVbyte: 7, max: true }
+	});
+	const v2 = lfbw.channelizeOrder(
+		{ action: 'open' },
+		{ txQuote: { maxSendSats: 200000 }, feeNormal: 7, mode: 'external', trusted: true, blockHeight: 500, primary }
+	);
+	assert.equal(v2.action, 'open-v2');
+	assert.equal(v2.fallback.path, '/channel/open');
+	assert.deepEqual(v2.fallback.body, { pubkey: PK2, amountSats: 200000, satsPerVbyte: 7, max: true });
 });
 
 test('a wait target passes through an order unchanged', () => {

@@ -47,6 +47,9 @@ const {
 } = require('./backup');
 const {
 	engineVersion,
+	drainAvailable,
+	primariesAvailable,
+	channelSendAvailable,
 	recoveryAvailable,
 	lfbwAvailable,
 	jitQuoteAvailable,
@@ -58,8 +61,11 @@ const {
 	concurrentOfflineReceiveAvailable,
 	offlineReceiveAvailable,
 	torProxyScopeAvailable,
+	porchDialAvailable,
 	electrumTlsVerifyAvailable,
-	irohAvailable
+	irohEngineAvailable,
+	irohRelayOnlyAvailable,
+	irohModuleAvailable
 } = require('./engine');
 const { normalizeElectrumTls, electrumTlsEnv } = require('./electrum-tls');
 const { electrumRequests, cachedProbe, discoverServers } = require('./electrum-probe');
@@ -69,6 +75,14 @@ const netmode = require('./network-mode');
 
 const HEALTH_TIMEOUT_MS = 45000;
 const HEALTH_POLL_MS = 500;
+// How long an edit to a lightning-first wallet's primary waits, before it
+// answers, for the restarted daemon to be linked with its primary again.
+// The phone's engine reconnects before it answers, and the app reads the
+// connection right after the save; past this the save answers anyway and the
+// app says the wallet has not reconnected yet, which is then true.
+const SETUP_RETRY_MS = [5000, 15000, 30000];
+const PRIMARY_RELINK_WAIT_MS = 30000;
+const PRIMARY_RELINK_POLL_MS = 250;
 // A daemon holding for a guardian restore answers /health with 503 until
 // the restore runs, which can be never if nobody asks for it. The startup
 // poll keeps watching it at this pace instead of giving up; a local GET
@@ -196,7 +210,13 @@ class WalletManager {
 		// what lets a Clearnet or Hybrid wallet dial clearnet peers directly and
 		// still reach onion peers through the app's Tor.
 		this.torProxyScopeSupported = torProxyScopeAvailable();
-		this.irohSupported = irohAvailable();
+		this.irohSupported = irohEngineAvailable();
+		this.irohRelayOnlySupported = irohRelayOnlyAvailable();
+		this.irohModuleSupported = irohModuleAvailable();
+		this.porchDialSupported = porchDialAvailable();
+		this.drainSupported = drainAvailable();
+		this.primariesSupported = primariesAvailable();
+		this.channelSendSupported = channelSendAvailable();
 		// Electrum TLS certificate verification (beignet #1776, engine 0.31.0).
 		this.electrumTlsVerifySupported = electrumTlsVerifyAvailable();
 		// Lightning-first setups in flight, one per wallet at a time.
@@ -206,6 +226,15 @@ class WalletManager {
 	async init() {
 		this.settings.load();
 		this.registry.load();
+		// A lightning-first record from before the ranked list reads as the
+		// one-entry list of the primary it named (coreyphillips/beignet#1924);
+		// a pure rewrite of the record, nothing is opened, closed or moved.
+		for (const rec of this.registry.list()) {
+			if (lfbw.isLfbw(rec) && !Array.isArray(rec.lfbw.primaries)) {
+				rec.lfbw = lfbw.migratePrimaries(rec.lfbw);
+				this.registry.upsert(rec);
+			}
+		}
 
 		process.stdout.write(
 			`engine: beignet ${this.engineVersion || 'unknown version'}` +
@@ -718,12 +747,29 @@ class WalletManager {
 		return this.offlineReceiveSupported === true;
 	}
 
+	/** True when a wallet here can open an Iroh connection: the engine knows Iroh and its native module is installed. */
 	irohAvailable() {
+		return this.irohSupported === true && this.irohModuleSupported === true;
+	}
+
+	/** True when the bundled engine knows Iroh, whether or not its native module is here. */
+	irohEngineAvailable() {
 		return this.irohSupported === true;
+	}
+
+	/** Why Iroh cannot be used here, or null when it can: 'engine' or 'module'. */
+	irohUnavailable() {
+		if (this.irohAvailable()) return null;
+		return this.irohEngineAvailable() ? 'module' : 'engine';
 	}
 
 	torProxyScopeAvailable() {
 		return this.torProxyScopeSupported === true;
+	}
+
+	/** True when a wallet here can take a Porch link as a primary node: the engine dials it by the wallet's network mode. */
+	porchPrimaryAvailable() {
+		return this.porchDialSupported === true;
 	}
 
 	electrumTlsVerifyAvailable() {
@@ -736,6 +782,18 @@ class WalletManager {
 
 	fforAvailable() {
 		return this.fforSupported === true;
+	}
+
+	drainAvailable() {
+		return this.drainSupported === true;
+	}
+
+	primariesAvailable() {
+		return this.primariesSupported === true;
+	}
+
+	channelSendAvailable() {
+		return this.channelSendSupported === true;
 	}
 
 	recoveryAvailable() {
@@ -956,8 +1014,24 @@ class WalletManager {
 		recoveryAutoApply,
 		guardianServe,
 		lfbw: lfbwInput,
-		ffor: fforInput
+		ffor: fforInput,
+		seedFrom,
+		mnemonic: suppliedPhrase
 	} = {}) {
+		if (seedFrom !== undefined) {
+			// A related wallet on another network reuses its family's phrase,
+			// read here and never sent through the page. It goes through the
+			// import identity check, so one seed never owns two wallets on one
+			// chain, and the phrase is not returned: there is nothing new to save.
+			if (suppliedPhrase !== undefined) throw httpError(400, 'BAD_SEED_SOURCE', 'Choose an existing wallet or import a recovery phrase.');
+			const source = this._seedSource(seedFrom, network);
+			const created = await this._provision({
+				name, network: source.network, imported: true, familyId: source.familyId, electrum, allowChainMismatch,
+				mnemonic: source.mnemonic, tor, networkMode, iroh, publicHost, announce, onchainOnly, recoveryMode,
+				recoveryAutoApply, guardianServe, lfbw: lfbwInput, ffor: fforInput
+			});
+			return { record: created.record, seedFrom: source.from };
+		}
 		const strength = Number(wordCount) === 12 ? 128 : 256;
 		const mnemonic = bip39.generateMnemonic(strength);
 		return this._provision({
@@ -978,6 +1052,36 @@ class WalletManager {
 			lfbw: lfbwInput,
 			ffor: fforInput
 		});
+	}
+
+	/**
+	 * The phrase a related wallet reuses, from the wallet it names. The
+	 * reference must match that wallet's identity and network, and the new
+	 * wallet must be on another network. A missing, mismatched or unreadable
+	 * source stops creation; a new phrase is never made in its place.
+	 */
+	_seedSource(seedFrom, network) {
+		const refused = (code, message) => httpError(409, code, `${message} Nothing was created.`);
+		if (!seedFrom || typeof seedFrom !== 'object' || typeof seedFrom.walletId !== 'string' ||
+				!/^[A-Za-z0-9-]{1,64}$/.test(seedFrom.walletId) || typeof seedFrom.network !== 'string')
+			throw httpError(400, 'BAD_SEED_SOURCE', 'Name the wallet whose recovery phrase to reuse.');
+		const target = this._validateNetwork(network);
+		const rec = this.registry.get(seedFrom.walletId);
+		if (!rec) throw refused('SEED_SOURCE_MISSING', 'The wallet whose recovery phrase this would reuse is unavailable on this host.');
+		if (rec.network !== seedFrom.network || (seedFrom.nodeId !== undefined && seedFrom.nodeId !== rec.nodeId))
+			throw refused('SEED_SOURCE_MISMATCH', 'The wallet whose recovery phrase this would reuse has changed.');
+		if (rec.network === target)
+			throw refused('SEED_SOURCE_SAME_NETWORK', 'A recovery phrase is reused only for a wallet on another network.');
+		let mnemonic;
+		try {
+			mnemonic = fs.readFileSync(this.paths(rec.id).mnemonicFile, 'utf8').trim().toLowerCase().replace(/\s+/g, ' ');
+		} catch (_) {
+			mnemonic = '';
+		}
+		if (!bip39.validateMnemonic(mnemonic))
+			throw refused('SEED_SOURCE_UNREADABLE', `The recovery phrase of "${rec.name}" could not be read.`);
+		return { mnemonic, network: target, familyId: rec.familyId || rec.id,
+			from: { walletId: rec.id, name: rec.name, network: rec.network } };
 	}
 
 	/**
@@ -1070,6 +1174,7 @@ class WalletManager {
 		allowChainMismatch,
 		mnemonic,
 		imported = false,
+		familyId,
 		tor,
 		networkMode,
 		iroh,
@@ -1103,7 +1208,7 @@ class WalletManager {
 		const mode = netmode.requestedMode({ networkMode, tor }, netmode.DEFAULT_MODE);
 		const host = netmode.normalizePublicHost(publicHost);
 		netmode.validateNetworkChoice({ mode, publicHost: host, onchainOnly: !!onchainOnly });
-		const irohBlock = netmode.normalizeIroh(iroh, { available: this.irohAvailable(), onchainOnly: !!onchainOnly });
+		const irohBlock = netmode.normalizeIroh(iroh, { available: this.irohAvailable(), engineAvailable: this.irohEngineAvailable(), onchainOnly: !!onchainOnly });
 		const port = this._allocatePort();
 		const rec = {
 			id,
@@ -1132,6 +1237,7 @@ class WalletManager {
 			jit: lfbw.normalizeJit(undefined),
 			swaps: lfbw.normalizeSwaps(undefined),
 			port,
+			familyId: familyId || id,
 			running: true,
 			createdAt: nowIso()
 		};
@@ -1160,6 +1266,9 @@ class WalletManager {
 			selfId,
 			existing,
 			available: this.lfbwAvailable(),
+			irohAvailable: this.irohEngineAvailable(),
+			irohModule: this.irohModuleSupported === true,
+			porchAvailable: this.porchPrimaryAvailable(),
 			getRecord: (id) => this.registry.get(id)
 		});
 	}
@@ -1246,7 +1355,12 @@ class WalletManager {
 		const nextMode = netmode.requestedMode({ networkMode, tor }, netmode.networkMode(rec));
 		const nextHost = publicHost !== undefined ? netmode.normalizePublicHost(publicHost) : rec.publicHost || '';
 		netmode.validateNetworkChoice({ mode: nextMode, publicHost: nextHost, onchainOnly: nextOnchainOnly });
-		const nextIroh = netmode.normalizeIroh(iroh, { existing: rec.iroh, available: this.irohAvailable(), onchainOnly: nextOnchainOnly });
+		const nextIroh = netmode.normalizeIroh(iroh, {
+			existing: rec.iroh,
+			available: this.irohAvailable(),
+			engineAvailable: this.irohEngineAvailable(),
+			onchainOnly: nextOnchainOnly
+		});
 		// The server is checked against the wallet's network only when it is
 		// actually being changed, so an edit to anything else goes through
 		// even if the server it already has is on the wrong chain or away.
@@ -1309,9 +1423,41 @@ class WalletManager {
 		this.registry.upsert(rec);
 
 		// Restart a running daemon so it comes up with the record as it is now:
-		// Electrum server, network mode, announced addresses, roles.
-		if (rt.proc) await this._restartWallet(id);
+		// Electrum server, network mode, announced addresses, roles. An edit to
+		// the primary answers once the wallet is linked with it again.
+		if (rt.proc) {
+			await this._restartWallet(id);
+			if (nextLfbw !== undefined && lfbw.isLfbw(rec)) await this._awaitPrimaryLink(id);
+		}
 		return this.publicRecord(id);
+	}
+
+	/**
+	 * Wait, at most PRIMARY_RELINK_WAIT_MS, for a restarted lightning-first
+	 * wallet to be linked with its primary again: the new daemon spawned and
+	 * healthy, and its post-start setup (trust, direct funding, the peer
+	 * connection) run. Restart can return before the daemon has authenticated
+	 * its Lightning peer, so the client waits for that setup result.
+	 * A start that fails or is stopped ends the wait, as does the deadline.
+	 */
+	async _awaitPrimaryLink(id, timeoutMs = PRIMARY_RELINK_WAIT_MS) {
+		const rt = this.runtimeState(id);
+		const deadline = Date.now() + timeoutMs;
+		const linked = () => rt.proc && rt.linksRestored && rt.linksRestored.proc === rt.proc;
+		while (!linked()) {
+			if (rt.stopping || this.shuttingDown || rt.status === 'error') return;
+			if (!rt.proc && !rt.spawning && !rt.startTask) return;
+			if (Date.now() >= deadline) return;
+			await new Promise((resolve) => setTimeout(resolve, PRIMARY_RELINK_POLL_MS));
+		}
+		let timer;
+		await Promise.race([
+			rt.linksRestored.done,
+			new Promise((resolve) => {
+				timer = setTimeout(resolve, Math.max(0, deadline - Date.now()));
+			})
+		]);
+		clearTimeout(timer);
 	}
 
 	/** Kill a running daemon and start it again with the record as it is now. */
@@ -1393,7 +1539,10 @@ class WalletManager {
 			publicHost: rec.publicHost,
 			publicPort: this.publicPort(rec)
 		});
-		Object.assign(env, netmode.irohEnv(rec, this.irohAvailable()));
+		if (!rec.onchainOnly && netmode.usesDefaultIrohPrimary(rec) && !this.irohRelayOnlySupported) {
+			throw httpError(409, 'IROH_UNSUPPORTED', 'This engine cannot enforce the default primary’s relay-only connection. Update the engine or select the onion address.');
+		}
+		Object.assign(env, netmode.irohEnv(rec, this.irohEngineAvailable()));
 		if (announced.length) env.BEIGNET_ANNOUNCE_ADDRESSES = announced.join(',');
 		// Channel backup (the Recovery Protocol). Off contributes nothing, so
 		// an engine that predates the feature sees the env it always saw. It
@@ -1455,9 +1604,14 @@ class WalletManager {
 		}
 	}
 
-	async startWallet(id) {
+	async startWallet(id, { resumeRestored = false } = {}) {
 		const rec = this.registry.get(id);
 		if (!rec) throw httpError(404, 'NOT_FOUND', 'Wallet not found');
+		if (rec.restoreHold) {
+			if (!resumeRestored) throw httpError(409, 'RESTORED_WALLET_STOPPED', 'Choose this restored wallet in the picker to start it.');
+			delete rec.restoreHold;
+			this.registry.upsert(rec);
+		}
 		const rt = this.runtimeState(id);
 		if (rt.proc || rt.spawning) return;
 		rt.spawning = true;
@@ -1587,6 +1741,9 @@ class WalletManager {
 	}
 
 	_stopLfbwWatch(rt) {
+		if (rt.setupRetry) clearTimeout(rt.setupRetry);
+		rt.setupRetry = null;
+		rt.setupRetries = 0;
 		if (rt.lfbwWatch) {
 			clearInterval(rt.lfbwWatch);
 			rt.lfbwWatch = null;
@@ -2228,6 +2385,7 @@ class WalletManager {
 		this._refuseIfPrimaryInUse(rec, 'This wallet cannot be deleted');
 		await this.stopWallet(id).catch(() => {});
 		const p = this.paths(id);
+		require('./payment-notes').removePaymentNotes(p.base);
 		this.registry.remove(id);
 		this.runtime.delete(id);
 		this.channelLogs.delete(id);
@@ -2384,7 +2542,14 @@ class WalletManager {
 		// of it is written.
 		const networks = new Map();
 		for (const entry of plan.wallets) {
-			if (entry.action === 'restore') networks.set(entry.id, this._validateNetwork(entry.network));
+			if (entry.action !== 'restore') continue;
+			networks.set(entry.id, this._validateNetwork(entry.network));
+			// A removed registry entry can still own channel state and secrets
+			// here. An identity-only archive must never overwrite that wallet.
+			const base = this.paths(entry.id).base;
+			if (fs.existsSync(base) && fs.readdirSync(base).length) {
+				throw httpError(409, 'WALLET_DATA_PRESENT', 'This wallet already has files on the host. Its existing files must be recovered separately.');
+			}
 		}
 		const restored = [];
 		for (const entry of plan.wallets) {
@@ -2397,6 +2562,7 @@ class WalletManager {
 			}
 			rec.network = networks.get(rec.id);
 			rec.running = false;
+			rec.restoreHold = true;
 			rec.lastBackupAt = payload.createdAt || null;
 			const p = this.paths(rec.id);
 			fs.mkdirSync(p.home, { recursive: true });
@@ -2430,12 +2596,9 @@ class WalletManager {
 		};
 	}
 
-	// The archive carries each file's mode. It is set again after the write
-	// because writeFileSync only applies one when it creates the file, and a
-	// umask can narrow the one it asks for.
 	_writeSecret(file, entry) {
-		fs.writeFileSync(file, entry.data, { mode: entry.mode });
-		fs.chmodSync(file, entry.mode);
+		fs.writeFileSync(file, entry.data, { mode: 0o600 });
+		fs.chmodSync(file, 0o600);
 	}
 
 	// ── Lightning-first wallets ──
@@ -2447,8 +2610,16 @@ class WalletManager {
 	 * and die with the process, so they are re-applied on every start.
 	 */
 	async _onHealthy(id) {
-		await this._captureNodeId(id);
-		await this._restoreLfbwLinks(id);
+		const rt = this.runtimeState(id);
+		const links = (async () => {
+			await this._captureNodeId(id);
+			await this._restoreLfbwLinks(id);
+		})();
+		// What a primary edit waits on (_awaitPrimaryLink): this child's links,
+		// not the offline-receive return after them, which can wait on a
+		// channel for much longer.
+		rt.linksRestored = { proc: rt.proc, done: links.then(() => {}, () => {}) };
+		await links;
 		await this._fforReturn(id);
 	}
 
@@ -2586,7 +2757,7 @@ class WalletManager {
 				...(body ? { 'Content-Type': 'application/json' } : {})
 			},
 			body: body ? JSON.stringify(body) : undefined,
-			signal: AbortSignal.timeout(lfbw.CALL_TIMEOUT_MS)
+			signal: apiPath === '/direct-funding/send' ? undefined : AbortSignal.timeout(lfbw.CALL_TIMEOUT_MS)
 		});
 		let data = {};
 		try {
@@ -2664,7 +2835,11 @@ class WalletManager {
 	 * The primary as something to connect to and to sign into requests. An
 	 * internal primary is reached on loopback inside this container, and
 	 * payers off-box reach it at its public address or its onion, whichever it
-	 * announces (walletReach picks); an external primary is its URI.
+	 * announces (walletReach picks); an external primary is its URI. An Iroh
+	 * primary carries the transport the daemon dials it by, with its onion
+	 * fallback inside, and has a relay for payers only through that onion. A
+	 * Porch link carries its WebSocket URL: the relay it names is not the
+	 * node, so payers are given no address for it.
 	 */
 	async _primaryEndpoint(lf) {
 		if (lf.mode === 'internal') {
@@ -2697,14 +2872,78 @@ class WalletManager {
 			};
 		}
 		const parsed = lfbw.parseNodeUri(lf.primaryUri);
+		if (!parsed.transport) {
+			return {
+				pubkey: parsed.pubkey,
+				connectHost: parsed.host,
+				connectPort: parsed.port,
+				relayHost: parsed.host,
+				relayPort: parsed.port,
+				rec: null
+			};
+		}
+		if (parsed.transport.type === 'ws') {
+			return {
+				pubkey: parsed.pubkey,
+				connectHost: null,
+				connectPort: 0,
+				transport: parsed.transport,
+				relayHost: null,
+				relayPort: 0,
+				rec: null
+			};
+		}
+		const fallback = lfbw.parsePrimaryFallback(parsed, lf.primaryFallbackUri);
 		return {
 			pubkey: parsed.pubkey,
 			connectHost: parsed.host,
-			connectPort: parsed.port,
-			relayHost: parsed.host,
-			relayPort: parsed.port,
+			connectPort: 0,
+			transport: fallback
+				? { ...parsed.transport, fallbackOnion: { host: fallback.host, port: fallback.port } }
+				: parsed.transport,
+			relayHost: fallback ? fallback.host : null,
+			relayPort: fallback ? fallback.port : 0,
 			rec: null
 		};
+	}
+
+	/**
+	 * Connect a wallet's daemon to its primary: by host and port, over Iroh
+	 * by endpoint id and relay, falling back to the onion when one is set, or
+	 * by the WebSocket URL of a Porch link alone (the engine takes the
+	 * address from the URL). An already-connected peer can make /peer/connect
+	 * complain; that is success by another name, so the live peer list is
+	 * checked before it counts as a failure.
+	 */
+	async _connectPrimary(rec, primary) {
+		const t = primary.transport;
+		const porch = !!t && t.type === 'ws';
+		const iroh = !!t && !porch;
+		// A Porch link is never dialed on an engine that would reach its
+		// relay outside the wallet's route.
+		if (porch && !this.porchPrimaryAvailable()) throw new Error(lfbw.PORCH_UNSUPPORTED);
+		const body = porch
+			? { pubkey: primary.pubkey, transport: 'ws', url: t.url }
+			: iroh
+				? {
+					pubkey: primary.pubkey,
+					transport: 'iroh',
+					endpointId: t.endpointId,
+					...(t.relayUrl ? { relayUrl: t.relayUrl } : {}),
+					...(t.fallbackOnion ? { fallbackOnion: t.fallbackOnion } : {})
+				}
+				: { pubkey: primary.pubkey, host: primary.connectHost, port: primary.connectPort };
+		// A record from before issue #80 can hold an Iroh primary with no
+		// onion fallback on a computer that has no Iroh module. The engine
+		// would name a missing binding; this says what to change.
+		if (iroh && !t.fallbackOnion && this.irohUnavailable() === 'module') throw new Error(lfbw.irohNeedsFallback());
+		try {
+			await this._daemonCall(rec, 'POST', '/peer/connect', body);
+		} catch (err) {
+			const peers = await this._daemonCall(rec, 'GET', '/peers').catch(() => []);
+			const connected = (peers || []).some((p) => p.pubkey === primary.pubkey);
+			if (!connected) throw err;
+		}
 	}
 
 	/**
@@ -2741,16 +2980,25 @@ class WalletManager {
 		if (!this.runtimeState(id).proc) throw httpError(503, 'NOT_RUNNING', 'Wallet is not running');
 		if (this.lfbwSetupRunning.has(id)) return this.publicRecord(id);
 		this.lfbwSetupRunning.add(id);
+		const runtime = this.runtimeState(id);
+		let finish;
+		runtime.primarySetupDone = new Promise((resolve) => { finish = resolve; });
 		const lf = rec.lfbw;
 		lf.setup = 'pending';
 		lf.setupError = null;
 		this.registry.upsert(rec);
+		// The ranked list the record keeps (coreyphillips/beignet#1924) when the
+		// engine keeps one too; its first entry is the primary the steps below
+		// set up, the others follow once it is done.
+		const ranked = this.primariesAvailable() && Array.isArray(lf.primaries) && lf.primaries.length > 0;
+		const first = ranked ? lf.primaries[0] : null;
 		try {
 			await this._waitDaemonHealthy(rec);
 			await this._captureNodeId(id);
 			if (!rec.nodeId) throw new Error('the wallet did not report a node id');
 			const primary = await this._primaryEndpoint(lf);
 			lf.primaryPubkey = primary.pubkey;
+			if (first) first.pubkey = primary.pubkey;
 			this.registry.upsert(rec);
 
 			if (primary.rec) await this._ensureProviderRole(primary.rec);
@@ -2779,22 +3027,19 @@ class WalletManager {
 				lfbw.directFundingConfig(lf, primary, { allowSpliceSupported: this.lfbwAvailable() })
 			);
 
-			// An already-connected peer can make /peer/connect complain; that
-			// is success by another name, so check the live peer list before
-			// treating it as a failure.
+			// With other ranked primaries to fall back on, the first-ranked
+			// node being out of reach is that node's failure, not the wallet's:
+			// the others are still set up, and the engine steers a receive past
+			// it. With one primary a failed dial fails the setup, as before.
+			let firstError = null;
 			try {
-				await this._daemonCall(rec, 'POST', '/peer/connect', {
-					pubkey: primary.pubkey,
-					host: primary.connectHost,
-					port: primary.connectPort
-				});
+				await this._connectPrimary(rec, primary);
 			} catch (err) {
-				const peers = await this._daemonCall(rec, 'GET', '/peers').catch(() => []);
-				const connected = (peers || []).some((p) => p.pubkey === primary.pubkey);
-				if (!connected) throw err;
+				if (!ranked || lf.primaries.length < 2) throw err;
+				firstError = err;
 			}
 
-			if (primary.rec && lf.initialChannelSats > 0 && !lf.initialChannelOpened) {
+			if (!firstError && primary.rec && lf.initialChannelSats > 0 && !lf.initialChannelOpened) {
 				this._log(
 					id,
 					`lightning-first: opening a ${lf.initialChannelSats} sat${lf.trusted ? ' zero-conf' : ''} channel from "${primary.rec.name}"`
@@ -2816,21 +3061,317 @@ class WalletManager {
 				});
 			}
 
+			if (first) {
+				first.setup = firstError ? 'failed' : 'ready';
+				first.setupError = firstError ? firstError.message : null;
+				if (!firstError) first.setupAt = nowIso();
+			}
+			let aggregate = { setup: 'ready', setupError: null };
+			if (ranked) {
+				// The engine's list is made to agree with the record after an
+				// edit or a migration, and taken as read otherwise; then every
+				// other entry is trusted and dialed. A list that cannot be read
+				// leaves the first-ranked primary set up as before.
+				try {
+					await this._syncPrimaries(rec, { push: lf.primariesSyncedAt == null, settled: primary.pubkey, all: true });
+				} catch (err) {
+					this._log(id, `lightning-first: the ranked primaries could not be synced with the engine: ${err.message}`);
+				}
+				aggregate = lfbw.aggregateSetup(lf.primaries);
+				if (aggregate.setup !== 'ready') throw firstError || new Error(aggregate.setupError || 'no primary node could be set up');
+			}
+
 			lf.setup = 'ready';
-			lf.setupError = null;
+			lf.setupError = aggregate.setupError;
 			lf.setupAt = nowIso();
 			this.registry.upsert(rec);
-			this._log(id, 'lightning-first: setup complete');
+			this._log(
+				id,
+				firstError
+					? `lightning-first: setup complete; the first-ranked primary is out of reach (${firstError.message})`
+					: 'lightning-first: setup complete'
+			);
+			const rt = this.runtimeState(id);
+			// A node that failed while the wallet works is tried again a few
+			// times; the count is not reset, so the retries stay bounded.
+			if (aggregate.setupError) this._scheduleSetupRetry(id);
+			else rt.setupRetries = 0;
 			this._scheduleChannelize(id);
 		} catch (err) {
 			lf.setup = 'failed';
 			lf.setupError = err.message;
+			if (first && first.setup !== 'failed') {
+				first.setup = 'failed';
+				first.setupError = err.message;
+			}
 			this.registry.upsert(rec);
 			this._log(id, `lightning-first: setup failed: ${err.message}`);
+			this._scheduleSetupRetry(id);
 		} finally {
 			this.lfbwSetupRunning.delete(id);
+			runtime.primarySetupDone = null;
+			finish();
 		}
 		return this.publicRecord(id);
+	}
+
+	/**
+	 * A ranked entry as something to connect to: the sibling wallet of an
+	 * internal one, the URI (with its onion fallback) of an external one.
+	 */
+	async _entryEndpoint(lf, entry) {
+		if (entry && entry.walletId) return this._primaryEndpoint({ ...lf, mode: 'internal', primaryWalletId: entry.walletId });
+		if (entry && entry.uri) {
+			return this._primaryEndpoint({ ...lf, mode: 'external', primaryUri: entry.uri, primaryFallbackUri: entry.fallbackUri || null });
+		}
+		return this._primaryEndpoint(lf);
+	}
+
+	/**
+	 * The engine's row for a ranked entry: host and port for a TCP or onion
+	 * node (the engine reads those back as the relay address it signs into
+	 * direct-funding requests), the canonical URI for an Iroh one or a Porch
+	 * link.
+	 */
+	async _engineRow(lf, entry) {
+		const endpoint = await this._entryEndpoint(lf, entry);
+		if (endpoint.transport) return { pubkey: endpoint.pubkey, uri: lfbw.parseNodeUri(entry.uri).uri };
+		return { pubkey: endpoint.pubkey, host: endpoint.connectHost, port: endpoint.connectPort };
+	}
+
+	/** The sibling wallet, if any, that reports this node id. */
+	_siblingIdByNodeId(pubkey, selfId) {
+		const hit = this.registry.list().find((r) => r.id !== selfId && r.nodeId === pubkey && !r.onchainOnly);
+		return hit ? hit.id : null;
+	}
+
+	/**
+	 * Trust and dial one ranked entry beyond the first, recording the outcome
+	 * on the entry alone: a node out of reach is its own failure, and the
+	 * engine steers a receive past it. An internal sibling is made a provider
+	 * and trusts the wallet back, as the first-ranked one is.
+	 */
+	async _setupEntry(rec, entry) {
+		try {
+			const endpoint = await this._entryEndpoint(rec.lfbw, entry);
+			entry.pubkey = endpoint.pubkey;
+			if (endpoint.rec) await this._ensureProviderRole(endpoint.rec);
+			if (entry.trusted !== false) {
+				await this._daemonCall(rec, 'POST', '/trusted-peer/add', { pubkey: endpoint.pubkey });
+				if (endpoint.rec) await this._daemonCall(endpoint.rec, 'POST', '/trusted-peer/add', { pubkey: rec.nodeId });
+			}
+			await this._connectPrimary(rec, endpoint);
+			entry.setup = 'ready';
+			entry.setupError = null;
+			entry.setupAt = nowIso();
+		} catch (err) {
+			entry.setup = 'failed';
+			entry.setupError = err.message;
+			this._log(rec.id, `lightning-first: primary ${String(entry.pubkey || entry.uri || '').slice(0, 16)} could not be set up: ${err.message}`);
+		}
+	}
+
+	/**
+	 * Make the engine's ranked list and the record's agree
+	 * (coreyphillips/beignet#1924). With `push` (a record edited or migrated
+	 * since the last sync, or an engine whose list is empty) the engine is
+	 * written until it lists what the record does; otherwise the engine's list
+	 * is taken as read, since the dashboard edits it directly. The record then
+	 * mirrors the list, its threshold and the receive target, the first-ranked
+	 * entry's address becomes the block's scalar primary (direct funding
+	 * follows it when it changed), and the entries not yet set up are trusted
+	 * and dialed: every one after a start (`all`), the new ones otherwise.
+	 */
+	async _syncPrimaries(rec, { push = false, settled = null, all = false } = {}) {
+		const lf = rec.lfbw;
+		if (!this.primariesAvailable() || !lf) return;
+		let info = await this._daemonCall(rec, 'GET', '/primaries');
+		const entries = Array.isArray(lf.primaries) ? lf.primaries.filter(Boolean) : [];
+		if (push || !(info && Array.isArray(info.primaries) && info.primaries.length)) {
+			const wanted = [];
+			for (const entry of entries) {
+				try {
+					wanted.push(await this._engineRow(lf, entry));
+				} catch (err) {
+					entry.setup = 'failed';
+					entry.setupError = err.message;
+				}
+			}
+			const ops = lfbw.planPrimariesSync(info, wanted, lf.primariesThresholdSat);
+			for (const op of ops) {
+				try {
+					if (op.op === 'remove') await this._daemonCall(rec, 'POST', '/primaries/remove', { pubkey: op.pubkey });
+					else if (op.op === 'add') await this._daemonCall(rec, 'POST', '/primaries/add', op.row);
+					else if (op.op === 'reorder') await this._daemonCall(rec, 'POST', '/primaries/reorder', { order: op.order });
+					else if (op.op === 'threshold') {
+						await this._daemonCall(rec, 'POST', '/primaries/threshold', { fillThresholdSat: op.fillThresholdSat });
+					}
+				} catch (err) {
+					// A node the engine refuses (a bad address, the cap) is that
+					// entry's failure; the rest of the list still goes through.
+					if (op.op !== 'add') throw err;
+					const entry = entries.find((e) => e.pubkey === op.row.pubkey);
+					if (entry) {
+						entry.setup = 'failed';
+						entry.setupError = err.message;
+					}
+					this._log(rec.id, `lightning-first: the engine refused primary ${op.row.pubkey.slice(0, 16)}: ${err.message}`);
+				}
+			}
+			if (ops.length) info = await this._daemonCall(rec, 'GET', '/primaries');
+		}
+		const before = lf.primaryPubkey || null;
+		lf.primaries = lfbw.engineToEntries(info, entries, { siblingOf: (pubkey) => this._siblingIdByNodeId(pubkey, rec.id) });
+		lf.primariesThresholdSat = Number.isSafeInteger(info && info.fillThresholdSat) ? info.fillThresholdSat : null;
+		lf.primariesReceiveTarget = (info && info.receiveTarget) || null;
+		lf.primariesSyncedAt = nowIso();
+		for (const entry of lf.primaries) {
+			if (entry.pubkey === settled) {
+				if (entry.setup !== 'failed') {
+					entry.setup = 'ready';
+					entry.setupError = null;
+				}
+				continue;
+			}
+			if (entry.setup === 'failed' && entry.setupError && /^Unsupported primary address|^The engine holds no address/.test(entry.setupError)) continue;
+			if (all || entry.setup !== 'ready') await this._setupEntry(rec, entry);
+		}
+		const first = lf.primaries[0];
+		if (first) {
+			lfbw.mirrorFirstPrimary(lf, first);
+			// Direct funding names the first-ranked primary as its liquidity
+			// peer and relay; a list whose head moved re-arms it.
+			if (before && first.pubkey !== before) {
+				const endpoint = await this._entryEndpoint(lf, first).catch(() => null);
+				if (endpoint) {
+					await this._daemonCall(
+						rec,
+						'POST',
+						'/direct-funding/configure',
+						lfbw.directFundingConfig(lf, endpoint, { allowSpliceSupported: this.lfbwAvailable() })
+					);
+				}
+			}
+		}
+		this.registry.upsert(rec);
+	}
+
+	/** Apply a ranked edit and persist the fields that Beignet omits from its public policy. */
+	async writePrimaries(id, action, body) {
+		const rec = this.registry.get(id);
+		if (!rec) throw httpError(404, 'NOT_FOUND', 'Wallet not found');
+		const rt = this.runtimeState(id);
+		if (!rt.proc || !rt.healthy) throw httpError(503, 'NOT_RUNNING', 'Wallet is not running');
+		if (!this.primariesAvailable()) throw httpError(400, 'PRIMARIES_UNSUPPORTED', 'The bundled engine keeps one primary node');
+		const queued = rt.primaryWrite || Promise.resolve();
+		const write = queued.catch(() => {}).then(async () => {
+			if (rt.primarySetupDone) await rt.primarySetupDone;
+			const managed = lfbw.isLfbw(rec);
+			let added = null;
+			if (action === 'add' && body.uri) {
+				const check = this._normalizeLfbw({
+					enabled: true, primaryUri: body.uri, primaryFallbackUri: body.fallbackUri, trusted: body.trusted
+				}, { network: rec.network, selfId: id });
+				added = check.primaries[0];
+				if (added.pubkey !== body.pubkey) throw httpError(400, 'BAD_LFBW_PEER', 'The primary address must name the same node key');
+			}
+			if (managed && action === 'remove' && rec.lfbw.primaries?.length === 1 && rec.lfbw.primaries[0].pubkey === body.pubkey) {
+				throw httpError(400, 'BAD_LFBW_PEER', 'Choose a replacement before removing the last primary node');
+			}
+			if (managed && added) {
+				const prior = rec.lfbw.primaries || [];
+				const rank = body.rank === undefined ? prior.length + 1 : body.rank;
+				if (!Number.isInteger(rank) || rank < 1 || rank > prior.length + 1 || prior.length >= lfbw.MAX_PRIMARIES ||
+					prior.some(entry => entry.pubkey === added.pubkey)) {
+					throw httpError(400, 'INVALID_PARAMS', 'Choose a new primary and an available rank.');
+				}
+				const entries = [...prior];
+				entries.splice(rank - 1, 0, added);
+				const next = { ...rec.lfbw, primaries: entries };
+				lfbw.mirrorFirstPrimary(next, entries[0]);
+				const env = netmode.irohEnv({ ...rec, lfbw: next }, this.irohEngineAvailable());
+				if (env.BEIGNET_IROH_RELAY_ONLY && (env.BEIGNET_IROH_RELAY_ONLY !== rt.spawnedEnv?.BEIGNET_IROH_RELAY_ONLY ||
+					env.BEIGNET_IROH_RELAYS !== rt.spawnedEnv?.BEIGNET_IROH_RELAYS)) {
+					// Persist the desired list before restart. Only the constrained
+					// daemon gets to store or dial the newly added primary.
+					rec.lfbw = { ...next, primariesSyncedAt: null };
+					this.registry.upsert(rec);
+					await this._restartWallet(id);
+					await this._awaitPrimaryLink(id);
+					return this._daemonCall(rec, 'GET', '/primaries');
+				}
+			}
+			const result = await this._daemonCall(rec, 'POST', '/primaries/' + action, body).catch((err) => {
+				if (!err.statusCode) err.statusCode = 400;
+				throw err;
+			});
+			if (!managed) return result;
+			if (added) {
+				const previous = rec.lfbw.primaries || [];
+				rec.lfbw.primaries = lfbw.engineToEntries(result, [...previous, added], {
+					siblingOf: (key) => this._siblingIdByNodeId(key, id)
+				});
+				this.registry.upsert(rec);
+			}
+			// The first Iroh address added to a TCP-only wallet needs a native
+			// endpoint. Apply it to the existing wallet before dialing the new peer.
+			if (added && lfbw.isIrohPrimary(rec.lfbw) && rt.spawnedEnv?.BEIGNET_IROH !== 'true') {
+				lfbw.mirrorFirstPrimary(rec.lfbw, rec.lfbw.primaries[0]);
+				rec.lfbw.primariesSyncedAt = nowIso();
+				this.registry.upsert(rec);
+				await this._restartWallet(id);
+				await this._awaitPrimaryLink(id);
+			} else {
+				await this.syncPrimaries(id);
+			}
+			return result;
+		});
+		rt.primaryWrite = write;
+		try {
+			return await write;
+		} finally {
+			if (rt.primaryWrite === write) rt.primaryWrite = null;
+		}
+	}
+
+	/**
+	 * The record follows an edit the dashboard made to the engine's ranked
+	 * list (a node added, removed or moved, the threshold changed): the list
+	 * is read back and mirrored, a new node is trusted and dialed, and the
+	 * wallet's setup state is the aggregate over its entries.
+	 */
+	async syncPrimaries(id) {
+		const rec = this.registry.get(id);
+		if (!rec) throw httpError(404, 'NOT_FOUND', 'Wallet not found');
+		if (!lfbw.isLfbw(rec)) throw httpError(400, 'NOT_LFBW', 'Not a lightning-first wallet');
+		if (!this.primariesAvailable()) throw httpError(400, 'PRIMARIES_UNSUPPORTED', 'The bundled engine keeps one primary node');
+		const rt = this.runtimeState(id);
+		if (!rt.proc || !rt.healthy) throw httpError(503, 'NOT_RUNNING', 'Wallet is not running');
+		// A setup in flight mirrors the list itself when it finishes.
+		if (this.lfbwSetupRunning.has(id)) return this.publicRecord(id);
+		await this._syncPrimaries(rec);
+		const lf = rec.lfbw;
+		if (lf.setup !== 'pending') {
+			const aggregate = lfbw.aggregateSetup(lf.primaries);
+			lf.setup = aggregate.setup;
+			lf.setupError = aggregate.setupError;
+			this.registry.upsert(rec);
+		}
+		return this.publicRecord(id);
+	}
+
+	/** Tries a failed setup again, a few times, while the daemon stays up. */
+	_scheduleSetupRetry(id) {
+		const rt = this.runtimeState(id);
+		const wait = SETUP_RETRY_MS[rt.setupRetries || 0];
+		if (wait === undefined || rt.setupRetry || !rt.proc || rt.stopping || this.shuttingDown) return;
+		rt.setupRetries = (rt.setupRetries || 0) + 1;
+		rt.setupRetry = setTimeout(() => {
+			rt.setupRetry = null;
+			if (!rt.proc || rt.stopping || this.shuttingDown) return;
+			this.setupLfbw(id).catch(() => {});
+		}, wait);
+		rt.setupRetry.unref();
 	}
 
 	// Re-apply every lightning-first link a daemon is part of once it is up:
@@ -3397,6 +3938,7 @@ class WalletManager {
 		const lf = rec.lfbw;
 		if (!rt.proc || !rt.healthy || rt.stopping) return null;
 		if (lf.setup !== 'ready' || !lf.primaryPubkey) return null;
+		if (this.channelizeHeld?.(id)) return null;
 		if (rt.lfbwBusy) return { action: 'busy' };
 		if (!force && Date.now() < rt.lfbwRetryAt) return null;
 		rt.lfbwBusy = true;
@@ -3431,11 +3973,14 @@ class WalletManager {
 			for (const channel of channels || []) {
 				if (channel.ffor && !['CLOSED', 'ABORTED'].includes(channel.ffor.state)) reserved.add(channel.channelId);
 			}
+			// With several ranked primaries a deposit moves toward the engine's
+			// receive target (coreyphillips/beignet#1924); with one, as before.
+			const toward = lfbw.receiveTargetEntry(lf);
 			const target = lfbw.channelizeTarget({
 				onchainSats,
 				utxos,
 				channels,
-				primaryPubkey: lf.primaryPubkey
+				primaryPubkey: (toward && toward.pubkey) || lf.primaryPubkey
 			});
 			if (target.action === 'splice-in' && reserved.has(target.channelId)) return decided({ action: 'wait', reason: 'offline-receive' });
 			if (target.action === 'wait') return decided(target);
@@ -3443,6 +3988,7 @@ class WalletManager {
 			const feeNormal = fees && fees.normal > 0 ? fees.normal : 0;
 			const perkw = lfbw.perkwFromSatVb(feeNormal > 0 ? feeNormal : 2);
 			let order;
+			let primary = null;
 			if (target.action === 'splice-in') {
 				const spliceQuote = await this._daemonCall(rec, 'POST', '/channel/splice-quote', {
 					channelId: target.channelId,
@@ -3456,13 +4002,14 @@ class WalletManager {
 					max: true,
 					channelFunding: true
 				}).catch(() => null);
-				const primary = await this._primaryEndpoint(lf);
-				const info = lf.mode === 'external' ? await this._daemonCall(rec, 'GET', '/info').catch(() => null) : null;
+				primary = toward ? await this._entryEndpoint(lf, toward) : await this._primaryEndpoint(lf);
+				const towardMode = toward ? (toward.walletId ? 'internal' : 'external') : lf.mode;
+				const info = towardMode === 'external' ? await this._daemonCall(rec, 'GET', '/info').catch(() => null) : null;
 				order = lfbw.channelizeOrder(target, {
 					txQuote,
 					feeNormal,
-					mode: lf.mode,
-					trusted: lf.trusted,
+					mode: towardMode,
+					trusted: toward ? toward.trusted !== false : lf.trusted,
 					blockHeight: (info && info.blockHeight) || 0,
 					primary,
 					force
@@ -3477,6 +4024,7 @@ class WalletManager {
 				}
 				return decided(order);
 			}
+			if (this.channelizeHeld?.(id)) return null;
 			if (order.action === 'splice-in') {
 				this._log(id, `lightning-first: splicing ${order.body.amountSats} sats on-chain into the home channel`);
 				await this._daemonCall(rec, 'POST', '/channel/splice-in', order.body);
@@ -3500,7 +4048,10 @@ class WalletManager {
 				}
 			}
 			this._log(id, `lightning-first: moving ${order.body.amountSats} sats on-chain into a new channel with the primary`);
-			await this._daemonCall(rec, 'POST', '/channel/connect-and-open', order.body);
+			// A plain open rides the live connection, so an Iroh primary that
+			// dropped since setup is dialed again first.
+			if (order.path === '/channel/open') await this._connectPrimary(rec, primary);
+			await this._daemonCall(rec, 'POST', order.path || '/channel/connect-and-open', order.body);
 			return decided({ action: 'open', amountSats: order.body.amountSats });
 		} catch (err) {
 			rt.lfbwRetryAt = Date.now() + lfbw.CHANNELIZE_RETRY_MS;
@@ -3615,6 +4166,7 @@ class WalletManager {
 			id: rec.id,
 			name: rec.name,
 			network: rec.network,
+			familyId: rec.familyId || rec.id,
 			electrum: rec.electrum,
 			// The network mode (umbrel #193): tor, clearnet or hybrid, the public
 			// host the record holds, the host port peers dial it at, and the two
@@ -3639,7 +4191,7 @@ class WalletManager {
 			guardianServe: !!rec.guardianServe && !rec.onchainOnly,
 			port: rec.port,
 			desiredRunning: !!rec.running,
-			status: rt.status,
+			status: rec.restoreHold ? 'restored' : rt.status,
 			healthy: rt.healthy,
 			lastStartError: rt.lastStartError,
 			createdAt: rec.createdAt,

@@ -29,14 +29,20 @@ export const scan = {
   starting: 'Getting the camera ready…',
   invalid: 'That code is not a payment request.',
   detected: 'Payment request found.',
+  /** A pubky read on a payment scan, which Send then looks up. */
+  pubkyDetected: 'Pubky found.',
   denied: 'Camera access is off.',
   noCamera:
-    'Chicory needs the camera only to read a payment request. Turn it on in your device settings, or paste the request instead.',
+    'Chicory needs the camera only to read a payment request. Choose a QR image, paste a request, or enable the camera in device settings.',
   missing: 'Camera scanning is unavailable.',
-  missingHint:
-    'This build does not include the camera module. Rebuild the native app to enable scanning, or paste the request instead.',
+  missingHint: 'Choose a QR image or paste the payment request.',
+  missingFieldHint: 'Paste the address from the clipboard.',
   openSettings: 'Open camera settings',
   paste: 'Paste from clipboard',
+  chooseImage: 'Choose QR image',
+  noImageCode: 'No matching QR code found in this image.',
+  severalImageCodes: 'Choose an image with only one matching QR code.',
+  unreadableImage: 'Could not read the image. Try another image.',
   clipboardEmpty: 'The clipboard is empty.',
   clipboardUnreadable: 'Could not read the clipboard.',
   close: 'Close',

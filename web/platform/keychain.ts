@@ -16,6 +16,7 @@ const NAME = 'com.beignet.wallet.';
 const durable = new Set([
   `${NAME}haptics`,
   `${NAME}balance-face`,
+  `${NAME}balance-visibility`,
   `${NAME}auto-pay`,
   `${NAME}network-profiles`,
   `${NAME}last-session`,
@@ -38,6 +39,10 @@ function isDurable(service: string): boolean {
   return durable.has(service) || service.startsWith(offlinePrefix);
 }
 function publicValue(service: string, password: string): void {
+  if (service === `${NAME}balance-visibility`) {
+    if (!['visible', 'hidden'].includes(password)) throw new Error('Invalid balance visibility.');
+    return;
+  }
   if (service === `${NAME}haptics` && !['on', 'off'].includes(password))
     throw new Error('Invalid haptics preference.');
   if (service === `${NAME}balance-face` && !['sats', 'symbol', 'btc'].includes(password))

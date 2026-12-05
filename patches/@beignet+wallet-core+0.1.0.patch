@@ -1,5 +1,17 @@
+diff --git a/node_modules/@beignet/wallet-core/src/index.d.ts b/node_modules/@beignet/wallet-core/src/index.d.ts
+index 556e38e..6911a60 100644
+--- a/node_modules/@beignet/wallet-core/src/index.d.ts
++++ b/node_modules/@beignet/wallet-core/src/index.d.ts
+@@ -461,6 +461,7 @@
+   warnings?: string[];
+ }
+ export interface CreateWalletInput {
++  seedFrom?: { walletId: string; network: Network };
+   name?: string;
+   network?: Network;
+   primaryUri?: string;
 diff --git a/node_modules/@beignet/wallet-core/src/index.js b/node_modules/@beignet/wallet-core/src/index.js
-index 0d9da2a..b3af703 100644
+index 0d9da2a..705f163 100644
 --- a/node_modules/@beignet/wallet-core/src/index.js
 +++ b/node_modules/@beignet/wallet-core/src/index.js
 @@ -926,7 +926,9 @@
@@ -91,7 +103,34 @@ index 0d9da2a..b3af703 100644
        if (row.status !== "completed" && !row.drain) continue;
        const { receiveStatusUnavailable, ...read } = row;
        let final = keepPayAll(keepDrain(read, ledger.get(row.id)), ledger.get(row.id));
-@@ -2115,7 +2141,11 @@
+@@ -1577,6 +1603,7 @@
+     primaryUri,
+     electrum,
+     mnemonic,
++    seedFrom,
+     recoveryAutoApply,
+   } = {}) {
+     requires(
+@@ -1587,6 +1614,10 @@
+     // An existing recovery phrase restores that wallet's keys; the engine
+     // checks the words and their checksum. The phrase is sent once and never
+     // enters a record, a snapshot or an error.
++    requires(seedFrom === undefined || (seedFrom && !this.embedded && mnemonic === undefined &&
++      typeof seedFrom.walletId === "string" && /^[A-Za-z0-9-]{1,64}$/.test(seedFrom.walletId) &&
++      ["mainnet", "testnet", "regtest"].includes(seedFrom.network) && seedFrom.network !== network),
++      "Choose an existing wallet on another network to share its recovery phrase.", "INVALID_PARAMS");
+     const phrase =
+       typeof mnemonic === "string"
+         ? mnemonic.trim().toLowerCase().split(/\s+/).filter(Boolean)
+@@ -1615,6 +1646,7 @@
+       name: boundedDescription(name) || "My wallet",
+       network,
+       ...(electrum ? { electrum } : {}),
++      ...(seedFrom ? { seedFrom: { walletId: seedFrom.walletId, network: seedFrom.network } } : {}),
+       ...(phrase.length ? { mnemonic: phrase.join(" ") } : {}),
+       ...(recoveryAutoApply === true ? { recoveryAutoApply: true } : {}),
+       recoveryMode: "peer-storage",
+@@ -2115,13 +2147,25 @@
      // A composite channel send is one sent payment; the transaction it made
      // also funds the participating channels, which the merge above would
      // otherwise read as an internal transfer.
@@ -104,7 +143,21 @@ index 0d9da2a..b3af703 100644
      if (composites.length > 0) {
        const compositeTxids = new Set(composites.map((row) => row.txid).filter(Boolean));
        activity = [
-@@ -2368,6 +2398,22 @@
+         ...activity.filter((row) => !row.txid || !compositeTxids.has(row.txid) || journal.some((entry) => entry.id === row.id)),
+         ...composites,
+       ];
++      // A failed record, dropped or aborted, is the last word on the
++      // submission this client made under it. Kept, the submission reads as
++      // pending again once the engine stops listing the record.
++      const failed = new Set(composites.filter((row) => row.status === "failed").map((row) => row.channelSend.id));
++      if (failed.size > 0)
++        this._localActivity = this._localActivity.filter(
++          (row) => row.walletId !== walletId || !failed.has(row.channelSend?.id),
++        );
+     }
+     // What the wallet already knew joins the read before the saved requests
+     // are reconciled, so a remembered receipt marks its request paid and a
+@@ -2368,6 +2412,22 @@
          status === "failed" ? problem?.message || "The wallet drain was cancelled." :
          "The wallet drain is pending. Follow its progress in Activity before sending again." };
    }
@@ -127,7 +180,7 @@ index 0d9da2a..b3af703 100644
    async _prepareSend({ request, amountSats, max = false, feeRate } = {}, holdReview) {
      const epoch = this._epoch;
      const rec = await this._record();
-@@ -2479,9 +2525,10 @@
+@@ -2479,9 +2539,10 @@
        // room the router finds none, and the estimate's refusal used to hide
        // the reason. A channel whose primary is away sends nothing, and that is
        // not a low balance, so it is said first.
@@ -139,7 +192,7 @@ index 0d9da2a..b3af703 100644
        ]);
        const sendable = integerField(liquidity.maxSendableSats ?? liquidity.sendableSats, "available balance");
        const refuseShortfall = async (needed) => {
-@@ -2505,13 +2552,6 @@
+@@ -2505,13 +2566,6 @@
        if (max) {
          requirePrimary(rec, peers);
          requires(sendable > 0, "There is no available balance to send.", "INSUFFICIENT_FUNDS");
@@ -153,7 +206,7 @@ index 0d9da2a..b3af703 100644
          const priorBudget = payAllRecord(prior?.payAll);
          // Match the daemon's default cap: 1%, with a 50 sat floor. Leave at
          // least one displayed sat for the recipient when the balance is small.
-@@ -2579,6 +2619,21 @@
+@@ -2579,6 +2633,21 @@
          this._get("/fees/estimates"),
        ]);
        if (fundingCoin) {
@@ -175,7 +228,7 @@ index 0d9da2a..b3af703 100644
          feeSats = DIRECT_FUNDING_FEE_HEADROOM_SATS;
          expiresAt = Math.min(expiresAt, parsed.funding.expiresAt);
          path = "/direct-funding/send";
-@@ -2587,6 +2642,9 @@
+@@ -2587,6 +2656,9 @@
            amountSats: amount,
            feeHeadroomSats: feeSats,
            address: destination,
@@ -185,7 +238,7 @@ index 0d9da2a..b3af703 100644
          };
          warnings.push(
            "Paid as direct funding. Your coin becomes the recipient's channel funding in one transaction.",
-@@ -2611,6 +2669,7 @@
+@@ -2611,6 +2683,7 @@
            path,
            body,
            envelope: parsed.funding.envelope,
@@ -193,7 +246,7 @@ index 0d9da2a..b3af703 100644
          });
          return review;
        }
-@@ -2806,6 +2865,15 @@
+@@ -2806,6 +2879,15 @@
        "This fee quote expired. Review the payment again.",
        "QUOTE_EXPIRED",
      );
@@ -209,7 +262,7 @@ index 0d9da2a..b3af703 100644
      if (held.paymentHash)
        requires(
          !this._paymentLocks.has(`${held.walletId}:${held.paymentHash}`),
-@@ -2848,7 +2916,10 @@
+@@ -2848,7 +2930,10 @@
        this._assertEpoch(epoch);
        return result;
      }
@@ -221,7 +274,7 @@ index 0d9da2a..b3af703 100644
        this._paymentLocks.add(`${held.walletId}:${held.paymentHash}`);
      if (held.envelope)
        this._paymentLocks.add(`${held.walletId}:df:${held.envelope}`);
-@@ -2887,7 +2958,7 @@
+@@ -2887,7 +2972,7 @@
            : "uncertain";
        const composite =
          held.path === "/channel-send/execute" && held.review.channelSend
@@ -230,7 +283,7 @@ index 0d9da2a..b3af703 100644
            : null;
        const payAll = payAllRecord(response?.payAll);
        if (held.path === "/invoice/pay-all")
-@@ -2946,9 +3017,10 @@
+@@ -2946,9 +3031,10 @@
    }
    /**
     * Pay a direct-funding request once. The engine rejects only before the
@@ -243,7 +296,7 @@ index 0d9da2a..b3af703 100644
     * The route is never changed inside this call; the user reviews the other
     * one. Anything after the witness is a payment out of our hands and is
     * shown as it stands.
-@@ -2962,10 +3034,23 @@
+@@ -2962,10 +3048,23 @@
          description: boundedDescription(review.description),
        });
      } catch (error) {
@@ -271,7 +324,7 @@ index 0d9da2a..b3af703 100644
          answer = error instanceof Error ? error : new Error(String(error));
        } else {
          return {
-@@ -2975,8 +3060,9 @@
+@@ -2975,8 +3074,9 @@
            feeSats: review.feeSats,
            feeKnown: true,
            feeEstimated: true,
@@ -283,7 +336,7 @@ index 0d9da2a..b3af703 100644
          };
        }
      }
-@@ -3013,7 +3099,9 @@
+@@ -3013,7 +3113,9 @@
      };
    }
    async _recordSubmission(review, held, result) {

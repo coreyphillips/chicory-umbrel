@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { BrowserQRCodeReader } from '@zxing/browser';
 import type { IScannerControls } from '@zxing/browser';
 
 interface CameraProps {
@@ -88,6 +87,9 @@ export function Camera(props: CameraProps) {
         };
         void scan();
       } else {
+        // Load the fallback decoder only when a camera needs it.
+        const { BrowserQRCodeReader } = await import('@zxing/browser');
+        if (!active) { close(); return; }
         const reader = new BrowserQRCodeReader(undefined, {
           delayBetweenScanAttempts: Math.max(100, latest.current.scanThrottleDelay ?? 600),
           delayBetweenScanSuccess: Math.max(100, latest.current.scanThrottleDelay ?? 600),

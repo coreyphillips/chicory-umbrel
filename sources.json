@@ -9,6 +9,11 @@
       "mobile": "01272908395c2cab50939a010177e6538848238d",
       "desktop": "a463e957bed7652a44a599365600c770e71a2b13",
       "scope": "Home, Send and Receive interactions, payment identity matching and browser glyphs."
+    },
+    "hostedFeatureParity": {
+      "mobile": "4794f6af17999d0629c61f60072b978b513841a5",
+      "desktop": "a463e957bed7652a44a599365600c770e71a2b13",
+      "scope": "Network setup, ranked primaries, payment entry and recovery, Activity, browser layout and accessibility. Platform-specific storage and device services are listed in docs/verification.md."
     }
   },
   "beignet-umbrel": {
@@ -31,5 +36,12 @@
     "destination": "Docker engine stage and server/dropped-transactions.js"
   },
   "engineVersion": "0.46.2",
-  "enginePatches": ["scripts/apply-engine-patches.mjs"]
+  "enginePatches": [
+    "scripts/apply-engine-patches.mjs"
+  ],
+  "paykit-discovery": {
+    "repository": "https://github.com/coreyphillips/paykit-discovery",
+    "commit": "16ee1577ed6468b26ad8f511238da8a43d43a18a",
+    "destination": "Web Worker for public payment endpoint discovery"
+  }
 }

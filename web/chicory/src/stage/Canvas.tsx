@@ -29,6 +29,7 @@ import {
   saveFacePreference,
 } from '../services/facePreference';
 import type { Face } from '../services/facePreference';
+import { useBalanceVisibility } from '../services/useBalanceVisibility';
 import { beginTransition } from '../motion/idle';
 import { dropAway, riseFrom } from '../motion/presets';
 import { ENTRY_GRACE_MS, useSureEntry } from '../motion/sureEntry';
@@ -37,6 +38,7 @@ import { curves, durations } from '../motion/tokens';
 import { useMotionPrefs } from '../motion/useMotionPrefs';
 import { SheetPane } from '../scenes/activity/SheetPane';
 import { DetailLayer } from '../scenes/detail/DetailLayer';
+import { BACKUP_TILE_ROOM } from '../scenes/home/BackupTile';
 import { Backdrop } from '../scenes/home/Backdrop';
 import { HomePane } from '../scenes/home/HomePane';
 import { useOpening } from '../scenes/home/signals';
@@ -54,6 +56,7 @@ import type { Unit } from '../theme';
 import { ScanReveal } from './layers/ScanReveal';
 import {
   COVERED,
+  MINI_STRIP,
   PANE_SETTLE_MS,
   SCANNING,
   STATUS_ROW,
@@ -73,14 +76,14 @@ import {
   CornerControl,
 } from './panes/CornerControl';
 import { EdgeBack } from './panes/EdgeBack';
-import { LaunchProvider, Launched } from './panes/Launch';
+import { LandingAreaProvider, LaunchProvider } from './panes/Launch';
 import type { Launch } from './panes/Launch';
 import { SceneLeave } from './panes/Leaving';
 import { Pane, PanesProvider } from './panes/Pane';
 import { PrimaryFor, usePrimaryFocus } from './panes/Primary';
 import type { Primaries } from './panes/Primary';
 import { STALL_ALLOWANCE, usePaneMotion } from './panes/usePaneMotion';
-import type { Overlay, Scene } from './scene';
+import type { Overlay, ScanSource, Scene } from './scene';
 import { newestFirst, useStage } from './StageContext';
 import { useIncoming } from './useIncoming';
 import { activityWidth, useDesktopLayout } from '../../../platform/browserLayout';
@@ -124,7 +127,7 @@ export interface Backup {
  * before the saved face is read wins over it.
  */
 export function useCanvasView() {
-  const [hidden, setHidden] = useState(false);
+  const [hidden, setHidden] = useBalanceVisibility();
   const [unit, setUnit] = useState<Unit>(DEFAULT_FACE.unit);
   const [symbol, setSymbol] = useState(DEFAULT_FACE.symbol);
   const [filter, setFilter] = useState('All');
@@ -313,7 +316,12 @@ export function Canvas({
   const layout = useMemo(
     () => {
       const at = canvasLayout({ scene, stack, overlay });
-      return desktop && scene.name === 'activity' ? { ...at, seam: 'home' as const, hero: 1, bar: 1 } : at;
+      // On desktop, Activity and a payment's detail sit beside Overview, not
+      // on a sheet, so the panes keep Overview's pose. The phone's compact
+      // stop would shrink the balance to its strip at the top edge, above the
+      // detail card and into the heading.
+      return desktop && (scene.name === 'activity' || scene.name === 'detail')
+        ? { ...at, seam: 'home' as const, hero: 1, bar: 1 } : at;
     },
     [scene, stack, overlay, desktop],
   );
@@ -421,7 +429,9 @@ export function Canvas({
   const [rising, setRising] = useState(false);
   if (came !== shown) {
     setCame(shown);
-    setRising(home && (came === 'send' || came === 'receive'));
+    // The desktop has no sheet to rise past, and Home left under the scene
+    // has its control fade over the circle, never crossing it.
+    setRising(!desktop && home && (came === 'send' || came === 'receive'));
   }
   useAnimatedReaction(
     () => panes.bar.get(),
@@ -490,10 +500,11 @@ export function Canvas({
   // from home it opens Send with the code.
   const scanning = overlay?.name === 'scan' ? overlay : null;
   const onScanned = useCallback(
-    (value: string) => {
+    (value: string, source: ScanSource) => {
       const [receiver] = newestFirst(responders.scan);
-      if (scanning && scanning.target !== 'home') receiver?.receive(value);
-      dispatch({ type: 'scanned', value });
+      if (scanning && scanning.target !== 'home')
+        receiver?.receive(value, source);
+      dispatch({ type: 'scanned', value, source });
     },
     [scanning, responders, dispatch],
   );
@@ -514,55 +525,10 @@ export function Canvas({
     [dispatch],
   );
 
-  // The top slot draws Send or Receive, and keeps one that has gone drawn
-  // where it was, with what it last showed, while it fades out there
-  // (`SceneLeave`): under the sheet and Home as they come back, which a
-  // layout exit drew it over on the device. Out of use, it names no
-  // primary element, so a scene opened while it fades claims its own.
   const topScene =
     scene.name === 'send' || scene.name === 'receive' ? scene : null;
-  const [drawnTop, setDrawnTop] = useState<TopScene | null>(topScene);
-  const [leaving, setLeaving] = useState<Leaving[]>([]);
-  if (drawnTop?.key !== topScene?.key) {
-    setDrawnTop(topScene);
-    if (drawnTop) {
-      const left = { scene: drawnTop, region };
-      setLeaving(list => [...list, left]);
-    }
-  }
-  const [nowhere] = useState<Primaries>(() => new Map());
-  const letGo = useCallback(
-    (key: number) =>
-      setLeaving(list => list.filter(item => item.scene.key !== key)),
-    [],
-  );
-  const drawTop = (at: TopScene, drawn: RegionProps, gone: boolean) => (
-    <PrimaryFor
-      key={at.key}
-      primaries={gone ? nowhere : primaries}
-      scene={at.name}
-    >
-      <SceneLeave leaving={gone} onGone={() => letGo(at.key)}>
-        <Launched onOpen={launchOpen} onLeave={launchLeave} leaving={gone}>
-          {at.name === 'send' ? (
-            <SendScene
-              {...drawn}
-              sceneKey={at.key}
-              prefill={at.prefill}
-              scanned={at.scanned === true}
-            />
-          ) : (
-            <ReceiveScene {...drawn} sceneKey={at.key} />
-          )}
-        </Launched>
-      </SceneLeave>
-    </PrimaryFor>
-  );
-  const top: ReactNode[] = leaving.map(item =>
-    drawTop(item.scene, item.region, true),
-  );
-  if (topScene) top.push(drawTop(topScene, region, false));
 
+  const [nowhere] = useState<Primaries>(() => new Map());
   // Settings is drawn on the cover (`SettingsSlide`), so it is kept drawn
   // as it leaves, out of use, until the cover is back down, and let go
   // then. One opened again while the last leaves takes its place.
@@ -598,9 +564,9 @@ export function Canvas({
               {desktop ? (
                 <View style={[styles.browserHeading, {
                   right: sideWidth + 24,
-                  left: 82 + (isTestNetwork(snapshot.wallet.network) ? 24 : 0) + (backup?.pending && home ? 40 : 0),
+                  left: 82 + (isTestNetwork(snapshot.wallet.network) ? 24 : 0) + (backup?.pending && home ? BACKUP_TILE_ROOM : 0),
                 }]}>
-                  <Text style={styles.browserTitle}>{overview ? 'Overview' : shown === 'detail' ? 'Payment details' : shown.charAt(0).toUpperCase() + shown.slice(1)}</Text>
+                  <Text {...{ dataSet: { desktopHeading: 'true' } }} style={styles.browserTitle}>{overview ? 'Overview' : shown === 'detail' ? 'Payment details' : shown.charAt(0).toUpperCase() + shown.slice(1)}</Text>
                   <Pressable accessibilityRole="button" accessibilityLabel={view.hidden ? 'Show balances' : 'Hide balances'}
                     onPress={() => view.setHidden(value => !value)} style={styles.privacy}>
                     <Glyph name={view.hidden ? 'eyeOff' : 'eye'} size={19} color={colors.muted} />
@@ -608,6 +574,7 @@ export function Canvas({
                 </View>
               ) : null}
               <Pane
+                name="home"
                 active={overview}
                 style={[
                   styles.home,
@@ -640,12 +607,31 @@ export function Canvas({
                 style={[styles.topSlot, { top: belowStatus, right: sideWidth }]}
                 pointerEvents={blocking ? 'none' : 'box-none'}
               >
-                <View style={[styles.flex, desktop ? styles.browserForm : null]}>{top}</View>
+                {/* The desktop's centred column passes touches through as
+                the slot does. It is always drawn, so without this it would
+                catch every press on Home while Send and Receive are closed. */}
+                <View
+                  {...{ dataSet: { paymentColumn: 'true' } }}
+                  style={[styles.flex, desktop ? styles.browserForm : null]}
+                  pointerEvents={blocking ? 'none' : 'box-none'}
+                >
+                  <LandingAreaProvider value={`${mainWidth}x${height}`}>
+                    <TopSlot
+                      scene={topScene}
+                      region={region}
+                      primaries={primaries}
+                      slotHeight={height - belowStatus - MINI_STRIP}
+                      launch={launch}
+                      onOpen={launchOpen}
+                      onLeave={launchLeave}
+                    />
+                  </LandingAreaProvider>
+                </View>
               </View>
               {desktop ? (
-                <Pane key="browser-activity" active={!state.busy && !overlay && (overview || shown === 'detail')}
+                <Pane key="browser-activity" name="activity" active={!state.busy && !overlay && (overview || shown === 'detail')}
                   style={[styles.browserActivity, { width: sideWidth }]}>
-                  <View style={styles.browserActivityHeader}><Text style={styles.browserTitle}>Activity</Text><Text style={styles.historyCaption}>Recent payments & requests</Text></View>
+                  <View style={styles.browserActivityHeader}><Text style={styles.browserTitle}>Activity</Text><Text style={styles.historyCaption}>Payments & requests</Text></View>
                   <PrimaryFor primaries={primaries} scene="activity">
                     <ActivityScreen snapshot={snapshot} onDetail={actions.openDetail}
                       filter={view.filter} onFilter={view.setFilter} query={view.query} onQuery={view.setQuery}
@@ -703,7 +689,7 @@ export function Canvas({
             </Pane>
             <View
               testID="slot-settings"
-              style={[styles.fill, { right: sideWidth }]}
+              style={[styles.fill, { right: sideWidth }, sideWidth > 0 && styles.clipped]}
               pointerEvents={blocking ? 'none' : 'box-none'}
             >
               {drawnSettings ? (
@@ -725,12 +711,14 @@ export function Canvas({
                     {/* A swipe in from the left edge takes Settings back, the
                     canvas coming back under the finger (REDESIGN.md 7, T6). */}
                     <EdgeBack style={styles.settings}>
+                      <View style={[styles.flex, desktop ? styles.browserSettings : null]}>
                       <PrimaryFor
                         primaries={settingsLeaving ? nowhere : primaries}
                         scene="settings"
                       >
                         <SettingsLayer {...region} />
                       </PrimaryFor>
+                      </View>
                     </EdgeBack>
                     <Reanimated.View
                       testID="settings-scan-veil"
@@ -745,7 +733,7 @@ export function Canvas({
             </View>
             {scanning ? (
               <ScanReveal
-                key={scanning.key}
+                key={`${snapshot.wallet.network}:${snapshot.wallet.id}:${scanning.key}`}
                 origin={scanning.origin}
                 browserOrigin={{ x: measured.x, y: measured.y }}
                 browserWell={desktop ? { x: measured.x + mainWidth / 2, y: measured.y + belowStatus + WELL_DROP } : undefined}
@@ -775,6 +763,104 @@ type TopScene = Extract<Scene, { name: 'send' | 'receive' }>;
 interface Leaving {
   scene: TopScene;
   region: RegionProps;
+}
+
+/**
+ * What the top slot draws, Send or Receive. It keeps one that has gone drawn
+ * where it was, with what it last showed, while it fades out there
+ * (`SceneLeave`): under the sheet and Home as they come back, which a layout
+ * exit drew it over on the device. Out of use, it names no primary element,
+ * so a scene opened while it fades claims its own.
+ *
+ * One going straight to the other takes its place in a single commit, and
+ * plays no entrance: their controls share their pixels (`CONTROL_ROW`), so
+ * there is only ever one, whole, and no circle stands in for it. The tap that
+ * asks for it dissolves the change (`swapScene`).
+ *
+ * Kept apart from the canvas so that letting a scene go, which happens in the
+ * middle of the panes' move, draws only this.
+ */
+function TopSlot({
+  scene,
+  region,
+  primaries,
+  slotHeight,
+  launch,
+  onOpen,
+  onLeave,
+}: {
+  scene: TopScene | null;
+  region: RegionProps;
+  primaries: Primaries;
+  slotHeight: number;
+  launch: Launch;
+  onOpen: () => void;
+  onLeave: () => void;
+}) {
+  const [drawnTop, setDrawnTop] = useState<TopScene | null>(scene);
+  const [leaving, setLeaving] = useState<Leaving[]>([]);
+  const [swapped, setSwapped] = useState<number | null>(null);
+  if (drawnTop?.key !== scene?.key) {
+    setDrawnTop(scene);
+    if (drawnTop && scene) setSwapped(scene.key);
+    else if (drawnTop) {
+      const left = { scene: drawnTop, region };
+      setLeaving(list => [...list, left]);
+    }
+  }
+  // The circle stands in only between the row and a scene. A scene taking
+  // another's place keeps its control whole, whatever a hand-over had left
+  // undone.
+  const topKey = scene?.key ?? null;
+  const landedKey = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const before = landedKey.current;
+    if (before === topKey) return;
+    landedKey.current = topKey;
+    if (before === null) onOpen();
+    else if (topKey === null) onLeave();
+    else launch.handover.set(1);
+  }, [topKey, onOpen, onLeave, launch]);
+  const [nowhere] = useState<Primaries>(() => new Map());
+  const letGo = useCallback(
+    (key: number) =>
+      setLeaving(list => list.filter(item => item.scene.key !== key)),
+    [],
+  );
+  const drawTop = (at: TopScene, drawn: RegionProps, gone: boolean) => (
+    <PrimaryFor
+      key={at.key}
+      primaries={gone ? nowhere : primaries}
+      scene={at.name}
+    >
+      <SceneLeave leaving={gone} onGone={() => letGo(at.key)}>
+        <LayoutAnimationConfig skipEntering={at.key === swapped}>
+          {at.name === 'send' ? (
+            <SendScene
+              {...drawn}
+              sceneKey={at.key}
+              prefill={at.prefill}
+              scanned={at.scanned === true}
+              slotHeight={slotHeight}
+            />
+          ) : (
+            <ReceiveScene
+              {...drawn}
+              sceneKey={at.key}
+              slotHeight={slotHeight}
+            />
+          )}
+        </LayoutAnimationConfig>
+      </SceneLeave>
+    </PrimaryFor>
+  );
+  // One list, so a scene that starts to leave is kept, by its key, and not
+  // drawn anew.
+  const top: ReactNode[] = leaving.map(item =>
+    drawTop(item.scene, item.region, true),
+  );
+  if (scene) top.push(drawTop(scene, region, false));
+  return <>{top}</>;
 }
 
 /**
@@ -880,11 +966,13 @@ export function SettingsSlide({
 }
 
 const styles = StyleSheet.create({
+  clipped: { overflow: 'hidden' },
   browserHeading: { position: 'absolute', top: 0, left: 82, height: STATUS_ROW, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   browserTitle: { fontSize: 17, fontWeight: '500', color: colors.text, letterSpacing: 0.1 },
   privacy: { padding: 10, borderRadius: 12 },
-  browserForm: { width: '100%', maxWidth: 640, alignSelf: 'center' },
-  browserActivity: { position: 'absolute', top: 0, right: 0, bottom: 0, backgroundColor: colors.surface, borderLeftWidth: 1, borderColor: colors.line, paddingTop: 12 },
+  browserForm: { width: '100%', maxWidth: 600, alignSelf: 'center' },
+  browserSettings: { width: '100%', maxWidth: 720, alignSelf: 'center' },
+  browserActivity: { position: 'absolute', top: 0, right: 0, bottom: 0, backgroundColor: colors.surface, borderLeftWidth: 1, borderColor: '#302822', paddingTop: 12 },
   browserActivityHeader: { height: 76, paddingHorizontal: 24, justifyContent: 'center', gap: 6 },
   historyCaption: { color: colors.muted, fontSize: 12 },
   canvas: { flex: 1, overflow: 'hidden' },

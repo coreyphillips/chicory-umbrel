@@ -1,6 +1,30 @@
 # Development verification
 
-Verified on November 3, 2026.
+Compared against [Chicory mobile at 4794f6a](https://github.com/coreyphillips/chicory/tree/4794f6af17999d0629c61f60072b978b513841a5) and [Chicory desktop at a463e95](https://github.com/coreyphillips/chicory-desktop/tree/a463e957bed7652a44a599365600c770e71a2b13) on December 4, 2026.
+
+## Hosted wallet coverage
+
+| Flow | Verified behavior |
+| --- | --- |
+| Lightning primary | The mainnet profile uses the shared relay-only iroh link. The ranked-primary regtest connected two real Beignet peers over iroh, changed the transport of a running TCP wallet and verified both peer identities after restart. Those custom local peers allowed direct paths. |
+| Primary settings | Chromium imported an actual primary QR image, saved a same-key onion fallback, changed rank and receive thresholds, selected Porch and removed a peer. Diagnostics show the transport reported by the daemon. Live changes to a public primary or a Tor outage were outside this run. |
+| Payment entry | Camera, paste, local QR images, hosted payment links and pubky payment lists feed the existing payment flow. The browser test imported an actual PNG and checked that Send waited for review. A fixture exercised the Paykit browser worker and destination selection. |
+| Funds and Activity | The real-client and browser regtests exercised Lightning, on-chain receiving and payouts, a lost payment reply, signed direct funding and a completed drain. Private notes are scoped to a host wallet and network, survive a manager restart, and can be searched in Activity. Tests cover ambiguous matches, damaged notes and cross-origin denial. |
+| Returning to a wallet | A browser reload can show the prior aggregate balances and their original timestamp while the daemon starts. Rates, quotes and spending wait for a successful live read. The cache stays in manager memory for up to 30 minutes and is scoped to a tab, wallet and network. Locking discards the tab handle. |
+| Browser privacy and input | Browser tests cover a hidden balance through reload, keyboard navigation and a payment review remaining open when resizing between wide and compact layouts. Imported pictures are decoded on the browser device. |
+| Additional networks | Creating a wallet on another network can explicitly share the named source wallet's phrase. The host handles the phrase locally. Tests cover concurrent creation and duplicate identity rejection. |
+| Recovery | An encrypted identity/settings archive was exported from stopped test wallets, inspected and restored on an empty manager. The restored wallets stayed stopped. Repeated inspection recognized existing identities. |
+| Phone control | A phone pairs with a separate wallet-control QR and confirms the matching code in the Umbrel interface. Its spending grant and native receipt delivery are independent of how the host connects to a Lightning primary. See [remote receipts](remote-receipts.md). |
+
+Run `npm run build && npm run test:browser-parity` with Playwright Chromium installed. Set `CHICORY_TEST_CHROMIUM` to an installed Chromium executable to use it instead. The test serves the build on loopback and uses disposable demo data. The funded checks and the three-node iroh fixture are documented in [the regtest report](regtest.md).
+
+## Platform differences
+
+- Umbrel login and the host data volume protect wallet access. Phone biometrics, Android NFC terminal/tag support, Electron keychain integration and OS-level payment link registration belong to their native clients. A browser can import a QR file over a LAN connection. Camera and clipboard permissions generally require a secure browser origin.
+- Activity notes are encrypted with a per-wallet key stored on the host. A full volume backup contains the key and encrypted notes. The identity/settings archive omits notes, current channel state and in-flight payment journals.
+- Desktop full backups use individually keyed SQLCipher databases. The current Umbrel engine uses a different on-disk format and maintains a separate host payment journal. Recovery of live channels from a desktop full backup or a seed is unverified. Keeping a single running copy of each wallet is essential for channel safety.
+- Phone-local erase applies to that device. On Umbrel the wallet data and phone grants belong to the host. Clearing browser storage removes browser preferences, and closing the tab lets the host continue receiving.
+
 
 ## Browser layout and motion
 

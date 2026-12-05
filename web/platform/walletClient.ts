@@ -1,5 +1,6 @@
 import { WalletClient, WalletError } from '@beignet/wallet-core';
-import type { ActivityStore, ElectrumServer } from '@beignet/wallet-core';
+import type { PaymentNote, PaymentNoteStore } from '../chicory/src/services/paymentNotes';
+import type { ActivityStore, ElectrumServer, WalletRecord } from '@beignet/wallet-core';
 
 // These satisfy wallet-core's remote-host connection shape. Neither value is a
 // credential or a network destination: the injected transport consumes both.
@@ -34,6 +35,7 @@ export function createSameOriginWalletFetch(
     let path = url.pathname + url.search;
     let method = init.method ?? 'GET';
     let body = init.body;
+    let related = false;
 
     // The manager deliberately reveals phrases through POST rather than the
     // daemon GET route, so links and prefetches cannot retrieve them.
@@ -48,6 +50,7 @@ export function createSameOriginWalletFetch(
     // A restore must go through its separate import route, exactly once.
     if (method === 'POST' && path === '/api/wallets' && typeof body === 'string') {
       const inputBody = JSON.parse(body);
+      related = inputBody.seedFrom !== undefined;
       if (Object.prototype.hasOwnProperty.call(inputBody, 'mnemonic')) {
         path = '/api/wallets/import';
       }
@@ -57,6 +60,9 @@ export function createSameOriginWalletFetch(
       method,
       headers: {
         Accept: 'application/json',
+        ...(related ? { 'x-chicory-related-wallet': '1' } : {}),
+        ...(/^\/api\/wallets\/[^/]+\/resume-restored$/.test(path) ? { 'x-chicory-backup': '1' } : {}),
+        ...(/^\/api\/wallets\/[^/]+\/payment-notes\//.test(path) ? { 'x-chicory-notes': '1' } : {}),
         ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
       },
       ...(body !== undefined ? { body } : {}),
@@ -112,6 +118,46 @@ export class UmbrelWalletClient extends WalletClient {
         store: options.store,
       },
     );
+  }
+
+  async readyForSnapshot(): Promise<boolean> {
+    const id = this.connection.walletId;
+    if (!id) return false;
+    const record = await this._request('/api/wallets/' + encodeURIComponent(id)) as {
+      status?: string; healthy?: boolean; lastStartError?: { message?: string };
+    };
+    if (record.status === 'error') throw new WalletError(record.lastStartError?.message || 'The wallet could not start.', 'START_FAILED');
+    return record.healthy === true;
+  }
+
+  openPaymentNotes(wallet: Pick<WalletRecord, 'id' | 'network'>): PaymentNoteStore {
+    const connection = this.connection;
+    const path = `/api/wallets/${encodeURIComponent(wallet.id)}/payment-notes/${encodeURIComponent(wallet.network)}`;
+    const checkSelection = () => {
+      if (wallet.id !== connection.walletId || this.connection !== connection)
+        throw new WalletError('Reopen the selected wallet to edit its notes.', 'WALLET_CHANGED');
+    };
+    const request = async (method: string, body?: unknown) => {
+      checkSelection();
+      const entries = await this._request(path, method, body);
+      checkSelection();
+      if (!Array.isArray(entries) || !entries.every(row => Array.isArray(row) && row.length === 2 &&
+        typeof row[0] === 'string' && typeof row[1]?.text === 'string' &&
+        (row[1].address === undefined || typeof row[1].address === 'string')))
+        throw new WalletError('The wallet host returned unreadable private notes.', 'INVALID_RESPONSE');
+      return new Map<string, PaymentNote>(entries as [string, PaymentNote][]);
+    };
+    return {
+      read: () => request('GET'),
+      save: (key, note) => request('PUT', { key, note }),
+      move: moves => request('POST', { moves: [...moves] }),
+    };
+  }
+
+  async resumeRestoredWallet(): Promise<void> {
+    const id = this.connection.walletId;
+    if (!id) throw new WalletError('Choose a restored wallet first.', 'NO_WALLET');
+    await this._request(`/api/wallets/${encodeURIComponent(id)}/resume-restored`, 'POST', {});
   }
 
   async stopWallet(): Promise<void> {

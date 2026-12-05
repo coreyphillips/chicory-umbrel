@@ -1,14 +1,31 @@
+import mainnetPrimary from '../../../../server/default-primary.json' with { type: 'json' };
 import * as Keychain from 'react-native-keychain';
 import { DEFAULT_PRIMARY_URI } from '@beignet/wallet-core';
 import type { Network } from '@beignet/wallet-core';
 
 export const NETWORKS: Network[] = ['mainnet', 'testnet', 'regtest'];
 /**
- * The regtest Electrum this build ships with: plaintext TCP on the local
- * network. Regtest has no public server to fall back on, so a wallet without
- * one cannot open at all, and typing an address before the first launch is not
- * setup anyone should have to do.
+ * The primary node a new mainnet wallet starts with: the Beignet Umbrel node
+ * at its relay-only Iroh link, as Chicory on the phone has it from 0.7.21.
+ * The engine dials it through the relay the link names and needs no Tor for
+ * it, and the node offers no address of its own. The same node also answers
+ * at an onion address, which wallet-core still exports as DEFAULT_PRIMARY_URI.
+ *
+ * This only seeds a profile that has never been saved. A saved profile, and
+ * every wallet's own primary, keep the node its owner chose.
  */
+export const DEFAULT_MAINNET_PRIMARY_URI = mainnetPrimary.uri;
+/**
+ * An Umbrel host without native Iroh can reach the same node over Tor. `irohAvailable` is the host
+ * config's: undefined until it is known, and only false changes anything. Any
+ * other primary is the owner's and is returned as it is.
+ */
+export function reachablePrimary(uri: string, irohAvailable: boolean | undefined) {
+  return irohAvailable === false && uri === DEFAULT_MAINNET_PRIMARY_URI
+    ? DEFAULT_PRIMARY_URI
+    : uri;
+}
+/** Regtest always requires an explicitly configured local server. */
 export const DEFAULT_REGTEST_ELECTRUM = Object.freeze({
   host: '',
   port: 60401,
@@ -42,12 +59,10 @@ export function defaultProfile(network: Network): NetworkProfile {
         : network === 'regtest'
         ? { ...DEFAULT_REGTEST_ELECTRUM }
         : { host: '', port: 50002, tls: true },
-    // Only mainnet ships with a primary node. A test network's primary is
-    // whichever node the owner is running, and an address that is merely
-    // plausible would dial Tor on every open for a peer that is not there.
-    primaryUri: network === 'mainnet' ? DEFAULT_PRIMARY_URI : '',
-    // The supplied mainnet primary is an onion address, which the app's own Tor
-    // client now reaches. A relay is a choice rather than a requirement.
+    // The mobile app's Iroh default. A host that cannot dial Iroh makes
+    // its wallet on the same node's onion address (reachablePrimary).
+    primaryUri: network === 'mainnet' ? DEFAULT_MAINNET_PRIMARY_URI : '',
+    // The local service owns native TCP and bundled Tor transport.
     transport: 'native',
     relayUrl: '',
     relayToken: '',

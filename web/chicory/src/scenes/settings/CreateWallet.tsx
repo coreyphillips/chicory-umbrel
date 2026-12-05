@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import Reanimated from 'react-native-reanimated';
-import { DEFAULT_PRIMARY_URI } from '@beignet/wallet-core';
 import type {
   CreatedWallet,
   HostConfig,
@@ -12,8 +11,7 @@ import { announce } from '../../design/announce';
 import { copy } from '../../design/copy';
 import { haptics } from '../../design/haptics';
 import { riseIn, smooth } from '../../motion/presets';
-import { seedSourceNetwork } from '../../embedded/seed';
-import { defaultProfile } from '../../services/networks';
+import { defaultProfile, reachablePrimary } from '../../services/networks';
 import type { NetworkProfile } from '../../services/networks';
 import type { WalletAdapter } from '../../services/wallet';
 import { space } from '../../theme';
@@ -38,6 +36,10 @@ const NETWORKS: readonly DeviceNetwork[] = ['mainnet', 'regtest', 'testnet'];
 
 const words = copy.settings.create;
 
+/** Whether the host can dial an Iroh link, as its config says; undefined until read. */
+const irohOf = (config: HostConfig | null) =>
+  (config as { irohAvailable?: boolean } | null)?.irohAvailable;
+
 /**
  * A new wallet, or one restored from its phrase, in the Settings language
  * (REDESIGN.md rule 2): a setup surface, so its safety lines stay in words.
@@ -49,12 +51,14 @@ const words = copy.settings.create;
 export function CreateWalletScreen({
   client,
   profile,
+  sourceWallet,
   initialRestoring = false,
   onCreated,
   onBusy,
 }: {
   client: WalletAdapter;
   profile?: NetworkProfile;
+  sourceWallet?: WalletRecord;
   /** Open straight into the recovery-phrase form. */
   initialRestoring?: boolean;
   onCreated: (wallet: WalletRecord) => Promise<void>;
@@ -65,7 +69,7 @@ export function CreateWalletScreen({
     profile?.network || 'mainnet',
   );
   const [primary, setPrimary] = useState(
-    profile?.primaryUri ?? DEFAULT_PRIMARY_URI,
+    profile?.primaryUri ?? defaultProfile(profile?.network || 'mainnet').primaryUri,
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -79,29 +83,20 @@ export function CreateWalletScreen({
   const phraseWords = countWords(phrase);
   const phraseReady = phraseBloom(phraseWords).ready;
   const [config, setConfig] = useState<HostConfig | null>(null);
-  // Which existing wallet, if any, will supply this one's recovery phrase.
-  // Creating a wallet on another network reuses the original seed, but the flow
-  // said nothing about it, so it read as an entirely new wallet.
-  const [seedSource, setSeedSource] = useState<DeviceNetwork | null>(null);
+  const [reuse, setReuse] = useState(false);
+  const [createdFrom, setCreatedFrom] = useState('');
   const working = useRef(false);
-  useEffect(() => {
-    let active = true;
-    seedSourceNetwork()
-      .then(value => active && setSeedSource(value))
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, []);
-  // The wallet whose phrase a new one here would reuse, if any.
-  const source =
-    !restoring && seedSource && seedSource !== network ? seedSource : null;
+  const source = !restoring && sourceWallet && sourceWallet.network !== network ? sourceWallet : null;
+  const sourceLabel = source ? `${source.name} (${source.network})` : '';
   useEffect(() => {
     let active = true;
     client
       .getConfig()
       .then(value => {
-        if (active) setConfig(value);
+        if (!active) return;
+        setConfig(value);
+        // Older engines can reach this node through its onion address.
+        setPrimary(current => reachablePrimary(current, irohOf(value)));
       })
       .catch(e => {
         if (active)
@@ -125,7 +120,7 @@ export function CreateWalletScreen({
     setNetwork(value);
     // One source for what a network starts with, so this form and the network
     // settings cannot disagree about a default.
-    setPrimary(defaultProfile(value).primaryUri);
+    setPrimary(reachablePrimary(defaultProfile(value).primaryUri, irohOf(config)));
   }
   function typePhrase(value: string) {
     setPhrase(value);
@@ -141,6 +136,7 @@ export function CreateWalletScreen({
     try {
       const wallet = await client.createWallet({
         name: name.trim(),
+        ...(reuse && source ? { seedFrom: { walletId: source.id, network: source.network } } : {}),
         network,
         primaryUri: primary.trim(),
         // The engine is already configured for this network's server. The
@@ -158,6 +154,9 @@ export function CreateWalletScreen({
         delete record.mnemonic;
         if (record.warnings?.length) setCreated(record);
         else await onCreated(record);
+      } else if (reuse && source) {
+        setCreatedFrom(sourceLabel);
+        setCreated(wallet);
       } else if (wallet.mnemonic) {
         setCreated(wallet);
       } else {
@@ -210,11 +209,11 @@ export function CreateWalletScreen({
     </>
   );
   if (created) {
-    if (source)
+    if (createdFrom)
       return (
         <View style={styles.stack}>
           <Title focus>{words.created}</Title>
-          <Body>{words.sharedPhrase(network, source)}</Body>
+          <Body>{words.sharedPhrase(network, createdFrom)}</Body>
           {notices}
           <Action
             label={words.openNetwork(network)}
@@ -222,7 +221,6 @@ export function CreateWalletScreen({
             onPress={finishBackup}
             busy={busy}
           />
-          <RecoveryPhrase initialPhrase={created.mnemonic} />
         </View>
       );
     // The honey section heads the sheet now, and a screen reader lands on
@@ -317,7 +315,11 @@ export function CreateWalletScreen({
           }
         />
       </Section>
-      {source ? <Note glyph="key">{words.reuses(source)}</Note> : null}
+      {source ? <>
+        {reuse ? <Note glyph="key">{words.reuses(sourceLabel)}</Note> : null}
+        <Link label={reuse ? words.useNewPhrase : words.usePhraseFrom(sourceLabel)}
+          onPress={() => setReuse(value => !value)} disabled={busy} />
+      </> : null}
       {test ? (
         <Note glyph="flask">{words.testnet}</Note>
       ) : (

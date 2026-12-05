@@ -33,6 +33,15 @@ const RESPONSES = [
   ['return success({ address });', 'return success({ address, ...(body?.fresh === true ? { fresh: true } : {}) });'],
   ['return success({ address, bip21: uri.value });', 'return success({ address, bip21: uri.value, ...(body?.fresh === true ? { fresh: true } : {}) });'],
 ];
+export const RECEIVED_ROUTE = "        'GET /direct-funding/received': () => success(node.listDirectFundingReceived()),";
+export const SENT_ROUTE = `        'GET /direct-funding/sent': () => success(node.listDirectFundingPayments().map(row => ({
+            requestId: row.requestId, offerId: row.offerId, status: row.status, fundingTxid: row.fundingTxid
+        }))),`;
+export const RECEIVED_SCOPE = "    { method: 'GET', path: '/direct-funding/received', scopes: ['readonly'] },";
+const SENT_SCOPE = "    { method: 'GET', path: '/direct-funding/sent', scopes: ['readonly'] },";
+export const FUNDING_SEND = "        'POST /direct-funding/send': async (body) => {";
+export const INVOICE_GUARD = `            if (body.paymentHash !== undefined && node.paymentOutcome(body.paymentHash) !== 'gone')
+                return failure('DUPLICATE_PAYMENT', 'This invoice is paid or still on its way over Lightning.');`;
 const once = (text, needle) => text.split(needle).length === 2;
 
 /** Patch an installed package or an isolated copy, never a source checkout. */
@@ -45,14 +54,28 @@ export function patchEngine(directory) {
   const daemonPath = path.join(root, 'dist/cli/daemon.js');
   const node = fs.readFileSync(nodePath, 'utf8');
   const daemon = fs.readFileSync(daemonPath, 'utf8');
-  if (once(node, FRESH_METHOD) && once(daemon, FRESH_ROUTE) && RESPONSES.every(([, replacement]) => once(daemon, replacement))) return { changed: false, version: packageInfo.version };
-  if (node.includes('chicory-host-fresh-address-v1') || daemon.includes('chicory-host-fresh-address-v1') || !once(node, ORIGINAL_METHOD) || !once(daemon, ORIGINAL_ROUTE) || !RESPONSES.every(([original]) => once(daemon, original)))
-    throw new Error('The engine source shape does not match the reviewed fresh-address patch. No files were changed.');
-  const nodePatched = node.replace(ORIGINAL_METHOD, ORIGINAL_METHOD + FRESH_METHOD);
-  let daemonPatched = daemon.replace(ORIGINAL_ROUTE, FRESH_ROUTE);
-  for (const [original, replacement] of RESPONSES) daemonPatched = daemonPatched.replace(original, replacement);
-  fs.writeFileSync(nodePath, nodePatched);
-  fs.writeFileSync(daemonPath, daemonPatched);
+  const routesPath = path.join(root, 'dist/cli/routes.js');
+  const routes = fs.readFileSync(routesPath, 'utf8');
+  const replacements = [
+    [nodePath, node, [[ORIGINAL_METHOD, ORIGINAL_METHOD + FRESH_METHOD]]],
+    [daemonPath, daemon, [[ORIGINAL_ROUTE, FRESH_ROUTE], ...RESPONSES,
+      [RECEIVED_ROUTE, RECEIVED_ROUTE + '\n' + SENT_ROUTE],
+      [FUNDING_SEND, FUNDING_SEND + '\n' + INVOICE_GUARD]]],
+    [routesPath, routes, [[RECEIVED_SCOPE, RECEIVED_SCOPE + '\n' + SENT_SCOPE]]],
+  ];
+  const writes = [];
+  for (const [file, original, edits] of replacements) {
+    let patched = original;
+    for (const [before, after] of edits) {
+      if (once(patched, after)) continue;
+      if (!once(patched, before) || patched.includes(after))
+        throw new Error('The engine source shape differs from the reviewed host patch. No files were changed.');
+      patched = patched.replace(before, after);
+    }
+    if (patched !== original) writes.push([file, patched]);
+  }
+  if (!writes.length) return { changed: false, version: packageInfo.version };
+  for (const [file, patched] of writes) fs.writeFileSync(file, patched);
   return { changed: true, version: packageInfo.version };
 }
 
@@ -60,5 +83,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const directory = process.argv[2];
   if (!directory) throw new Error('Usage: node scripts/apply-engine-patches.mjs /path/to/installed/beignet');
   const result = patchEngine(directory);
-  console.log(`Beignet ${result.version} host fresh-address patch ${result.changed ? 'applied' : 'already present'}.`);
+  console.log(`Beignet ${result.version} host patch ${result.changed ? 'applied' : 'already present'}.`);
 }

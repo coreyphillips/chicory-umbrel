@@ -44,6 +44,7 @@ type Session = ReturnType<typeof useWalletSession>;
  */
 export function Picker({
   wallets,
+  offerSeedChoice,
   activeProfile,
   error,
   switchError,
@@ -70,6 +71,7 @@ export function Picker({
 > & {
   /** The saved wallets on the open network. */
   wallets: WalletRecord[];
+  offerSeedChoice: boolean;
   /** Opens the new wallet sheet, in restore mode when `restoring` is set. */
   onCreateWallet: (restoring: boolean) => void;
 }) {
@@ -103,7 +105,7 @@ export function Picker({
     // defaults: the shared client refuses one without a node. Open the form
     // that asks for it instead of failing with a message about a URI nobody
     // was given a chance to type.
-    if (!activeProfile.primaryUri.trim()) {
+    if (offerSeedChoice || !activeProfile.primaryUri.trim()) {
       openSheet(false);
       return;
     }
@@ -261,7 +263,7 @@ const WalletRow = memo(function SavedWallet({
           />
         </View>
         <Text numberOfLines={1} style={styles.name}>
-          {wallet.name}
+          {wallet.status === 'restored' ? `Start ${wallet.name}` : wallet.name}
         </Text>
         {tone === 'test' ? (
           <Glyph name="flask" size={16} color={palette.slate} />

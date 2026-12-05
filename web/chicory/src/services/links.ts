@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Linking } from 'react-native';
+import { consumePaymentFragment } from '../../../platform/paymentLink';
 
 /**
  * `bitcoin:` and `lightning:` links handed to the app by another app, a browser
@@ -15,11 +15,6 @@ import { Linking } from 'react-native';
  */
 const PAYMENT_SCHEME = /^(bitcoin|lightning):/i;
 
-// The URL the app was launched with is one intent. Reading it again after a
-// network switch or a wallet change would reopen Send with a request the user
-// already dealt with, so it is consumed once per process.
-let initialConsumed = false;
-
 export function normalizePaymentLink(url: string | null | undefined) {
   if (!url) return '';
   const value = url.trim();
@@ -30,22 +25,15 @@ export function normalizePaymentLink(url: string | null | undefined) {
 
 export function usePaymentLinks(ready: boolean, onRequest: (value: string) => void) {
   useEffect(() => {
-    if (!ready) return;
-    let active = true;
-    const handle = (url: string | null | undefined) => {
-      const request = normalizePaymentLink(url);
-      if (active && request) onRequest(request);
+    const read = () => {
+      const value = consumePaymentFragment(new URL(window.location.href), path => {
+        window.history.replaceState(window.history.state, '', path);
+      });
+      const request = normalizePaymentLink(value);
+      if (ready && request && !document.querySelector('dialog[open]')) onRequest(request);
     };
-    if (!initialConsumed) {
-      initialConsumed = true;
-      Linking.getInitialURL().then(handle).catch(() => {});
-    }
-    const subscription = Linking.addEventListener('url', ({ url }) =>
-      handle(url),
-    );
-    return () => {
-      active = false;
-      subscription.remove();
-    };
+    read();
+    window.addEventListener('hashchange', read);
+    return () => window.removeEventListener('hashchange', read);
   }, [ready, onRequest]);
 }
