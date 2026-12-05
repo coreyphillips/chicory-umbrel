@@ -4,7 +4,7 @@ name: Chicory
 tagline: Self-custodial Bitcoin and Lightning wallet
 icon: https://raw.githubusercontent.com/coreyphillips/chicory-umbrel/main/chicory-wallet/icon.png
 category: bitcoin
-version: "0.1.0"
+version: "0.1.1"
 port: 3016
 description: >-
   Send and receive Bitcoin and Lightning payments from a wallet running on
@@ -26,5 +26,7 @@ gallery:
 dependencies: []
 path: ""
 releaseNotes: >-
-  Includes the hosted Chicory wallet, QR phone pairing over iroh and
-  configurable incoming payment notifications.
+  A fresh installation opens directly into a wallet with a 12-word recovery
+  phrase. Settings now follows Chicory desktop, with paired phones and backups
+  under Wallet and receipt alerts under This browser. Switch wallets in
+  Settings when your host has more than one.

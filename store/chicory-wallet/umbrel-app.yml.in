@@ -26,5 +26,7 @@ gallery:
 dependencies: []
 path: ""
 releaseNotes: >-
-  Includes the hosted Chicory wallet, QR phone pairing over iroh and
-  configurable incoming payment notifications.
+  A fresh installation opens directly into a wallet with a 12-word recovery
+  phrase. Settings now follows Chicory desktop, with paired phones and backups
+  under Wallet and receipt alerts under This browser. Switch wallets in
+  Settings when your host has more than one.
