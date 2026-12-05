@@ -12,6 +12,7 @@ services:
     stop_grace_period: 1m
     volumes:
       - ${APP_DATA_DIR}/data:/data
+      - /run/avahi-daemon:/run/avahi-daemon:ro
     ports:
       - "20101-20130:9101-9130"
     environment:
