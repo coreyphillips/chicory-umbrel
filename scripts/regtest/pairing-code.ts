@@ -8,11 +8,11 @@ export async function checkPairingCode(page: Page) {
   await page.clock.install();
   const makeInvite = page.waitForResponse(reply =>
     reply.request().method() === 'POST' && new URL(reply.url()).pathname.endsWith('/phones/invite'));
-  await dialog.getByRole('button', { name: 'Pair a phone' }).click();
+  await dialog.getByRole('button', { name: 'Pair a phone' }).press('Enter');
   const issued = await (await makeInvite).json();
   assert.ok(issued.ok && issued.result.uri.startsWith('chicory://pair?'), 'The manager must issue a pairing invitation.');
   const code = dialog.getByRole('button', { name: 'Copy pairing code' });
-  await expect(code).toBeVisible();
+  await expect(code).toBeFocused();
   const qr = await code.locator('img').evaluate(async image => {
     await image.decode();
     const canvas = document.createElement('canvas');
@@ -70,7 +70,15 @@ export async function checkPairingCode(page: Page) {
     await page.clock.fastForward(Math.max(0, issued.result.expires - Date.now()) + 500);
     await expect(code).toHaveCount(0);
     await expect(dialog.getByRole('textbox', { name: 'Pairing code' })).toHaveCount(0);
-    await expect(dialog.getByRole('button', { name: 'Pair a phone' })).toBeVisible();
+    await expect(dialog.getByText('Pairing code expired.', { exact: true })).toBeVisible();
+    // The manager still uses real time. Align the test browser before issuing the replacement.
+    await page.clock.setSystemTime(new Date());
+    const replacement = page.waitForResponse(reply =>
+      reply.request().method() === 'POST' && new URL(reply.url()).pathname.endsWith('/phones/invite'));
+    await dialog.getByRole('button', { name: 'Create a new code' }).press('Enter');
+    const renewed = await (await replacement).json();
+    assert.ok(renewed.ok && renewed.result.uri !== issued.result.uri);
+    await expect(code).toBeFocused();
   } finally {
     await clipboard.evaluate(clipboard => clipboard.restore());
     await clipboard.dispose();

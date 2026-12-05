@@ -10,8 +10,8 @@ In the Umbrel browser, open **Settings > This browser** and turn on **Receipt al
 
 1. Open the wallet in Chicory on Umbrel. In **Settings**, choose **Paired phones**, then **Pair a phone**.
 2. On the phone, open **Settings > Scan Umbrel pairing code** and scan the QR on Umbrel.
-3. Compare the six digits on both screens, choose whether the phone may send payments, and approve on Umbrel. The QR expires after five minutes. View and receive is the default permission.
-4. The phone opens the host's balance, Activity, Send and Receive screens. The next launch reconnects to the same host. Recovery, channel administration and wallet shutdown stay on Umbrel. To remove access, use **Revoke access** in **Paired phones**.
+3. Compare the six digits on both screens, choose whether the phone may send payments, and approve on Umbrel. The QR expires after five minutes. Choose **Create a new code** if it expires before the scan. View and receive is the default permission.
+4. The phone opens the host's balance, Activity, Send and Receive screens. The next launch reconnects to the same host. Recovery, channel administration and wallet shutdown stay on Umbrel. To remove a phone, open **Paired phones**, choose **Revoke access** beside its name, and confirm with **Revoke phone**.
 
 The iroh connection uses the host identity from the QR and a separate phone identity held in device secure storage. A sleep, disconnect or phone restart leaves the node running on Umbrel. An existing phone wallet keeps its own seed, channels and funds. In the paired phone’s Settings, select **Use wallet on this phone** to return to it. To move value deliberately, create a receive request on the destination wallet, switch back to the source and review the payment and fees. Pairing itself moves zero sats.
 
