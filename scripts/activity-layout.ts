@@ -24,11 +24,11 @@ export async function checkActivityLayout(page: Page, origin: string) {
     await expect(page.locator('[data-activity-search]')).toHaveCSS('outline-style', 'solid');
     await expect(search).toHaveCSS('outline-style', 'none');
     await page.keyboard.type('coffee');
-    await button('Clear search').focus();
+    await page.keyboard.press('Tab');
     await expect(button('Clear search')).toBeFocused();
     await expect(button('Clear search')).toHaveCSS('outline-style', 'solid');
     await expect(page.locator('[data-activity-search]')).toHaveCSS('outline-style', 'none');
-    await search.focus();
+    await page.keyboard.press('Shift+Tab');
     await expect(search).toBeFocused();
     await expect(coffee).toBeVisible();
     await expect(latest).toHaveCount(0);

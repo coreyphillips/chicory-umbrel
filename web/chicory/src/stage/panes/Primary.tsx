@@ -8,6 +8,7 @@ import React, {
 } from 'react';
 import type { PropsWithChildren, RefObject } from 'react';
 import type { HostInstance } from 'react-native';
+import { browserInputCount } from '../../../../platform/browserFocus';
 import { focusAfterTransition } from '../../motion/focus';
 import type { Overlay, Scene } from '../scene';
 
@@ -92,6 +93,9 @@ export function usePrimaryFocus(
     const over = fieldScan.current;
     fieldScan.current = null;
     if (over === key) return;
-    return focusAfterTransition(() => primaries.get(name)?.current);
+    // Once the user clicks or tabs into the new scene, its eventual landing
+    // must leave their chosen control focused.
+    const arrival = browserInputCount();
+    return focusAfterTransition(() => browserInputCount() === arrival ? primaries.get(name)?.current : null);
   }, [primaries, key, name, overlaid]);
 }
