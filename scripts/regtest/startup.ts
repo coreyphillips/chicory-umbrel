@@ -23,7 +23,21 @@ const wallet = await api(walletPath);
 assert.equal(wallet.name, 'Startup test wallet');
 assert.equal(wallet.network, 'regtest');
 assert.equal(wallet.lfbw?.enabled, true);
-assert.match(wallet.lfbw.primaryUri, /^0[23][0-9a-f]{64}@127\.0\.0\.1:\d+$/i);
+let irohPeer: { pubkey: string; endpointId: string } | undefined;
+if (process.env.REGTEST_IROH_RELAY_URL) {
+  const relay = new URL(process.env.REGTEST_IROH_RELAY_URL);
+  assert.equal(relay.protocol, 'http:');
+  assert.equal(relay.hostname, '127.0.0.1');
+  assert.ok(relay.port);
+  assert.equal(relay.href, relay.origin + '/');
+  const uri = /^(0[23][a-f0-9]{64})@iroh:([a-f0-9]{64})\?(.+)$/i.exec(wallet.lfbw.primaryUri);
+  assert.ok(uri, 'Supply a regtest wallet configured with an iroh primary.');
+  assert.deepEqual([...new URLSearchParams(uri[3])], [['relay', relay.href]]);
+  assert.ok(!wallet.lfbw.primaryFallbackUri, 'Use the private relay without an onion fallback.');
+  irohPeer = { pubkey: uri[1], endpointId: uri[2] };
+} else {
+  assert.match(wallet.lfbw.primaryUri, /^0[23][0-9a-f]{64}@127\.0\.0\.1:\d+$/i);
+}
 const rounds = Number(process.env.REGTEST_STARTUP_ROUNDS ?? 3);
 assert.ok(Number.isInteger(rounds) && rounds >= 1 && rounds <= 20);
 const browser = await chromium.launch({ executablePath: process.env.CHICORY_TEST_CHROMIUM });
@@ -42,6 +56,13 @@ async function measure(page: Page, scenario: string, round: number) {
   await expect(footer.getByText('regtest', { exact: true })).toBeVisible();
   if (process.env.REGTEST_EXPECT_NO_CAPTION === '1')
     await expect(footer.getByText('On Umbrel', { exact: true })).toHaveCount(0);
+  const expected = irohPeer;
+  if (expected) {
+    const peers = await api('/wallets/' + walletId + '/api/peers');
+    assert.ok(peers.some((peer: { pubkey: string; transport: string; iroh?: { endpointId: string } }) =>
+      peer.transport === 'iroh' && peer.pubkey === expected.pubkey && peer.iroh?.endpointId === expected.endpointId),
+    'Connected to the configured iroh Lightning peer.');
+  }
   console.log(JSON.stringify({ round, scenario, ...times }));
 }
 

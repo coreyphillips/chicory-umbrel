@@ -68,7 +68,8 @@ manager_pid=$!
 
 Build the app with `npm run build`. Use a dedicated regtest manager with one
 Lightning-first wallet named `Startup test wallet`, connected to an
-unfunded primary on loopback. Supply its public wallet ID. The test opens a
+unfunded primary on loopback. Mine at least one regtest block and wait for
+Electrs to index it before timing cold starts. Supply the public wallet ID. The test opens a
 new browser context, reloads in the same tab, then stops the test wallet and
 opens it again with the primary still running.
 
@@ -84,6 +85,11 @@ as connected. The default is three rounds per case. Set `REGTEST_THROTTLE=1`
 to test a Chromium network profile with 40 ms latency, 10 Mbps download and
 5 Mbps upload. Use the same wallet, machine, viewport and network profile
 when comparing builds.
+
+For an iroh primary, set `REGTEST_IROH_RELAY_URL` to its private loopback
+HTTP relay, including the port. Configure the wallet with that exact relay
+and no onion fallback. The benchmark compares the authenticated Lightning
+public key and iroh endpoint ID with the wallet configuration after each open.
 
 ## Verify first-open wallet creation
 
