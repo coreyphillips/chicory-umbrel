@@ -1,11 +1,22 @@
 # Chicory for Umbrel
 
-A private development project bringing Chicory's React Native wallet interface
-to a browser, backed by a Beignet wallet running on Umbrel.
+Chicory runs a Bitcoin and Lightning wallet on your Umbrel. Open the wallet
+in your browser through Umbrel or pair a supported Chicory phone build over iroh.
 
 ![Chicory desktop browser](docs/screenshots/browser-desktop.jpg)
 
-## Current milestone
+## Install on Umbrel
+
+1. Open **App Store** on your Umbrel and select **Community App Stores**.
+2. Add the repository URL `https://github.com/coreyphillips/chicory-umbrel`.
+3. Open the **Chicory** community store, select **Chicory**, and choose **Install**.
+
+Open Chicory from your Umbrel home screen. It can run alongside Beignet and
+keeps its own wallets. To pair a phone, open **Settings > Paired phones** on
+Umbrel, generate a QR code, then select **Scan Umbrel pairing code** in a
+Chicory mobile build that includes pairing.
+
+## Wallet features
 
 - Wide browsers have a navigation rail, wallet selector, wallet workspace and
   persistent Activity column. Compact browsers retain the native panes.
@@ -39,8 +50,8 @@ to a browser, backed by a Beignet wallet running on Umbrel.
 - The manager supervises wallet daemons, stores durable wallet data, and serves
   the browser build. Tor and multi-architecture container build support are
   included.
-- Community-store release templates are prepared separately from installable
-  packages. No release image or installable store has been published.
+- The community store pins the wallet image by digest for both Linux arm64
+  and amd64.
 
 Funded Lightning and on-chain flows have been verified on an isolated regtest
 chain, through the real shared client and browser UI. Complete disaster
@@ -157,7 +168,8 @@ work. Funded tests are explicit and require the isolated stack described in
 - `web/platform/`: same-origin wallet transport, host session and browser APIs.
 - `server/`: the Beignet Umbrel manager and its tests.
 - `docker/`: local container stack and image build.
-- `store/`: non-installable release templates and package renderer.
+- `umbrel-app-store.yml` and `chicory-wallet/`: the installable community store.
+- `store/`: release templates, registry verification and package renderer.
 
 Pinned source revisions are recorded in [sources.json](sources.json). This
 repository does not modify either source checkout. Future upstream UI updates

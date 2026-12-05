@@ -21,6 +21,7 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - run: node --test store/prepare.test.mjs
       - run: npm run build
       - run: npx playwright install --with-deps --only-shell chromium
       - run: npm run test:browser-parity

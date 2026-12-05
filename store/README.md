@@ -1,37 +1,32 @@
-# Umbrel package preparation
+# Publishing the Chicory community app store
 
-This directory is release source, not an installable app store. The repository
-is private and no Chicory container image has been published yet. Umbrel cannot
-fetch a private community store or an image without access to it.
+Umbrel reads `umbrel-app-store.yml` at the root of the store repository and the manifests in `chicory-wallet/`. The app ID starts with the store ID, `chicory`. The source templates live in this directory. [Umbrel community app store format](https://github.com/getumbrel/umbrel-community-app-store)
 
-Keep the package templates out of the store root until a real container image
-has been built, published and verified. `docker-compose.yml.in` deliberately
-cannot be installed. Never replace its image with a guessed tag or digest.
+## Prepare a release
 
-For local development, build the image with:
+Publish the matching release tag from the reviewed source revision with the repository's multi-architecture image workflow. The image package must allow anonymous pulls. Use the app's released version in the following commands.
 
 ```sh
-docker compose -f docker/compose.yml up --build
+release_version=0.1.0
+release_image="ghcr.io/coreyphillips/chicory-umbrel:$release_version"
+release_digest=$(node store/verify-image.mjs --version "$release_version")
+release_dir=$(mktemp -d)
+node store/prepare.mjs --version "$release_version" --image "$release_image" \
+  --digest "$release_digest" --store-repo coreyphillips/chicory-umbrel --out "$release_dir"
 ```
 
-After publishing a release image, verify it exists:
+The verifier fetches the public tag anonymously, checks the registry's digest against the returned bytes and requires both Linux arm64 and amd64 descriptors. The package pins that index so Umbrel selects the correct image for the machine.
 
-```sh
-docker buildx imagetools inspect ghcr.io/coreyphillips/chicory-umbrel:0.1.0
-```
+Copy `umbrel-app-store.yml` and `chicory-wallet/` from the output to the repository root and commit them together on `main`. For a separate metadata-only store, pass that public repository as `--store-repo owner/name` and commit those same two entries at its root. If the store uses another default branch, pass `--store-branch master` or its branch name. All listing links and asset URLs are derived from the store destination. The included icon is Chicory mobile's official store icon. Both gallery images are of the sample wallet.
 
-Render a release candidate into an empty output directory, using that image's
-multi-architecture index digest:
+## Install on Umbrel
 
-```sh
-node store/prepare.mjs --version 0.1.0 --image ghcr.io/coreyphillips/chicory-umbrel:0.1.0 --digest sha256:YOUR_VERIFIED_INDEX_DIGEST --out /tmp/chicory-store-release
-```
+In Umbrel's App Store, open the menu, select Community App Stores and add `https://github.com/coreyphillips/chicory-umbrel`. Open the Chicory store and install Chicory. Open Chicory from the Umbrel dashboard to use its authenticated gateway.
 
-The output has `umbrel-app-store.yml` at its root and `chicory-wallet/` beneath
-it. Add the final app icon and screenshots before publishing that directory as
-an accessible community-store repository. The generated package does not
-verify registry access; do that with `imagetools inspect` before installation.
+Umbrel routes the browser through `app_proxy` to `chicory-wallet_manager_1:3000`. The manager port stays inside Docker. Persistent wallet seeds, channel databases and pairing grants live in `${APP_DATA_DIR}/data`. The bundled Tor service stores its state in the separate `${TOR_DATA_DIR}/app-chicory-wallet-tor` directory. Tor control uses the per-app password that Umbrel derives for this installation. Port 3016 serves the dashboard, and host Lightning ports 20101 through 20130 can coexist with Beignet's 19101 through 19130 range. An identity/settings archive excludes current channel state. See [wallet recovery and verification](../docs/verification.md).
 
-The manager and Tor use dedicated container names. Lightning ports 20101 to
-20130 avoid the existing Beignet app's 19101 to 19130 range. The browser entry
-uses Umbrel's app proxy and the existing manager access restrictions.
+Run the offline renderer and index validation tests with `node --test store/prepare.test.mjs`.
+
+## Package verification
+
+The v0.1.0 candidate ran behind the [umbrelOS 1.5 app proxy](https://github.com/getumbrel/umbrel/blob/1.5.0/packages/umbreld/source/modules/apps/legacy-compat/docker-compose.app_proxy.yml) and the pinned Tor image on an isolated Docker network. The wallet root redirected anonymous requests to Umbrel login. A health route allowlisted only in the test fixture returned the running manager's response. The manager authenticated to Tor after initial startup and after restarting Tor. An incorrect control password was rejected. Replacing the manager container preserved the disposable regtest wallet's registry entry, seed contents and owner-only seed permissions. Physical umbrelOS installation and a completed Umbrel SSO login remain separate release checks.
