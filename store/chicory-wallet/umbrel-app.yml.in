@@ -26,7 +26,9 @@ gallery:
 dependencies: []
 path: ""
 releaseNotes: >-
-  A fresh installation opens directly into a wallet with a 12-word recovery
-  phrase. Settings now follows Chicory desktop, with paired phones and backups
-  under Wallet and receipt alerts under This browser. Switch wallets in
-  Settings when your host has more than one.
+  Chicory opens a running wallet faster and updates the connection indicator
+  as the Lightning primary comes online. Send and Receive fit the keypad to
+  your screen, with the amount beside the keys in short, wide windows.
+  Payment confirmation and QR actions fit on small screens, and an enlarged
+  QR stays inside the wallet pane. The sidebar now shows just the network
+  and connection indicator at the bottom.
