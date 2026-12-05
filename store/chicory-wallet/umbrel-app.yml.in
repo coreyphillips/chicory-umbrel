@@ -26,7 +26,7 @@ gallery:
 dependencies: []
 path: ""
 releaseNotes: >-
-  Switching networks opens the same recovery phrase across mainnet, testnet
-  and regtest. Choose a configured network once to open it. If Electrum is
-  unavailable, you can change its address or switch wallets while Chicory
-  retries. Paste a full Electrum address to fill its port and transport.
+  Set up Android payment notifications from Settings > Paired phones in
+  Chicory. Enable the public ntfy.sh service or choose your own HTTPS push
+  server. Then enable notifications in the paired Chicory mobile app to
+  receive alerts when it is closed. Existing phone pairings work with the update.
