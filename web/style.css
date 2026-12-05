@@ -44,7 +44,7 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid #8fa5e4; outlin
   .browser-network { font-size: 11px; color: #b9ad9e; display: flex; align-items: center; justify-content: center; gap: 8px; }
   .browser-network i { width: 6px; height: 6px; flex: 0 0 6px; border-radius: 50%; background: #f2c46b; }
   .browser-network i[data-connected="true"] { background: #9fd4a6; }
-  .browser-network > span, .browser-device-caption { display: none; }
+  .browser-network > span { display: none; }
   [data-desktop="true"] [data-testid="home-hero"] { max-width: 720px; align-self: center; width: 100%; }
 }
 @media (min-width: 1200px) {
@@ -58,7 +58,6 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid #8fa5e4; outlin
   .browser-wallet-identity { padding: 22px 12px 0; gap: 10px; }
   .browser-network { justify-content: flex-start; font-size: 12px; }
   .browser-network > span { display: inline; }
-  .browser-device-caption { display: block; font-size: 10px; color: #8c8174; padding-top: 3px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; }
@@ -135,47 +134,54 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid #8fa5e4; outlin
   .host-wallet-dialog .host-dialog-link:hover:enabled, .hosted-backups button[aria-pressed="false"]:hover:enabled { background: #241d19; color: #f3ecdf; }
 }
 
-/* Use the space in the payment column, which excludes the title bar and
-   Activity. The amount, presets and note can scroll together while the
-   keypad and primary action keep their own space. */
+/* Use the size of the payment pane, which excludes navigation and Activity.
+   The four rows stay together and the amount, presets and note can scroll. */
 [data-payment-column] { container: payment-column / size; }
-@container payment-column (min-width: 390px) and (max-height: 680px) {
-  [data-amount-form] {
-    display: grid;
+[data-payment-column] [data-amount-form] {
+  display: grid;
+  grid-template:
+    "fields" minmax(0, 1fr)
+    "keys" auto
+    "action" auto / minmax(0, 1fr);
+  gap: clamp(6px, 1.75cqh, 20px);
+}
+[data-amount-form] > [data-amount-fields] { grid-area: fields; min-height: 0; }
+[data-amount-presets] { padding-block: 8px; }
+[data-amount-fields] > div { justify-content: safe center; }
+[data-amount-form] > [data-amount-keypad] {
+  grid-area: keys;
+  width: min(100%, 24rem);
+  place-self: center;
+}
+[data-amount-form] [data-amount-keypad] > div > * { height: clamp(44px, 8cqh, 60px); }
+[data-amount-form] > [data-amount-actions] { grid-area: action; }
+
+@container payment-column (max-height: 640px) {
+  [data-amount-form] > [data-amount-fields] > div { gap: 4px; }
+  [data-amount-form] > [data-amount-actions] { min-height: 0; }
+}
+@container payment-column (max-height: 500px) {
+  [data-amount-form] > [data-amount-fields] > div { gap: 2px; }
+  [data-amount-form] [data-amount-presets] { padding-block: 0; }
+}
+/* On very short portrait windows the whole scene scrolls. Reserve room
+   to edit the fields even when the four key rows and action cannot all fit. */
+@container payment-column (width < 460px) {
+  [data-amount-form] { min-height: 350px; }
+}
+/* Keep portrait phones in one column. On a short, wider pane the amount
+   and tools sit beside the keys, as they do in Chicory desktop. */
+@container payment-column (min-width: 460px) and (max-height: 620px) {
+  [data-amount-form] [data-amount-keypad] > div > * { height: clamp(44px, 12cqh, 60px); }
+  [data-payment-column] [data-amount-form] {
     grid-template:
       "fields keys" minmax(0, 1fr)
-      "action action" auto / minmax(0, 1.1fr) minmax(0, .9fr);
-  }
-  [data-amount-form] > [data-amount-fields] {
-    grid-area: fields;
-  }
-  [data-amount-form] > [data-amount-fields] > div {
-    justify-content: safe center;
-    gap: 8px;
-  }
-  [data-amount-form] > [data-amount-keypad] {
-    grid-area: keys;
-    align-self: center;
-    height: 100%;
-    min-height: 176px;
-    max-height: 240px;
-  }
-  [data-amount-keypad] > div { flex: 1; }
-  [data-amount-keypad] > div > * { height: auto; }
-  [data-amount-form] > [data-amount-actions] { grid-area: action; }
-}
-/* On short or zoomed windows the last row of keys shares the action's
-   vertical space. Each of the four rows still has a 44px pointer target. */
-@container payment-column (min-width: 390px) and (max-height: 500px) {
-  [data-amount-form] {
-    grid-template-areas: "fields keys" "action keys";
+      "action action" auto / minmax(0, 1fr) minmax(156px, .9fr);
+    column-gap: 16px;
   }
 }
-
-/* At very high zoom, the outer scene can scroll the single-column form.
-   Give the fields a usable viewport alongside the fixed keypad and action. */
-@container payment-column (width < 390px) {
-  [data-amount-form] > [data-amount-fields] { min-height: 96px; }
+@container payment-column (min-width: 460px) and (max-height: 470px) {
+  [data-payment-column] [data-amount-form] { grid-template-areas: "fields keys" "action keys"; }
 }
 
 /* Send and Receive swap in one commit under a view transition (sceneSwap),

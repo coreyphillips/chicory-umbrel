@@ -110,6 +110,7 @@ import {
   subscribeHeld,
 } from '../stage/heldRequests';
 import type { HeldOutcome } from '../stage/heldRequests';
+import { amountControlSize } from '../scenes/receive/host';
 import { CONTROL_ROW, PRIMARY_CONTROL } from '../stage/layout';
 import { useLaunchLanding } from '../stage/panes/Launch';
 import { usePaneActive } from '../stage/panes/Pane';
@@ -1744,6 +1745,7 @@ export function SendScreen({
     : review
     ? 'review'
     : 'compose';
+  const compactReview = step === 'review' && room !== undefined && room < 480;
   let content: ReactNode;
   // What sits under a mark growing out of the hold rises in once the mark
   // has landed, a sibling's stagger apart; otherwise the step moves it.
@@ -1940,7 +1942,7 @@ export function SendScreen({
     const still = spent || expired || busy || disabled;
     content = (
       <>
-        <View style={styles.body}>
+        <View style={[styles.body, compactReview && styles.compactReviewBody]}>
           <Whisper
             label={copy.send.maxKept(review.keptSats ?? 0)}
             enabled={review.max === true}
@@ -2102,7 +2104,11 @@ export function SendScreen({
           symbol={symbol}
         >
           {canQuoteMax && currentMaximum ? (
-            <Reanimated.View entering={riseIn()} style={styles.maximum}>
+            <Reanimated.View
+              {...{ dataSet: { amountPresets: 'true' } }}
+              entering={riseIn()}
+              style={styles.maximum}
+            >
               <Chip
                 label={copy.amount.spoken(currentMaximum.amountSats)}
                 selected={maxSelected}
@@ -2138,6 +2144,7 @@ export function SendScreen({
             <Reanimated.View style={launchLanding.style}>
               <CircleControl
                 accessibilityLabel={copy.send.review}
+                size={fixedSats === null ? amountControlSize(room) : PRIMARY_CONTROL}
                 accessibilityHint={
                   disabled
                     ? copy.send.stale
@@ -2176,8 +2183,9 @@ export function SendScreen({
       <View
         style={[
           styles.screen,
-          fitted && fixedSats === null && room < 360 && styles.shortCompose,
-          fitted ? { height: Math.max(room, PINNED_MIN) } : styles.unfitted,
+          compactReview && styles.compactReviewGap,
+          fitted && fixedSats === null && room < 500 && styles.shortCompose,
+          fitted ? { height: Math.max(room, fixedSats === null ? MIN_KEYPAD_HEIGHT : PINNED_MIN) } : styles.unfitted,
         ]}
       >
         {/* The request stays in place from step to step, a well while it is
@@ -2227,7 +2235,11 @@ export function SendScreen({
           onTouchStart={result || resolved ? touched : undefined}
           onFocus={result || resolved ? touched : undefined}
           {...{ dataSet: fitted && fixedSats === null ? { amountForm: 'true' } : undefined }}
-          style={[styles.step, fitted && styles.fitted]}
+          style={[
+            fitted && fixedSats === null ? styles.amountStep : styles.step,
+            fitted && styles.fitted,
+            compactReview && styles.compactReviewGap,
+          ]}
         >
           {content}
         </Reanimated.View>
@@ -2241,13 +2253,18 @@ export function SendScreen({
  * what is entered to scroll above the way on. Past that the slot scrolls.
  */
 const PINNED_MIN = PRIMARY_CONTROL * 3;
+// Four 44px key rows plus space for the request when controls sit beside them.
+const MIN_KEYPAD_HEIGHT = 228;
 
 const styles = StyleSheet.create({
   screen: { gap: space.lg },
   // Leave room for the whole amount line above the action in a short window.
   shortCompose: { gap: space.xs },
+  compactReviewGap: { gap: space.xxs },
+  compactReviewBody: { gap: space.xs, paddingVertical: 0 },
   unfitted: { flex: 1 },
   step: { flexGrow: 1, gap: space.lg },
+  amountStep: { flexGrow: 1 },
   fitted: { flexShrink: 1, flexBasis: 0 },
   body: {
     flexGrow: 1,
@@ -2260,7 +2277,6 @@ const styles = StyleSheet.create({
   maximum: {
     flexDirection: 'row',
     justifyContent: 'center',
-    paddingVertical: space.xs,
   },
   // As tall as Receive's row, so the two controls share their pixels.
   controls: {

@@ -3,6 +3,8 @@ import { once } from 'node:events';
 import { chromium, expect } from '@playwright/test';
 import QRCode from 'qrcode';
 import { preview } from 'vite';
+import { checkPaymentLayout } from './payment-layout.ts';
+import { checkPaymentReviewLayout } from './payment-review-layout.ts';
 
 // Serve the built app on loopback. The demo gets no wallet API or external network.
 const server = await preview({ preview: { host: '127.0.0.1', port: 0 }, logLevel: 'error' });
@@ -62,6 +64,8 @@ try {
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(nav('Send')).toHaveCount(0);
     await expect(button('Review payment')).toBeVisible();
+    await checkPaymentReviewLayout(page, origin, request);
+    await checkPaymentLayout(browser, origin);
     assert.deepEqual(errors, []);
     console.log('Passed hosted balance privacy, note search, QR review, payment links and responsive layouts.');
   } finally { await browser.close(); }

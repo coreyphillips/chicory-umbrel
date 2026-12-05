@@ -19,7 +19,7 @@ import {
 import type { ScanSource } from '../../stage/scene';
 import { useScanReceiver } from '../../stage/useScanReceiver';
 import { anyPrimaryConnected, isTestNetwork } from '../home/visual';
-import { slotRoom } from '../receive/host';
+import { paymentSlotPadding, slotRoom } from '../receive/host';
 import type { Origin } from './RequestEntry';
 
 /**
@@ -128,7 +128,11 @@ export function SendScene({
           clear. */}
       <View style={styles.mini} />
       <View style={styles.fill} onLayout={measure}>
-        <SceneSlot label={copy.scene.send} offset={STATUS_ROW + MINI_STRIP}>
+        <SceneSlot
+          padding={paymentSlotPadding(slot)}
+          label={copy.scene.send}
+          offset={STATUS_ROW + MINI_STRIP}
+        >
           <View style={[styles.fill, { paddingBottom: insets.bottom }]}>
             <SendScreen
               ref={screen}

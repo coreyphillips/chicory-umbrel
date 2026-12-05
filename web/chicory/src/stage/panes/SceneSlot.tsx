@@ -61,12 +61,14 @@ export type SlotScroll = Pick<
 export function SceneSlot({
   label,
   offset = 0,
+  padding,
   refreshControl,
   scroll,
   children,
 }: PropsWithChildren<{
   label?: string;
   offset?: number;
+  padding?: { paddingTop: number; paddingBottom: number };
   refreshControl?: ReactElement<RefreshControlProps>;
   scroll?: SlotScroll;
 }>) {
@@ -92,7 +94,7 @@ export function SceneSlot({
       ) : null}
       <ScrollView
         ref={scroll?.ref}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, padding]}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         refreshControl={refreshControl}

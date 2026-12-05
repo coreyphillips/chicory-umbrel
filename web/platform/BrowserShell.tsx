@@ -78,7 +78,6 @@ export function BrowserShell({ session, phase, children }: PropsWithChildren<{
           <span className="browser-network" title={`${network}, ${connection}`} aria-label={`${network}, ${connection}`}>
             <i data-connected={connected} /><span>{network}</span>
           </span>
-          {!snapshot?.demo && <span className="browser-device-caption">On Umbrel</span>}
         </div>}
       </aside>
       <main id="wallet-workspace" className="browser-stage" tabIndex={-1}>

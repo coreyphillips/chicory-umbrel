@@ -1,5 +1,5 @@
-import React from 'react';
-import { Pressable, StyleSheet, useWindowDimensions } from 'react-native';
+import React, { useState } from 'react';
+import { Pressable, StyleSheet } from 'react-native';
 import Reanimated, {
   ReduceMotion,
   withSpring,
@@ -17,6 +17,7 @@ import { usePaneActive } from '../../stage/panes/Pane';
 import { SLOT_PADDING } from '../../stage/panes/SceneSlot';
 import { space } from '../../theme';
 import { RING_GAP } from './RequestStep';
+import { useReceiveHost } from './host';
 
 /**
  * How far the scene slot's padding sits inside the slot, so the scrim can
@@ -64,7 +65,7 @@ function grow(from: number, out: boolean): EntryExitAnimationFunction {
 }
 
 /**
- * A request's code lifted to the full width of the screen over the scrim,
+ * A request's code lifted to the available space in the wallet pane,
  * so it scans from across a table (REDESIGN.md 5, QrBloom: enlarge). A tap
  * anywhere, Android back or the escape gesture sets it down again.
  *
@@ -83,13 +84,14 @@ export function LiftedQr({
   onClose: () => void;
 }) {
   const live = usePaneActive();
-  const { width } = useWindowDimensions();
+  const { room } = useReceiveHost();
+  const [width, setWidth] = useState(0);
   const { bottom } = useSafeAreaInsets();
-  const side = width - space.xs * 2;
-  const ratio = Math.min(1, from / side);
+  const side = Math.floor(Math.min(width - space.xs * 2, (room ?? Infinity) - RING_GAP));
   const close = useFocus();
   return (
     <Reanimated.View
+      onLayout={event => setWidth(event.nativeEvent.layout.width)}
       entering={fade(1)}
       exiting={fade(0)}
       accessibilityViewIsModal
@@ -101,21 +103,23 @@ export function LiftedQr({
         accessibilityRole="button"
         accessibilityLabel={copy.receive.closeQr}
         onPress={live ? onClose : undefined}
-        style={StyleSheet.absoluteFill}
+        style={styles.close}
       />
-      <Reanimated.View
-        pointerEvents="none"
-        entering={grow(ratio, false)}
-        exiting={grow(ratio, true)}
-        style={styles.card}
-      >
-        <QrBloom
-          value={value}
-          size={side}
-          state="shown"
-          accessibilityLabel={copy.receive.qr}
-        />
-      </Reanimated.View>
+      {side > 0 && (
+        <Reanimated.View
+          pointerEvents="none"
+          entering={grow(Math.min(1, from / side), false)}
+          exiting={grow(Math.min(1, from / side), true)}
+          style={styles.card}
+        >
+          <QrBloom
+            value={value}
+            size={side}
+            state="shown"
+            accessibilityLabel={copy.receive.qr}
+          />
+        </Reanimated.View>
+      )}
     </Reanimated.View>
   );
 }
@@ -126,6 +130,9 @@ const styles = StyleSheet.create({
     backgroundColor: palette.scrim,
     alignItems: 'center',
   },
+  // The SVG modules also receive browser pointer events. Keep the full-card
+  // dismissal target above them so tapping the enlarged code closes it.
+  close: { ...StyleSheet.absoluteFill, zIndex: 1 },
   // Level with the card in the frame, so it grows out of that card's top.
   card: { marginTop: -BLEED.top + RING_GAP, transformOrigin: 'top' },
 });

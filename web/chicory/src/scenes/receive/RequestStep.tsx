@@ -136,6 +136,7 @@ export function RequestStep({
 }) {
   const test = useTestNetwork();
   const { room } = useReceiveHost();
+  const compact = room !== undefined && room < 540;
   const side = frameSide(qr);
   // The frame listens once the code has bloomed in, and for as long as the
   // code shown can be paid and is not lifted away from it.
@@ -155,9 +156,15 @@ export function RequestStep({
       ? `${copy.receive.reused} ${copy.receive.reusedShare}`
       : null;
   return (
-    <View style={[styles.request, room !== undefined && { minHeight: room }]}>
-      <View style={styles.body}>
-        <View style={styles.stage}>
+    <View
+      style={[
+        styles.request,
+        compact && styles.compactGap,
+        room !== undefined && { minHeight: room },
+      ]}
+    >
+      <View style={[styles.body, compact && styles.compactGap]}>
+        <View style={[styles.stage, compact && styles.compactGap]}>
           {/* Under the code, so the card lands on the mark and hands over. The
             keys keep the code the same code as the receipt arrives before
             it, so it implodes rather than mounting again. */}
@@ -244,17 +251,21 @@ export function RequestStep({
               face={face}
               minutesLeft={minutesLeft}
               symbol={symbol}
+              inlineWarnings={compact}
               focus={status ? undefined : focus}
             />
           )}
         </View>
-        {receipt || !request.warnings.length ? null : (
+        {compact || receipt || !request.warnings.length ? null : (
           <Reanimated.View key="pips" exiting={fadeOut()}>
             <WarningPips warnings={request.warnings} />
           </Reanimated.View>
         )}
       </View>
-      <Reanimated.View entering={stagger(2)} style={styles.controls}>
+      <Reanimated.View
+        entering={stagger(2)}
+        style={[styles.controls, compact && styles.compactControls]}
+      >
         <View style={styles.side} />
         <View style={styles.buttons}>
           {receipt ? (
@@ -381,12 +392,14 @@ function About({
   face,
   minutesLeft,
   symbol,
+  inlineWarnings,
   focus,
 }: {
   request: ReceiveRequest;
   face: RequestFace;
   minutesLeft: number;
   symbol: boolean;
+  inlineWarnings: boolean;
   focus?: Focus;
 }) {
   const { bloom } = useBloom();
@@ -435,30 +448,37 @@ function About({
       ) : null}
       {/* A place a finger can hold to hear how it can be paid whispered,
           48pt as every target is, and text rather than a control. */}
-      <Whisper label={[how, left].filter(Boolean).join('. ')}>
-        <View
-          accessible
-          accessibilityRole="text"
-          accessibilityLabel={how}
-          accessibilityValue={left ? { text: left } : undefined}
-          style={styles.rails}
-        >
-          {rails.map(rail => (
-            <Glyph key={rail} name={rail} size={18} color={palette.steam} />
-          ))}
-          {request.offlineReceive && !face.expired ? (
-            <Rock>
-              <Glyph name="moon" size={18} color={bloom} />
-            </Rock>
-          ) : null}
-        </View>
-      </Whisper>
+      <View style={styles.indicators}>
+        <Whisper label={[how, left].filter(Boolean).join('. ')}>
+          <View
+            accessible
+            accessibilityRole="text"
+            accessibilityLabel={how}
+            accessibilityValue={left ? { text: left } : undefined}
+            style={styles.rails}
+          >
+            {rails.map(rail => (
+              <Glyph key={rail} name={rail} size={18} color={palette.steam} />
+            ))}
+            {request.offlineReceive && !face.expired ? (
+              <Rock>
+                <Glyph name="moon" size={18} color={bloom} />
+              </Rock>
+            ) : null}
+          </View>
+        </Whisper>
+        {inlineWarnings && request.warnings.length > 0 && (
+          <WarningPips warnings={request.warnings} />
+        )}
+      </View>
     </Reanimated.View>
   );
 }
 
 const styles = StyleSheet.create({
   request: { gap: space.lg },
+  compactGap: { gap: space.xs },
+  compactControls: { minHeight: 0 },
   body: { flexGrow: 1, alignItems: 'center', gap: space.lg },
   stage: { alignItems: 'center', alignSelf: 'stretch', gap: space.md },
   over: { position: 'absolute', top: 0, alignSelf: 'center' },
@@ -486,6 +506,12 @@ const styles = StyleSheet.create({
     minWidth: TARGET,
     minHeight: TARGET,
     paddingHorizontal: space.xs,
+  },
+  indicators: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   // The whole badge answers a long press, not only its glyph.
   whole: {
