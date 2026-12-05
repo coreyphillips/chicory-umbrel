@@ -33,10 +33,12 @@ export function HostedBackups({ onRestored }: { onRestored?: () => void } = {}) 
   const [passphrase, setPassphrase] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [file, setFile] = useState<File | null>(null);
-  const [preview, setPreview] = useState<Preview | null>(null);
+  const [preview, setPreview] = useState<(Preview & { archive: string }) | null>(null);
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const active = useRef(false);
+  const mounted = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
     if (open) dialog.current?.showModal();
   }, [open]);
@@ -53,7 +55,13 @@ export function HostedBackups({ onRestored }: { onRestored?: () => void } = {}) 
     try {
       if (mode === 'export') {
         const response = await post('export', { passphrase });
-        const url = URL.createObjectURL(await response.blob());
+        const file = await response.blob();
+        if (!response.headers.get('content-type')?.startsWith('application/octet-stream') ||
+            await file.slice(0, 14).text() !== 'BEIGNET-BACKUP') {
+          throw new Error('The host returned an unreadable archive. Reopen Chicory and export the backup again.');
+        }
+        if (!mounted.current) return;
+        const url = URL.createObjectURL(file);
         const link = document.createElement('a');
         link.href = url;
         link.download = response.headers.get('Content-Disposition')?.match(/filename="([\w.-]+)"/)?.[1] || 'chicory-identity-settings.beignet';
@@ -61,14 +69,16 @@ export function HostedBackups({ onRestored }: { onRestored?: () => void } = {}) 
         setTimeout(() => URL.revokeObjectURL(url), 10000);
         setPassphrase(''); setConfirmation(''); setNotice('The encrypted backup is ready in your downloads.');
       } else if (file) {
-        const archive = await readArchive(file);
         if (preview) {
-          const result: Restored = (await (await post('restore', { passphrase, archive })).json()).result;
+          const result: Restored = (await (await post('restore', { passphrase, archive: preview.archive })).json()).result;
+          if (!mounted.current) return;
           clear(); setNotice(`Restored ${result.restored.length} stopped wallet(s).${result.settings ? ' Host settings were restored.' : ''}`);
           onRestored?.();
         } else {
+          const archive = await readArchive(file);
+          if (!mounted.current) return;
           const result: Preview = (await (await post('inspect', { passphrase, archive })).json()).result;
-          setPreview(result);
+          if (mounted.current) setPreview({ ...result, archive });
         }
       }
     } catch (error) {

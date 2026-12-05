@@ -83,3 +83,18 @@ test('damaged ciphertext and a missing key preserve the original notes on disk',
   assert.throws(open, { statusCode: 503 });
   assert.equal(fs.readFileSync(file, 'utf8'), original);
 });
+
+test('a browser without Fetch Metadata still compares the scheme of an owner request', async t => {
+  const { manager } = fixture(t);
+  const app = express();
+  mountPaymentNotes(app, manager, createAccessGuard({ allowTrustAll: false }).strict);
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const host = '127.0.0.1:' + server.address().port;
+  const url = 'http://' + host + '/wallets/daily/payment-notes/regtest';
+  for (const [scheme, status] of [['http', 200], ['https', 403]]) {
+    const result = await fetch(url, { headers: { Origin: scheme + '://' + host, 'X-Chicory-Notes': '1' } });
+    assert.equal(result.status, status);
+  }
+});

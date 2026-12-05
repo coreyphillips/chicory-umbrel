@@ -36,9 +36,19 @@ function openPaymentNotes(manager, id, network) {
     }
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
     const key = crypto.randomBytes(32);
-    const fd = fs.openSync(keyFile, 'wx', 0o600);
-    try { fs.writeFileSync(fd, key); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-    return key;
+    const temporary = path.join(directory, '.key-' + crypto.randomUUID());
+    const fd = fs.openSync(temporary, 'wx', 0o600);
+    try {
+      try { fs.writeFileSync(fd, key); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+      // Link a complete key into place without replacing an existing key.
+      // A failed first write can then be retried without losing any notes.
+      try { fs.linkSync(temporary, keyFile); }
+      catch (error) {
+        if (error.code !== 'EEXIST') throw error;
+        return fs.readFileSync(keyFile);
+      }
+      return key;
+    } finally { fs.rmSync(temporary, { force: true }); }
   }
   let packet;
   try { packet = fs.readFileSync(file, 'utf8'); }

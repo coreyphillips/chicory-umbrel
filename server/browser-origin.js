@@ -6,7 +6,10 @@ function browserOrigin(header, message) {
     const source = req.get('origin');
     let sameOrigin = !source;
     if (source) {
-      try { sameOrigin = new URL(source).host === req.get('host'); }
+      try {
+        const origin = new URL(source);
+        sameOrigin = origin.origin === source && origin.host === req.get('host') && origin.protocol === req.protocol + ':';
+      }
       catch { sameOrigin = false; }
     }
     // app_proxy can rewrite Host. Sec-Fetch-Site is browser-controlled and
