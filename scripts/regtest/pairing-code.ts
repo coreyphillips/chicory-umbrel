@@ -70,7 +70,15 @@ export async function checkPairingCode(page: Page) {
     await page.clock.fastForward(Math.max(0, issued.result.expires - Date.now()) + 500);
     await expect(code).toHaveCount(0);
     await expect(dialog.getByRole('textbox', { name: 'Pairing code' })).toHaveCount(0);
-    await expect(dialog.getByRole('button', { name: 'Pair a phone' })).toBeVisible();
+    await expect(dialog.getByText('Pairing code expired.', { exact: true })).toBeVisible();
+    // The manager still uses real time. Align the test browser before issuing the replacement.
+    await page.clock.setSystemTime(new Date());
+    const replacement = page.waitForResponse(reply =>
+      reply.request().method() === 'POST' && new URL(reply.url()).pathname.endsWith('/phones/invite'));
+    await dialog.getByRole('button', { name: 'Create a new code' }).click();
+    const renewed = await (await replacement).json();
+    assert.ok(renewed.ok && renewed.result.uri !== issued.result.uri);
+    await expect(code).toBeVisible();
   } finally {
     await clipboard.evaluate(clipboard => clipboard.restore());
     await clipboard.dispose();

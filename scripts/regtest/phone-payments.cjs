@@ -146,7 +146,7 @@ async function run() {
       .getByRole('button', { name: 'Revoke access' })).toBeVisible();
     assert.equal(rpc({ op: 'status' }).permissions.spend, spend);
     await page.close();
-    return { rpc, wallet: (action, ...args) => rpc({ op: 'wallet', action, args }) };
+    return { label, rpc, wallet: (action, ...args) => rpc({ op: 'wallet', action, args }) };
   }
   try {
     if (process.env.REGTEST_DISTRIBUTOR_CONTAINER) await checkAmountFormat();
@@ -222,10 +222,31 @@ async function run() {
     const receipts = payee.wallet('snapshot').activity.filter(a => a.paymentHash === request.paymentHash && a.kind === 'received');
     assert.equal(receipts.length, 1);
     assert.equal(receipts[0].amountSats, 1000);
-    for (const phone of [payer, payee]) {
-      assert.deepEqual(phone.rpc({ op: 'forget' }), { revoked: true });
-      assert.throws(() => phone.wallet('snapshot'), { code: 'DEVICE_NOT_PAIRED' });
+    const owner = await openPairedPhones(receiverId, 375);
+    const dialog = owner.getByRole('dialog', { name: 'Paired phones' });
+    const device = dialog.locator('section').filter({ has: owner.getByRole('heading', { name: payee.label, exact: true }) });
+    const revoke = device.getByRole('button', { name: 'Revoke access', exact: true });
+    for (const cancel of ['button', 'keyboard']) {
+      await revoke.click();
+      const keep = device.getByRole('button', { name: 'Keep paired' });
+      await expect(keep).toBeFocused();
+      await expect(device.getByText('Revoke access for ' + payee.label + '?', { exact: true })).toBeVisible();
+      if (cancel === 'button') await keep.click();
+      else await owner.keyboard.press('Escape');
+      await expect(revoke).toBeFocused();
+      assert.equal(payee.rpc({ op: 'status' }).state, 'approved');
     }
+    await revoke.click();
+    await device.getByRole('button', { name: 'Revoke phone' }).click();
+    await expect(device).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'Pair a phone' })).toBeFocused();
+    assert.throws(() => payee.wallet('snapshot'), { code: 'DEVICE_NOT_PAIRED' });
+    await owner.close();
+
+    // The spending phone belongs to a different wallet. Its grant still works.
+    assert.equal(payer.rpc({ op: 'status' }).state, 'approved');
+    assert.deepEqual(payer.rpc({ op: 'forget' }), { revoked: true });
+    assert.throws(() => payer.wallet('snapshot'), { code: 'DEVICE_NOT_PAIRED' });
     console.log('PASS browser QR scan, owner approval, restricted spending, 1000-sat iroh Lightning payment, receipt after reconnect and revocation');
   } finally { await browser.close(); }
 }
