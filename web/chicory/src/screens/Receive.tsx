@@ -200,6 +200,7 @@ export function ReceiveScreen({
         if (draft) {
           setAmount(String(draft.amountSats));
           setDescription(draft.description);
+          if (draft.description) setNoteOpen(true);
           setOffline(true);
         }
         setDraftReady(true);
