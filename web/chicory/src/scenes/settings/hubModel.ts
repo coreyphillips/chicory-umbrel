@@ -30,10 +30,12 @@ export { answering };
 /** The rows of the hub: each is a setting, a way to look, or a way out. */
 export type HubRow =
   | 'recovery'
+  | 'backups'
+  | 'phones'
+  | 'switchWallet'
+  | 'receipts'
   | 'primary'
   | 'network'
-  | 'applock'
-  | 'haptics'
   | 'autopay'
   | 'empty'
   | 'leave'
@@ -75,6 +77,9 @@ export interface HubEntry {
 
 /** What decides the page's items: whatever may or may not be drawn. */
 export interface HubShape {
+  /** Management controls for the selected Umbrel wallet. */
+  hosted?: boolean;
+  multipleWallets?: boolean;
   /** The recovery phrase is still to be saved, so it leads the page. */
   lead: boolean;
   /** The engine can empty the wallet to an address. */
@@ -102,11 +107,15 @@ export const HUB_LANDS =
 export function rowsOf(group: HubGroup, shape: HubShape): HubRow[] {
   switch (group) {
     case 'wallet':
-      return shape.lead
-        ? ['primary', 'network']
-        : ['recovery', 'primary', 'network'];
+      return [
+        ...(shape.lead ? [] : (['recovery'] as const)),
+        ...(shape.multipleWallets ? (['switchWallet'] as const) : []),
+        ...(shape.hosted ? (['backups'] as const) : []),
+        'primary', 'network',
+        ...(shape.hosted ? (['phones'] as const) : []),
+      ];
     case 'phone':
-      return ['applock', 'haptics', 'autopay'];
+      return shape.hosted ? ['receipts', 'autopay'] : ['autopay'];
     case 'funds':
       return [
         ...(shape.drain ? (['empty'] as const) : []),

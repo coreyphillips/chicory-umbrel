@@ -1,5 +1,8 @@
+import type { ReactNode } from 'react';
 import React, { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
+import { Glyph } from '../chicory/src/design/glyphs';
+import { palette } from '../chicory/src/design/palette';
 
 type Device = { deviceId: string; label: string; spend?: boolean };
 type Claim = Device & { code: string; expires: number };
@@ -16,7 +19,10 @@ async function admin<T>(walletId: string, path = '', method = 'GET', body: objec
   return packet.result;
 }
 
-export function PairedPhones({ walletId, name, network }: { walletId: string; name: string; network: string }) {
+export function PairedPhones({ walletId, name, network, children }: {
+  walletId: string; name: string; network: string;
+  children: (open: () => void) => ReactNode;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
   const [phones, setPhones] = useState<Phones>({ pending: [], devices: [] });
@@ -67,22 +73,27 @@ export function PairedPhones({ walletId, name, network }: { walletId: string; na
     }
   }
   function close() {
+    dialog.current?.close();
     sequence.current++;
     setBusy(false); setInvite(null); setSpend(''); setError(''); setOpen(false);
   }
   async function showCode() {
     const version = sequence.current;
     const { uri, expires } = await admin<{ uri: string; expires: number }>(walletId, '/invite', 'POST');
-    const image = await QRCode.toDataURL(uri, { scale: 6, margin: 4, errorCorrectionLevel: 'M' });
+    const image = await QRCode.toDataURL(uri, {
+      scale: 6, margin: 4, errorCorrectionLevel: 'M', color: { dark: palette.ink, light: palette.cream },
+    });
     if (mounted.current && version === sequence.current) { setInvite({ image, expires }); setSpend(''); }
   }
-  return <div className="paired-phones">
-    <button type="button" className="paired-phones-open" onClick={() => setOpen(true)}>Paired phones</button>
-    {open && <dialog ref={dialog} onCancel={close} aria-labelledby="paired-phones-title">
-      <header><h2 id="paired-phones-title">Paired phones</h2><button type="button" onClick={close}>Close</button></header>
-      <p>{name} · {network}</p>
+  return <>
+    {children(() => setOpen(true))}
+    {open && <dialog className="host-wallet-dialog" ref={dialog} onCancel={event => { event.preventDefault(); close(); }} aria-labelledby="paired-phones-title">
+      <header><h2 id="paired-phones-title">Paired phones</h2>
+        <button type="button" className="host-dialog-close" aria-label="Close" onClick={close}><Glyph name="close" size={20} /></button>
+      </header>
+      <p className="host-wallet-caption">{name} · {network}</p>
       {invite && <section>
-        <img width={250} height={250} src={invite.image} alt="Scan this invitation in Chicory on your phone" />
+        <div className="paired-phone-qr"><img width={250} height={250} src={invite.image} alt="Scan this invitation in Chicory on your phone" /></div>
         <p>Scan with Chicory on your phone. This code expires at {new Date(invite.expires).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.</p>
       </section>}
       {phones.pending.map(phone => <section key={phone.deviceId}>
@@ -90,21 +101,21 @@ export function PairedPhones({ walletId, name, network }: { walletId: string; na
         <p>Compare this code with the one displayed on your phone.</p>
         <strong className="paired-phones-code">{phone.code}</strong>
         <label><input type="checkbox" checked={spend === phone.code} onChange={e => setSpend(e.target.checked ? phone.code : '')} /> Allow this phone to send payments</label>
-        <button type="button" disabled={busy} onClick={() => void change(async () => {
+        <button type="button" className="host-dialog-primary" disabled={busy} onClick={() => void change(async () => {
           await admin(walletId, '/approve', 'POST', { deviceId: phone.deviceId, code: phone.code, spend: spend === phone.code });
           setInvite(null); setSpend('');
-        })}>Codes match, approve phone</button>{' '}
-        <button type="button" disabled={busy} onClick={() => void change(async () => { await admin(walletId, '/' + phone.deviceId, 'DELETE'); })}>Decline</button>
+        })}>Codes match, approve phone</button>
+        <button type="button" className="host-dialog-link" disabled={busy} onClick={() => void change(async () => { await admin(walletId, '/' + phone.deviceId, 'DELETE'); })}>Decline</button>
       </section>)}
-      {!invite && !phones.pending.length && <button type="button" disabled={busy} onClick={() => void change(showCode)}>
+      {!invite && !phones.pending.length && <button type="button" className="host-dialog-primary" disabled={busy} onClick={() => void change(showCode)}>
         {busy ? 'Please wait…' : 'Pair a phone'}
       </button>}
       {phones.devices.map(phone => <section key={phone.deviceId}>
         <h3>{phone.label}</h3>
         <p>{phone.spend ? 'Can view, receive and send payments' : 'Can view and receive payments'}</p>
-        <button type="button" disabled={busy} onClick={() => void change(async () => { await admin(walletId, '/' + phone.deviceId, 'DELETE'); })}>Revoke access</button>
+        <button type="button" className="host-dialog-danger" disabled={busy} onClick={() => void change(async () => { await admin(walletId, '/' + phone.deviceId, 'DELETE'); })}>Revoke access</button>
       </section>)}
       {error && <p role="alert">{error}</p>}
     </dialog>}
-  </div>;
+  </>;
 }

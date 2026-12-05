@@ -1,6 +1,7 @@
 import React, {
   memo,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -17,6 +18,9 @@ import Reanimated, {
 } from 'react-native-reanimated';
 import { validatePrimaryUri } from '@beignet/wallet-core';
 import type { Network, WalletSnapshot } from '@beignet/wallet-core';
+import { HostedBackups } from '../../../platform/HostedBackups';
+import { HostedSettings } from '../../../platform/HostedSettings';
+import { PairedPhones } from '../../../platform/PairedPhones';
 import { RecoveryPhraseBody } from '../components/RecoveryPhrase';
 import type { PhraseLanding } from '../components/RecoveryPhrase';
 import { announce } from '../design/announce';
@@ -35,7 +39,6 @@ import {
 } from '../motion/presets';
 import { durations, springs } from '../motion/tokens';
 import { useMotionPrefs } from '../motion/useMotionPrefs';
-import { unlockGlyph } from '../scenes/phases/visual';
 import { EmptyWallet } from '../scenes/settings/EmptyWallet';
 import { PrimariesPanel } from '../scenes/settings/PrimariesPanel';
 import {
@@ -46,7 +49,6 @@ import { DiagnosticsPanel } from '../scenes/settings/Diagnostics';
 import { useFieldScan } from '../scenes/settings/fieldScan';
 import {
   AutoPayGlyph,
-  HapticsGlyph,
   ShackleGlyph,
   useShackle,
 } from '../scenes/settings/glyphMotion';
@@ -62,9 +64,7 @@ import {
   GroupHeader,
   HubItem,
   LeadTitle,
-  NoteLine,
   ROW_GLYPH,
-  ROW_HEIGHT,
   RowContent,
   ToggleLine,
   ToggleRow,
@@ -98,7 +98,6 @@ import {
   Action,
   Chevron,
   CopyLine,
-  DrawnGlyph,
   Field,
   HaloRing,
   Line,
@@ -116,7 +115,6 @@ import {
 } from '../scenes/settings/ui';
 import { duringSystemPrompt } from '../stage/systemPrompt';
 import { usePaneActive } from '../stage/panes/Pane';
-import { useHapticsPreference } from '../services/hapticsPreference';
 import {
   setAutoPayPreference,
   useAutoPay,
@@ -127,14 +125,7 @@ import type { NetworkProfile } from '../services/networks';
 import { NetworkSettings } from './NetworkSettings';
 import { useSettingsOutcome } from '../services/settingsOutcome';
 import type { SettingsOutcome } from '../services/settingsOutcome';
-import {
-  BIOMETRY_NAMES,
-  isLockEnabled,
-  requireUnlock,
-  setLockEnabled,
-  supportedBiometry,
-} from '../services/lock';
-import type { BiometryKind } from '../services/lock';
+import { requireUnlock } from '../services/lock';
 import { APP_VERSION } from '../version';
 import { space, type } from '../theme';
 import type { Unit } from '../theme';
@@ -482,137 +473,33 @@ function PrimaryPanel({
   );
 }
 
-/**
- * The app lock, when this device can offer one: a switch whose glyph is the
- * way this phone proves its owner, as the lock screen draws it
- * (`unlockGlyph`). Turning it on asks for the biometric at once
- * (`setLockEnabled`), and that prompt is one the app raised
- * (`duringSystemPrompt`), so Settings stays in view behind it rather than
- * going under the privacy cover; once it confirms, the glyph draws itself
- * in again and its disc fills. Turning it off asks for nothing.
- *
- * It draws nothing in its row until the phone has said what it offers, so
- * a phone with Face ID never flashes the line for a phone with none.
- */
-const AppLockRow = memo(function AppLockLine({
-  edge,
-  step,
-}: {
-  edge: HubEdge;
-  step: number;
+function HostedRow({ id, wallet, edge, step }: {
+  id: 'phones' | 'backups' | 'receipts';
+  wallet: WalletSnapshot['wallet'];
+  edge: HubEdge; step: number;
 }) {
+  const host = useContext(HostedSettings);
   const { accent } = useAccent();
   const size = useGlyphSize(ROW_GLYPH);
-  // Not yet answered, then the phone's biometry, or null for none at all.
-  const [kind, setKind] = useState<BiometryKind | null | undefined>();
-  const [enabled, setEnabled] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  // Counts each time the lock turns on, so the glyph draws itself again.
-  const [drawn, setDrawn] = useState(0);
-  useEffect(() => {
-    let active = true;
-    Promise.all([supportedBiometry(), isLockEnabled()])
-      .then(([supported, on]) => {
-        if (!active) return;
-        setKind(supported);
-        setEnabled(on);
-      })
-      .catch(() => {
-        if (active) setKind(null);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-  let line: ReactNode = <View style={styles.waiting} />;
-  if (kind === null) {
-    line = <NoteLine glyph="lock">{words.phone.noLock}</NoteLine>;
-  } else if (kind) {
-    const name = BIOMETRY_NAMES[kind];
-    const glyph = unlockGlyph(kind);
-    line = (
-      <ToggleLine
-        glyph={
-          drawn > 0 ? (
-            <DrawnGlyph key={drawn} name={glyph} size={size} color={accent} />
-          ) : (
-            <Glyph name={glyph} size={size} color={accent} />
-          )
-        }
-        label={words.phone.require(name)}
-        accessibilityLabel={words.phone.requireLabel(name)}
-        value={enabled}
-        disabled={busy}
-        error={error}
-        onValueChange={async next => {
-          setBusy(true);
-          setError('');
-          try {
-            await (next
-              ? duringSystemPrompt(() => setLockEnabled(true))
-              : setLockEnabled(false));
-            setEnabled(next);
-            if (next) setDrawn(count => count + 1);
-          } catch (e) {
-            setError(e instanceof Error ? e.message : words.phone.lockFailed);
-          } finally {
-            setBusy(false);
-          }
-        }}
-      />
-    );
+  if (!host?.receipts) return null;
+  switch (id) {
+    case 'phones':
+      return <PairedPhones walletId={wallet.id} name={wallet.name} network={wallet.network}>
+        {open => <ActionRow edge={edge} step={step} label="Paired phones"
+          glyph={<Glyph name="scan" size={size} color={accent} />} onPress={open} />}
+      </PairedPhones>;
+    case 'backups':
+      return <HostedBackups onRestored={host.onRestored}>
+        {open => <ActionRow edge={edge} step={step} label="Wallet backups"
+          glyph={<Glyph name="restore" size={size} color={accent} />} onPress={open} />}
+      </HostedBackups>;
+    case 'receipts':
+      return <ToggleRow edge={edge} step={step} label="Receipt alerts"
+        accessibilityLabel="Show receipt alerts while this wallet is open"
+        glyph={<Glyph name="receive" size={size} color={accent} />}
+        value={host.receipts.enabled} onValueChange={host.receipts.setEnabled} />;
   }
-  return (
-    <HubItem edge={edge} step={step}>
-      {line}
-    </HubItem>
-  );
-});
-
-/**
- * Settings > Haptics (REDESIGN.md rule 7), the only thing that silences
- * them. Reading it here also applies it, until the app does so at launch.
- * Its phone buzzes as they come back on, as the phone itself does.
- */
-const HapticsRow = memo(function HapticsLine({
-  edge,
-  step,
-}: {
-  edge: HubEdge;
-  step: number;
-}) {
-  const { on, set } = useHapticsPreference();
-  const { accent } = useAccent();
-  const size = useGlyphSize(ROW_GLYPH);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  return (
-    <ToggleRow
-      edge={edge}
-      step={step}
-      glyph={<HapticsGlyph on={on} size={size} color={accent} />}
-      label={words.phone.haptics}
-      accessibilityLabel={words.phone.haptics}
-      value={on}
-      disabled={busy}
-      error={error}
-      onValueChange={async next => {
-        setBusy(true);
-        setError('');
-        try {
-          await set(next);
-          // Turning them back on is felt at once, so it is known to work.
-          if (next) haptics.tick();
-        } catch (e) {
-          setError(e instanceof Error ? e.message : words.phone.hapticsFailed);
-        } finally {
-          setBusy(false);
-        }
-      }}
-    />
-  );
-});
+}
 
 /**
  * Settings > Auto-pay (REDESIGN.md rule 5): a switch, off until it is
@@ -1348,9 +1235,12 @@ export function SettingsScreen({
 
   const lead = backupPending && !!onBackupSaved;
   const erasable = !!onErase;
+  const host = useContext(HostedSettings);
+  const hosted = !!host?.receipts;
+  const multipleWallets = hosted && host.wallets.length > 1;
   const items = useMemo(
-    () => hubItems({ lead, drain: drainAvailable, erase: erasable }),
-    [lead, drainAvailable, erasable],
+    () => hubItems({ lead, drain: drainAvailable, erase: erasable, hosted, multipleWallets }),
+    [lead, drainAvailable, erasable, hosted, multipleWallets],
   );
   const live = answering({ snapshot, connecting, stale });
   const bloom = cardBloom({
@@ -1376,6 +1266,23 @@ export function SettingsScreen({
   const drawRow = (item: HubEntry): ReactNode => {
     const at = { edge: item.edge, step: item.step };
     switch (item.row) {
+      case 'switchWallet':
+        return host && (
+          <DisclosureRow key="switchWallet" id="switchWallet" {...at} glyph="wallet" label="Switch wallet"
+            value={snapshot.wallet.name} open={open === 'switchWallet'} onToggle={toggle}>
+            {open === 'switchWallet' && host.wallets.filter(wallet => wallet.id !== snapshot.wallet.id).map(wallet => {
+              const duplicate = host.wallets.some(other => other.id !== wallet.id &&
+                other.name === wallet.name && other.network === wallet.network);
+              const label = [wallet.name, wallet.network, ...(duplicate ? [wallet.id.slice(0, 6)] : [])].join(' · ');
+              return <Row key={wallet.id} label={label} onPress={() => host.selectWallet(wallet)} />;
+            })}
+          </DisclosureRow>
+        );
+      case 'phones':
+      case 'backups':
+      case 'receipts':
+        return <HostedRow key={item.row + snapshot.wallet.network + snapshot.wallet.id}
+          id={item.row} wallet={snapshot.wallet} {...at} />;
       case 'recovery':
         return (
           <RecoveryItem
@@ -1463,10 +1370,6 @@ export function SettingsScreen({
             ) : null}
           </DisclosureRow>
         );
-      case 'applock':
-        return <AppLockRow key="applock" {...at} />;
-      case 'haptics':
-        return <HapticsRow key="haptics" {...at} />;
       case 'autopay':
         return (
           <AutoPayRow
@@ -1626,7 +1529,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   // A row that waits for the phone to say what it offers keeps its place.
-  waiting: { minHeight: ROW_HEIGHT },
   aboutFrame: { marginTop: space.lg },
   // One line while both fit, centred; past that each takes a line.
   about: {

@@ -831,7 +831,7 @@ export function Toggle({
       </Text>
       <View onLayout={onShown} style={styles.switchBox}>
         <Switch
-          accessibilityRole="switch"
+          {...(Platform.OS === 'web' ? { activeThumbColor: palette.cream } : { accessibilityRole: 'switch' as const })}
           accessibilityLabel={accessibilityLabel}
           value={value}
           disabled={disabled || !live}

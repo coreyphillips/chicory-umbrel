@@ -158,9 +158,15 @@ function beignetSpawn() {
 	return { cmd: 'beignet', args: ['start'] };
 }
 
+function generateWalletMnemonic(wordCount = 12) {
+	return bip39.generateMnemonic(Number(wordCount) === 12 ? 128 : 256);
+}
+
 class WalletManager {
 	constructor() {
 		this.registry = new Registry(path.join(config.dataDir, 'registry.json'));
+		this.firstOpenInFlight = null;
+		this.explicitWalletProbes = new Set();
 		this.settings = new Settings(path.join(config.dataDir, 'settings.json'), {
 			defaultNetwork: config.defaultNetwork,
 			defaultElectrum: config.defaultElectrum.host ? { ...config.defaultElectrum } : null
@@ -998,6 +1004,56 @@ class WalletManager {
 		return result;
 	}
 
+	firstWalletBackupPendingId() {
+		return this.registry.list().find((rec) => rec.firstOpenBackupPending === true && !rec.restoreHold)?.id || null;
+	}
+
+	acknowledgeFirstWalletBackup(id) {
+		const rec = this.registry.get(id);
+		if (!rec) throw httpError(404, 'NOT_FOUND', 'Wallet not found');
+		if (rec.firstOpenBackupPending === true) this.registry.upsertPersisted({ ...rec, firstOpenBackupPending: false });
+	}
+
+	_isFreshForFirstWallet() {
+		const unavailable = () => httpError(409, 'FIRST_WALLET_UNAVAILABLE',
+			'Existing wallet data could not be verified. Check the wallet registry before creating a wallet.');
+		if (this.registry.loadError || this.settings.loadError) throw unavailable();
+		if (this.registry.list().length) return false;
+		const dir = path.dirname(this.registry.file);
+		const entries = (directory) => {
+			try {
+				return fs.readdirSync(directory);
+			} catch (err) {
+				if (err.code === 'ENOENT') return [];
+				throw unavailable();
+			}
+		};
+		const registry = path.basename(this.registry.file);
+		const files = entries(dir);
+		// The manager only writes the registry on mutation. An empty saved
+		// registry is a previously used box whose last wallet was removed.
+		if (files.includes(registry)) return false;
+		if (entries(path.join(dir, 'wallets')).length || files.some((name) => name.startsWith(registry + '.'))) {
+			throw unavailable();
+		}
+		return true;
+	}
+
+	async ensureFirstWallet({ network, electrum, primaryUri } = {}) {
+		if (!this.firstOpenInFlight && this._isFreshForFirstWallet()) {
+			// Only the first owner request chooses the profile. While its
+			// Electrum check or daemon start runs, other opens join it.
+			this.firstOpenInFlight = this._provision({
+				name: 'My wallet', network, electrum, mnemonic: generateWalletMnemonic(),
+				recoveryMode: 'peer-storage', tor: typeof primaryUri === 'string' && primaryUri.includes('.onion:'),
+				lfbw: { enabled: true, primaryUri, trusted: true, initialChannelSats: 0 }
+			}, true).finally(() => { this.firstOpenInFlight = null; });
+		}
+		if (this.firstOpenInFlight) await this.firstOpenInFlight;
+		const walletId = this.firstWalletBackupPendingId();
+		return { walletId, backupPending: walletId !== null };
+	}
+
 	async createWallet({
 		name,
 		network,
@@ -1032,8 +1088,7 @@ class WalletManager {
 			});
 			return { record: created.record, seedFrom: source.from };
 		}
-		const strength = Number(wordCount) === 12 ? 128 : 256;
-		const mnemonic = bip39.generateMnemonic(strength);
+		const mnemonic = generateWalletMnemonic(wordCount);
 		return this._provision({
 			name,
 			network,
@@ -1186,11 +1241,23 @@ class WalletManager {
 		guardianServe,
 		lfbw: lfbwInput,
 		ffor: fforInput
-	}) {
+	}, firstOpen = false) {
 		const net = this._validateNetwork(network);
 		const resolvedElectrum = this._resolveElectrum(electrum);
 		// Before a port is taken: a refused server leaves nothing behind.
-		await this._refuseWrongChain(resolvedElectrum, net, { allow: allowChainMismatch });
+		const probe = this._refuseWrongChain(resolvedElectrum, net, { allow: allowChainMismatch });
+		if (!firstOpen) this.explicitWalletProbes.add(probe);
+		try {
+			await probe;
+		} finally {
+			if (!firstOpen) this.explicitWalletProbes.delete(probe);
+		}
+		if (firstOpen) {
+			// An explicit create or import gets first choice even if our
+			// probe finished first. It commits synchronously after its probe.
+			while (this.explicitWalletProbes.size) await Promise.allSettled(this.explicitWalletProbes);
+			if (!this._isFreshForFirstWallet()) return;
+		}
 		// No asynchronous work follows this check before the registry is written.
 		// Concurrent imports therefore cannot both claim the same seed and chain.
 		if (imported) this._assertImportIdentityAvailable(net, mnemonic);
@@ -1239,6 +1306,7 @@ class WalletManager {
 			port,
 			familyId: familyId || id,
 			running: true,
+			...(firstOpen && { firstOpenBackupPending: true }),
 			createdAt: nowIso()
 		};
 
@@ -1251,8 +1319,10 @@ class WalletManager {
 			mode: 0o600
 		});
 
-		this.registry.upsert(rec);
+		if (firstOpen) this.registry.upsertPersisted(rec);
+		else this.registry.upsert(rec);
 		await this.startWallet(id);
+		if (firstOpen) return;
 		// Lightning-first setup (trust, the direct-funding policy, the peer
 		// connection, the optional first channel) needs a healthy daemon; the
 		// startup health poll kicks it off and the dashboard reads progress
@@ -2563,6 +2633,7 @@ class WalletManager {
 			rec.network = networks.get(rec.id);
 			rec.running = false;
 			rec.restoreHold = true;
+			delete rec.firstOpenBackupPending;
 			rec.lastBackupAt = payload.createdAt || null;
 			const p = this.paths(rec.id);
 			fs.mkdirSync(p.home, { recursive: true });

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { chromium, expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
+import { switchWallet } from './switch-wallet.ts';
 import { chipText } from '../../web/chicory/src/glyphs/chipText.ts';
 import { createHostWalletClient } from '../../web/platform/walletClient.ts';
 
@@ -44,7 +45,7 @@ async function openWallet(walletId: string, width: number) {
   }, walletId);
   const page = await context.newPage();
   await page.goto(origin.origin);
-  await expect(page.locator('#browser-wallet-selector')).toHaveValue(walletId);
+  await expect(page.locator('.browser-wallet-identity')).toHaveAttribute('data-wallet', walletId);
   await expect(page.getByRole('button', { name: 'Send', exact: true }).last()).toBeEnabled();
   return page;
 }
@@ -56,9 +57,17 @@ const reviewButton = (page: Page) => page.getByRole('button', { name: 'Review pa
 try {
   const payer = await openWallet(senderId, 1360);
   const payee = await openWallet(receiverId, 390);
+  const sender = records.find(w => w.id === senderId);
+  const receiver = records.find(w => w.id === receiverId);
+  await switchWallet(payer, receiver);
+  await switchWallet(payer, sender);
+  await switchWallet(payee, sender);
+  await switchWallet(payee, receiver);
   // The compact layout reaches Settings through the native Home action.
   await payee.getByRole('main').getByRole('button', { name: 'Settings', exact: true }).first().click();
-  await payee.getByRole('checkbox', { name: 'Show receipt alerts while this wallet is open' }).check();
+  const receipts = payee.getByRole('switch', { name: 'Show receipt alerts while this wallet is open' });
+  if (!(await receipts.isChecked())) await receipts.click();
+  await expect(receipts).toBeChecked();
 
   await payee.reload();
   await expect(payee.getByRole('main').getByRole('button', { name: 'Send', exact: true }).first()).toBeVisible();

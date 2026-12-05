@@ -11,15 +11,18 @@ in your browser through Umbrel or pair a supported Chicory phone build over iroh
 2. Add the repository URL `https://github.com/coreyphillips/chicory-umbrel`.
 3. Open the **Chicory** community store, select **Chicory**, and choose **Install**.
 
-Open Chicory from your Umbrel home screen. It can run alongside Beignet and
-keeps its own wallets. To pair a phone, open **Settings > Paired phones** on
+Open Chicory from your Umbrel home screen. On a fresh installation it
+creates your first wallet and opens its overview. Use the backup reminder
+to record its 12-word recovery phrase. Chicory can run alongside Beignet and keeps
+its own wallets. To pair a phone, open **Settings > Paired phones** on
 Umbrel, generate a QR code, then select **Scan Umbrel pairing code** in a
 Chicory mobile build that includes pairing.
 
 ## Wallet features
 
-- Wide browsers have a navigation rail, wallet selector, wallet workspace and
-  persistent Activity column. Compact browsers retain the native panes.
+- Wide browsers use Chicory desktop’s navigation rail and persistent Activity
+  column. Compact browsers use the native panes. Hosts with multiple wallets
+  can switch between them in **Settings > Wallet > Switch wallet**.
 - Chicory's custom motion executes the native Reanimated animation objects,
   including springs, delays, sequences, cancellation and reduced motion.
 - Physical amount entry, keyboard controls, Escape navigation and deliberate

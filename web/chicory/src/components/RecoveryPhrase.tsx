@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AppState, StyleSheet } from 'react-native';
 import Reanimated, { LayoutAnimationConfig } from 'react-native-reanimated';
 import { announce } from '../design/announce';
@@ -73,16 +73,32 @@ export function RecoveryPhraseBody({
     onLanding(letGo);
     setLetGo(null);
   }, [letGo, onLanding]);
+  const concealed = useRef(0);
   useEffect(() => {
+    const conceal = () => {
+      concealed.current++;
+      setPhrase('');
+      setLetGo(null);
+    };
     const subscription = AppState.addEventListener('change', state => {
-      if (state !== 'active') {
-        setPhrase('');
-        setLetGo(null);
-      }
+      if (state !== 'active') conceal();
     });
-    return () => subscription.remove();
+    // A wallet window can lose focus while its document remains visible.
+    if (typeof window !== 'undefined') {
+      window.addEventListener('blur', conceal);
+      window.addEventListener('pagehide', conceal);
+    }
+    return () => {
+      concealed.current++;
+      subscription.remove();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('blur', conceal);
+        window.removeEventListener('pagehide', conceal);
+      }
+    };
   }, []);
   async function reveal() {
+    const epoch = concealed.current;
     setBusy(true);
     setError('');
     try {
@@ -91,12 +107,14 @@ export function RecoveryPhraseBody({
       const allowed = await duringSystemPrompt(() =>
         requireUnlock(words.prompt),
       );
+      if (epoch !== concealed.current) return;
       if (!allowed) {
         haptics.warning();
         setError(words.refused);
         return;
       }
       const value = initialPhrase || (await loadPhrase?.());
+      if (epoch !== concealed.current) return;
       if (!value) {
         throw new Error(words.unavailable);
       }

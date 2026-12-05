@@ -1,6 +1,11 @@
 import { WalletClient, WalletError } from '@beignet/wallet-core';
 import type { PaymentNote, PaymentNoteStore } from '../chicory/src/services/paymentNotes';
-import type { ActivityStore, ElectrumServer, WalletRecord } from '@beignet/wallet-core';
+import type { ActivityStore, ElectrumServer, HostConfig, Network, WalletRecord } from '@beignet/wallet-core';
+
+export interface UmbrelHostConfig extends HostConfig {
+  irohAvailable?: boolean;
+  firstWalletBackupPendingId?: string | null;
+}
 
 // These satisfy wallet-core's remote-host connection shape. Neither value is a
 // credential or a network destination: the injected transport consumes both.
@@ -61,6 +66,8 @@ export function createSameOriginWalletFetch(
       headers: {
         Accept: 'application/json',
         ...(related ? { 'x-chicory-related-wallet': '1' } : {}),
+        ...(method === 'POST' && /^\/api\/wallets\/(?:first-open|[a-zA-Z0-9_-]{1,128}\/first-backup-saved)$/.test(path)
+          ? { 'x-chicory-first-open': '1' } : {}),
         ...(/^\/api\/wallets\/[^/]+\/resume-restored$/.test(path) ? { 'x-chicory-backup': '1' } : {}),
         ...(/^\/api\/wallets\/[^/]+\/payment-notes\//.test(path) ? { 'x-chicory-notes': '1' } : {}),
         ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
@@ -118,6 +125,23 @@ export class UmbrelWalletClient extends WalletClient {
         store: options.store,
       },
     );
+  }
+
+  async ensureFirstWallet(input: { network: Network; electrum: ElectrumServer; primaryUri: string }): Promise<string | null> {
+    const { network, electrum, primaryUri } = input;
+    const result = await this._request('/api/wallets/first-open', 'POST', { network, electrum, primaryUri }) as {
+      walletId?: unknown; backupPending?: unknown;
+    } | null;
+    if (result?.walletId === null && result.backupPending === false) return null;
+    if (typeof result?.walletId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(result.walletId) && result.backupPending === true)
+      return result.walletId;
+    throw new WalletError('The host could not confirm the first wallet.', 'INVALID_RESPONSE');
+  }
+
+  async acknowledgeFirstWalletBackup(id: string): Promise<void> {
+    if (this.connection.walletId !== id)
+      throw new WalletError('Reopen the selected wallet to confirm its backup.', 'WALLET_CHANGED');
+    await this._request(`/api/wallets/${encodeURIComponent(id)}/first-backup-saved`, 'POST', {});
   }
 
   async readyForSnapshot(): Promise<boolean> {
