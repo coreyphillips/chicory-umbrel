@@ -26,7 +26,8 @@ gallery:
 dependencies: []
 path: ""
 releaseNotes: >-
-  Set up Android payment notifications from Settings > Paired phones in
-  Chicory. Enable the public ntfy.sh service or choose your own HTTPS push
-  server. Then enable notifications in the paired Chicory mobile app to
-  receive alerts when it is closed. Existing phone pairings work with the update.
+  Paired Android phones can show the payment amount and type when a payment
+  arrives. Turn on payment details in the paired wallet's Settings on a
+  compatible Chicory mobile build. Each alert follows your Umbrel amount
+  format, such as 1,000 sats, ₿1,000 or 0.00001 BTC. Fresh installations
+  use ₿ by default. Payment amounts remain private until you enable previews.
