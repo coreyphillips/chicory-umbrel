@@ -3,18 +3,37 @@ async function getString(): Promise<string> {
     throw new Error('Clipboard access needs a secure browser connection. Paste into the request field instead.');
   return navigator.clipboard.readText();
 }
-function setString(value: string): void {
+
+export async function copyText(value: string, container: HTMLElement = document.body): Promise<boolean> {
   if (navigator.clipboard?.writeText) {
-    void navigator.clipboard.writeText(value).catch(() => legacyCopy(value));
-  } else legacyCopy(value);
-}
-function legacyCopy(value: string): void {
+    try {
+      await navigator.clipboard.writeText(value);
+      return true;
+    } catch { /* A LAN origin or browser permission can require selection-based copying. */ }
+  }
+  if (!container.isConnected) return false;
+  const previous = document.activeElement;
   const field = document.createElement('textarea');
   field.value = value;
-  field.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
-  field.setAttribute('readonly', '');
-  document.body.append(field);
-  field.select();
-  try { document.execCommand('copy'); } finally { field.remove(); }
+  field.style.cssText = 'position:fixed;left:0;top:0;opacity:0;pointer-events:none';
+  field.readOnly = true;
+  field.tabIndex = -1;
+  // A modal dialog makes elements outside it inert, including a body-level selection.
+  container.append(field);
+  try {
+    field.focus({ preventScroll: true });
+    field.select();
+    return document.execCommand('copy');
+  } catch {
+    return false;
+  } finally {
+    field.remove();
+    if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
+  }
 }
+
+function setString(value: string): void {
+  void copyText(value);
+}
+
 export default { getString, setString };

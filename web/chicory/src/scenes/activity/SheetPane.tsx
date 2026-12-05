@@ -149,7 +149,8 @@ export function SheetPane({
   // was scrolled to and whatever it was narrowed to: the bar that would say
   // so is gone there, and a preview that quietly left out a payment would
   // mislead.
-  const was = useRef(shown);
+  // Mounting here can also mean a desktop history just became a phone preview.
+  const was = useRef<CanvasSceneName | null>(null);
   const { setFilter } = view;
   useLayoutEffect(() => {
     if (shown === 'home' && was.current !== 'home') {

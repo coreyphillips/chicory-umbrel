@@ -52,7 +52,6 @@ import {
   Toggle,
   Working,
   useAccent,
-  useAccessoryPlace,
   useGlyphSize,
   wholeWords,
 } from './ui';
@@ -455,8 +454,7 @@ function useRowTone(tone: 'accent' | 'honey' | 'radish') {
  * (`children`), so a closed row costs nothing and opens fresh.
  *
  * The value sits at the label's right while both fit, and takes the line
- * below the label once the label beside it would need a second line
- * (`accessoryBelow`, measured), as a section heading's accessory does.
+ * below the label when the two no longer fit on one line.
  *
  * To a screen reader it is a button whose value is the row's value and
  * whose state says whether it is open. It takes touches only while its
@@ -518,11 +516,7 @@ export const DisclosureRow = memo(function DisclosureRowView({
   const size = useGlyphSize(ROW_GLYPH);
   const { ink, soft } = useRowTone(tone);
   const press = useDip();
-  const place = useAccessoryPlace(!!value);
   const shown = useRevealOnOpen(open);
-  // Beside its value the label wraps freely, so a squeezed label shows as a
-  // second line and the value drops; on its own it keeps its words whole.
-  const beside = !!value && !place.below;
   const usable = live && !disabled;
   return (
     <HubItem
@@ -562,22 +556,15 @@ export const DisclosureRow = memo(function DisclosureRowView({
         >
           <Glyph name={glyph} size={size} color={ink} />
         </GlyphDisc>
-        <View
-          onLayout={value ? place.onRoom : undefined}
-          style={[styles.words, place.below && styles.wordsBelow]}
-        >
+        <View style={styles.words}>
           <Text
-            onTextLayout={value ? place.onHeading : undefined}
-            {...(beside ? null : wholeWords(label))}
-            style={[
-              place.below ? styles.labelAbove : styles.label,
-              danger && styles.labelDanger,
-            ]}
+            {...wholeWords(label)}
+            style={[styles.disclosureLabel, danger && styles.labelDanger]}
           >
             {label}
           </Text>
           {value ? (
-            <View onLayout={place.onAccessory} style={styles.accessory}>
+            <View style={styles.accessory}>
               <RowValue words={value} look={look} attention={attention} />
             </View>
           ) : null}
@@ -830,20 +817,16 @@ const styles = StyleSheet.create({
   inactive: { opacity: 0.45 },
   disc: { alignItems: 'center', justifyContent: 'center' },
   pip: { position: 'absolute', top: 0, right: 0 },
-  // The label and its value share a line while both fit, the label taking
-  // what the value leaves; once they do not, the value takes the line below
-  // (`accessoryBelow`).
-  words: hubStyles.words,
-  wordsBelow: {
-    flexDirection: 'column',
-    alignItems: 'flex-start',
-    gap: space.xxs,
+  // Browser text layout does not report native line measurements. Wrap the
+  // two intrinsic widths together to keep each label whole on short rows.
+  words: { ...hubStyles.words, flexWrap: 'wrap', rowGap: space.xxs },
+  disclosureLabel: {
+    ...type.body, color: palette.cream,
+    flexBasis: 'auto', flexGrow: 1, flexShrink: 1, maxWidth: '100%',
   },
   label: hubStyles.label,
-  // Above the value it dropped, the label has the whole width.
-  labelAbove: { ...type.body, color: palette.cream, alignSelf: 'stretch' },
   labelDanger: { color: palette.radish },
-  accessory: { flexShrink: 0 },
+  accessory: { maxWidth: '100%' },
   value: {
     flexDirection: 'row',
     alignItems: 'center',

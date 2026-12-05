@@ -94,6 +94,8 @@ export interface OdometerProps {
   masked?: boolean;
   stale?: boolean;
   variant: OdometerVariant;
+  /** Largest hero face that fits the vertical space around the payment actions. */
+  maxHeroSize?: (typeof HERO_SIZES)[number];
   color?: string;
   /** Drawn before the digits, and dropped while masked. */
   sign?: '+' | '-' | null;
@@ -424,7 +426,7 @@ export function rollCells(from: number, to: number, unit: Unit) {
 }
 
 /** The hero's sizes, largest first: it takes the first the amount fits. */
-export const HERO_SIZES = [64, 56, 48, 40];
+export const HERO_SIZES = [64, 56, 48, 40] as const;
 /**
  * A tabular figure's advance as a share of its size. The hero picks its
  * size before it draws, so a balance never changes size mid-roll, and this
@@ -985,6 +987,7 @@ export function Odometer({
   masked = false,
   stale = false,
   variant,
+  maxHeroSize = HERO_SIZES[0],
   color = palette.cream,
   sign = null,
   room,
@@ -1132,7 +1135,7 @@ export function Odometer({
     room ?? width - 2 * space.xl,
     scale,
   );
-  const base = variant === 'hero' ? HERO_AT[fitted] : VARIANTS[variant];
+  const base = variant === 'hero' ? HERO_AT[Math.min(fitted, maxHeroSize)] : VARIANTS[variant];
   // Each step to another size in the same face keys the figures afresh, so
   // the old ones fade out as the new ones fade in.
   const size = base.fontSize ?? 0;
@@ -1232,7 +1235,7 @@ export function Odometer({
     variant === 'hero'
       ? {
           minHeight: cellHeight(
-            HERO_AT[HERO_SIZES[0]].lineHeight ?? 0,
+            HERO_AT[maxHeroSize].lineHeight ?? 0,
             scale,
             PixelRatio.get(),
           ),

@@ -25,6 +25,9 @@ button, input, textarea { font: inherit; }
 button { -webkit-tap-highlight-color: transparent; }
 button:focus-visible, [role="button"]:focus-visible, [data-amount-entry]:focus-visible, [role="slider"]:focus-visible { outline: 2px solid #a9baee; outline-offset: 4px; }
 input:focus-visible, textarea:focus-visible { outline: 2px solid #8fa5e4; outline-offset: 2px; }
+[data-activity-search]:has(input:focus-visible) { outline: 2px solid #8fa5e4; outline-offset: 2px; }
+[data-activity-search]:has(input:focus-visible) input { outline: none; }
+[data-activity-search] [role="button"]:focus-visible { outline-offset: -4px; }
 [data-hold-confirmation] { touch-action: none; user-select: none; cursor: pointer; }
 * { scrollbar-width: thin; scrollbar-color: #4a3e36 transparent; }
 @media (min-width: 900px) {
@@ -108,8 +111,10 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid #8fa5e4; outlin
   display: block; width: 100%; min-height: 48px; margin-top: 4px; border: 0; border-radius: 14px;
   background: transparent; color: #b9ad9e; font-size: .8125rem; font-weight: 600;
 }
-.paired-phone-qr { box-sizing: border-box; width: min(100%, 274px); margin: auto; padding: 12px; border-radius: 24px; background: #f3ecdf; }
+.paired-phone-qr { display: block; border: 0; box-sizing: border-box; width: min(100%, 274px); margin: auto; padding: 12px; border-radius: 24px; background: #f3ecdf; }
 .paired-phone-qr img { display: block; width: 100%; height: auto; }
+.host-wallet-dialog .pairing-expiry { margin: 4px 0 0; font-size: .8125rem; }
+.pairing-code-text { box-sizing: border-box; width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid #4a3e36; border-radius: 12px; color: #f3ecdf; background: #1a1512; font: inherit; }
 .paired-phones-code { display: block; font-size: 1.75rem; line-height: 1.21; font-weight: 600; letter-spacing: .12em; font-variant-numeric: tabular-nums; }
 .host-wallet-dialog label { display: flex; align-items: center; gap: 8px; min-height: 48px; margin: 12px 0; }
 .host-wallet-dialog input[type="checkbox"] { flex: none; width: 20px; height: 20px; accent-color: #8fa5e4; }
