@@ -24,13 +24,17 @@ const hidden = (node: FocusNode) => !!node.closest?.('[inert], [aria-hidden="tru
  * window opens, they are not.
  */
 let keyboardInUse = false;
+let inputCount = 0;
+
+/** Used by delayed scene focus to detect input since navigation. */
+export const browserInputCount = () => inputCount;
 
 /** Follows key and pointer presses on `source`, the window unless a test passes its own. */
 export function watchInputModality(
   source: ModalitySource | undefined = typeof window === 'undefined' ? undefined : window,
 ) {
-  source?.addEventListener('keydown', () => { keyboardInUse = true; }, true);
-  source?.addEventListener('pointerdown', () => { keyboardInUse = false; }, true);
+  source?.addEventListener('keydown', () => { keyboardInUse = true; inputCount++; }, true);
+  source?.addEventListener('pointerdown', () => { keyboardInUse = false; inputCount++; }, true);
 }
 watchInputModality();
 
