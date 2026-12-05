@@ -248,25 +248,29 @@ export function Stage({
       );
       break;
     case 'loading':
-      // Drawn as the canvas is, edge to edge, with the tile where the
-      // canvas puts it, beside the mark.
-      content = (
-        <OpeningWallet
-          name={savedWallet?.name}
-          network={savedWallet?.network || activeProfile.network}
-          onDisconnect={session.disconnect}
-          tile={
-            pending ? (
-              <BackupTile
-                running={awake && !reduced}
-                hint={copy.phase.backupHint}
-                onOpen={openBackup}
-              />
-            ) : null
-          }
-        />
-      );
-      break;
+      if (!networkEditor) {
+        // Drawn as the canvas is, edge to edge, with the tile where the
+        // canvas puts it, beside the mark.
+        content = (
+          <OpeningWallet
+            name={savedWallet?.name}
+            network={savedWallet?.network || activeProfile.network}
+            onDisconnect={session.disconnect}
+            onNetwork={() => session.setNetworkEditor(true)}
+            tile={
+              pending ? (
+                <BackupTile
+                  running={awake && !reduced}
+                  hint={copy.phase.backupHint}
+                  onOpen={openBackup}
+                />
+              ) : null
+            }
+          />
+        );
+        break;
+      }
+      // The network editor stays available before the first live balance.
     // The phase already promises a client, and a snapshot for the wallet. The
     // checks below only carry that promise to the compiler.
     case 'offline':
@@ -282,6 +286,8 @@ export function Stage({
           onRetrySetup={session.retrySetup}
           onToggleNetwork={() => session.setNetworkEditor(!networkEditor)}
           onApplyNetwork={session.switchNetwork}
+          wallets={wallets}
+          onSelectWallet={session.selectWallet}
           onDisconnect={session.disconnect}
           loadPhrase={() => client.getRecoveryPhrase()}
           client={client}

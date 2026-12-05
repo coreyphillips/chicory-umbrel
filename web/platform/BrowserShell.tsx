@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useCallback, useEffect } from 'react';
 import { editableTarget } from './keyboard';
 import { primariesConnected, receiveTargetOf } from '../chicory/src/scenes/home/visual';
 import type { PropsWithChildren } from 'react';
@@ -29,18 +29,26 @@ export function BrowserShell({ session, phase, children }: PropsWithChildren<{
   const ready = phase.kind === 'wallet' && !!wallet;
   const choosing = session.showingLastBalance || session.connecting || session.selecting || session.switching || session.closing;
   const blocked = !ready || choosing || state.busy || !!state.overlay;
+  const opening = phase.kind === 'loading' || phase.kind === 'offline';
+  const canOpenSettings = (ready || opening) && !state.busy && !state.overlay &&
+    !session.selecting && !session.switching && !session.closing;
+  const { setNetworkEditor } = session;
+  const navigate = useCallback((name: typeof navigation[number]['name']) => {
+    if (opening && name === 'settings') setNetworkEditor(true);
+    else actions.navigate(name);
+  }, [actions, opening, setNetworkEditor]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (blocked || document.querySelector('dialog[open]') || event.defaultPrevented || editableTarget(event.target) || event.repeat ||
+      if (document.querySelector('dialog[open]') || event.defaultPrevented || editableTarget(event.target) || event.repeat ||
           event.isComposing || event.altKey || event.shiftKey || !(event.metaKey || event.ctrlKey)) return;
       const item = navigation.find(item => shortcuts[item.name] === event.key);
-      if (!item) return;
+      if (!item || (blocked && !(canOpenSettings && item.name === 'settings'))) return;
       event.preventDefault();
-      actions.navigate(item.name);
+      navigate(item.name);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [actions, blocked]);
+  }, [navigate, blocked, canOpenSettings]);
   const snapshot = session.snapshot;
   const network = wallet?.network || session.activeProfile.network;
   const connected = snapshot ? receiveTargetOf(snapshot).connected : false;
@@ -51,7 +59,8 @@ export function BrowserShell({ session, phase, children }: PropsWithChildren<{
   const hostWallet = ready && !choosing && snapshot && !snapshot.demo && session.walletId === wallet.id ? wallet : null;
   const receipts = useReceiptPreference(hostWallet?.network, hostWallet?.id);
   const picker = phase.kind === 'picker' && document.documentElement.dataset.demo !== 'true';
-  const hostedSettings = !choosing && !state.busy && !state.overlay && (picker || (hostWallet && active === 'settings'))
+  const inHostSettings = ready && canOpenSettings && snapshot && !snapshot.demo && active === 'settings';
+  const hostedSettings = (picker && !choosing && !state.busy && !state.overlay) || inHostSettings
     ? {
         receipts, wallets: session.wallets,
         selectWallet: (record: (typeof session.wallets)[number]) => { void session.selectWallet(record).catch(() => {}); },
@@ -67,8 +76,8 @@ export function BrowserShell({ session, phase, children }: PropsWithChildren<{
         <nav aria-label="Wallet">
           {navigation.map(item => <button key={item.name} type="button"
             aria-current={active === item.name ? 'page' : undefined}
-            data-scene={item.name} disabled={blocked} aria-label={item.label} title={`${item.label} (${modifier}${shortcuts[item.name]})`}
-            onClick={() => actions.navigate(item.name)}>
+            data-scene={item.name} disabled={blocked && !(canOpenSettings && item.name === 'settings')} aria-label={item.label} title={`${item.label} (${modifier}${shortcuts[item.name]})`}
+            onClick={() => navigate(item.name)}>
             <Glyph name={item.glyph} size={20} color="currentColor" />
             <span className="browser-nav-label">{item.label}</span>
             <kbd aria-hidden="true">{modifier}{shortcuts[item.name]}</kbd>

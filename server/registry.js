@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { parseElectrumAddress } = require('./electrum-address.ts');
 
 /**
  * Persists wallet metadata (not secrets) to a JSON file on the data volume.
@@ -23,7 +24,14 @@ class Registry {
 		try {
 			const raw = fs.readFileSync(this.file, 'utf8');
 			const arr = JSON.parse(raw);
-			for (const rec of arr) this.records.set(rec.id, rec);
+			for (const rec of arr) {
+				// Older forms stored a pasted endpoint verbatim as the DNS name.
+				if (typeof rec.electrum?.host === 'string') {
+					const endpoint = parseElectrumAddress(rec.electrum);
+					if (endpoint.tls || !(rec.electrum.tlsVerify || rec.electrum.tlsFingerprints?.length)) rec.electrum = endpoint;
+				}
+				this.records.set(rec.id, rec);
+			}
 		} catch (err) {
 			if (err.code === 'ENOENT') return;
 			if (this.loadError) return;

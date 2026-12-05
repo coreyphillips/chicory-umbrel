@@ -59,6 +59,14 @@ test('the manager serves the selected browser build and keeps missing API routes
   assert.equal((await fetch(phones + '/invite', { method: 'POST', headers: {
     'X-Chicory-Pairing': '1', Origin: origin, 'Content-Type': 'text/plain',
   }, body: '{}' })).status, 403);
+  const switchWallet = origin + '/api/wallets/missing/network-wallet';
+  const switchRequest = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' };
+  assert.equal((await fetch(switchWallet, switchRequest)).status, 403);
+  const switchHeaders = { ...switchRequest.headers, 'x-chicory-related-wallet': '1' };
+  assert.equal((await fetch(switchWallet, { ...switchRequest, headers: { ...switchHeaders, Origin: 'https://other.invalid' } })).status, 403);
+  const missing = await fetch(switchWallet, { ...switchRequest, headers: switchHeaders });
+  assert.equal(missing.status, 404);
+  assert.equal((await missing.json()).error.code, 'NOT_FOUND');
   const asset = await fetch(origin + '/app.js');
   assert.equal(asset.status, 200);
   assert.match(await asset.text(), /window.chicory/);

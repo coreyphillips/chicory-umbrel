@@ -103,3 +103,128 @@ test('concurrent related creates on one network produce exactly one wallet with 
   assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
   assert.equal(manager.registry.list().filter(rec => rec.network === 'testnet').length, 1);
 });
+
+const primary = '03' + '25'.repeat(32) + '@iroh:' + '13'.repeat(32) + '?relay=https%3A%2F%2Frelay.example.%2F';
+const regtest = { network: 'regtest', electrum: { host: 'regtest.local', port: 60401, tls: false }, primaryUri: primary };
+function switchable() {
+  const manager = box();
+  manager.engineVersion = '0.46.2';
+  manager.lfbwSupported = true;
+  manager.irohModuleSupported = true;
+  manager.irohSupported = true;
+  return manager;
+}
+
+test('switching provisions one wallet per seed and chain, preserves unrelated wallets, and returns no phrase', async () => {
+  const manager = switchable();
+  const { record: unrelated, mnemonic: otherPhrase } = await create(manager, { network: 'regtest' });
+  const { record: main, mnemonic } = await create(manager, { network: 'mainnet', wordCount: 24 });
+  manager.startWallet = async () => assert.fail('the network picker must receive its selection before the daemon starts');
+  const [one, two] = await Promise.all([manager.networkWallet(main.id, regtest), manager.networkWallet(main.id, regtest)]);
+  assert.deepEqual(one, two);
+  const selected = one.record.id;
+  assert.notEqual(selected, unrelated.id);
+  assert.deepEqual(Object.keys(one), ['record']);
+  assert.ok(!JSON.stringify(one).includes(mnemonic));
+  assert.ok(phraseOf(manager, selected) === mnemonic);
+  assert.ok(phraseOf(manager, unrelated.id) === otherPhrase);
+  assert.equal(one.record.familyId, main.familyId);
+  assert.equal(one.record.firstOpenBackupPending, false);
+  const rec = manager.registry.get(selected);
+  assert.equal(rec.electrum.host, regtest.electrum.host);
+  assert.equal(rec.lfbw.primaryUri, primary);
+  assert.equal(rec.recovery.mode, 'peer-storage');
+  assert.equal(rec.running, false);
+  const returned = await manager.networkWallet(main.id, { ...regtest, primaryUri: '02' + '33'.repeat(32) + '@localhost:9735' });
+  assert.equal(returned.record.id, selected);
+  assert.equal(manager.registry.get(selected).lfbw.primaryUri, primary);
+  const reopened = new WalletManager();
+  reopened.registry.load();
+  const back = await reopened.networkWallet(selected, { network: 'mainnet', electrum: ELECTRUM });
+  assert.equal(back.record.id, main.id);
+  const third = await manager.networkWallet(selected, { ...regtest, network: 'testnet' });
+  assert.ok(phraseOf(manager, third.record.id) === mnemonic);
+  assert.equal(manager.registry.list().length, 4);
+});
+
+test('switching finds a legacy import by its actual phrase and keeps its primaries and certificate policy', async () => {
+  const manager = switchable();
+  const { record: main, mnemonic } = await create(manager, { network: 'mainnet' });
+  const { record: imported } = await manager.importWallet({ mnemonic, network: 'regtest', electrum: regtest.electrum, onchainOnly: true });
+  const rec = manager.registry.get(imported.id);
+  delete rec.familyId;
+  rec.electrum = { ...regtest.electrum, tls: true, tlsVerify: true, tlsFingerprints: ['ab'.repeat(32)] };
+  manager.registry.upsert(rec);
+  const same = await manager.networkWallet(main.id, { ...regtest, electrum: { ...regtest.electrum, tls: true } });
+  assert.equal(same.record.id, imported.id);
+  assert.equal(same.record.electrum.tlsVerify, true);
+  assert.equal(rec.lfbw, null);
+  const changed = await manager.networkWallet(main.id, { ...regtest, primaryUri: '', electrum: ELECTRUM });
+  assert.equal(changed.record.electrum.host, ELECTRUM.host);
+  assert.equal(changed.record.id, imported.id);
+  assert.equal(rec.lfbw, null);
+  rec.restoreHold = true;
+  await assert.rejects(manager.networkWallet(main.id, regtest), { code: 'RESTORED_WALLET_STOPPED' });
+  assert.equal(manager.registry.list().length, 2);
+});
+
+test('a failed or interrupted switch leaves the source and unrelated wallets untouched', async () => {
+  const manager = switchable();
+  const { record: main } = await create(manager, { network: 'mainnet' });
+  await assert.rejects(manager.networkWallet(main.id, { ...regtest, primaryUri: ' ' }), { code: 'PRIMARY_REQUIRED' });
+  manager._refuseWrongChain = async () => { throw Object.assign(new Error('wrong chain'), { code: 'ELECTRUM_WRONG_CHAIN' }); };
+  await assert.rejects(manager.networkWallet(main.id, regtest), { code: 'ELECTRUM_WRONG_CHAIN' });
+  let release;
+  manager._refuseWrongChain = () => new Promise(resolve => { release = resolve; });
+  const switching = manager.networkWallet(main.id, regtest);
+  manager.registry.remove(main.id);
+  release();
+  await assert.rejects(switching, { code: 'SEED_SOURCE_MISSING' });
+  assert.deepEqual(fs.readdirSync(path.join(DATA_DIR, 'wallets')), [main.id]);
+});
+
+test('two browser switches changing one server share the restart, and a deleted target stays deleted', async () => {
+  const manager = switchable();
+  const { record: main } = await create(manager, { network: 'mainnet' });
+  const { record: target } = await manager.networkWallet(main.id, regtest);
+  const next = { ...regtest, electrum: { ...ELECTRUM, host: 'alternate.local' } };
+  let probes = 0;
+  let release;
+  manager._refuseWrongChain = () => new Promise(resolve => { probes++; release = resolve; });
+  const one = manager.networkWallet(main.id, next);
+  const two = manager.networkWallet(main.id, next);
+  assert.equal(probes, 1);
+  release();
+  const [first, second] = await Promise.all([one, two]);
+  assert.equal(first.record.id, second.record.id);
+  assert.equal(probes, 1);
+  const pending = manager.networkWallet(main.id, regtest);
+  manager.registry.remove(target.id);
+  release();
+  await assert.rejects(pending, { code: 'NOT_FOUND' });
+  assert.equal(manager.registry.get(target.id), undefined);
+});
+
+test('a quick switch from another browser preserves existing servers and needs a profile only for new targets', async () => {
+  const manager = switchable();
+  const { record: main } = await create(manager, { network: 'mainnet' });
+  const quick = { network: 'regtest', electrum: { ...ELECTRUM, host: '' }, editServers: false };
+  await assert.rejects(manager.networkWallet(main.id, quick), { code: 'BAD_ELECTRUM' });
+  await assert.rejects(manager.networkWallet(main.id, { ...quick, electrum: regtest.electrum }), { code: 'PRIMARY_REQUIRED' });
+
+  // Two browser profiles race to open one target. The first that creates it
+  // configures the server, and the second opens it with that configuration.
+  const [first, second] = await Promise.all([
+    manager.networkWallet(main.id, { ...regtest, editServers: false }),
+    manager.networkWallet(main.id, { ...regtest, electrum: ELECTRUM, editServers: false }),
+  ]);
+  for (const result of [first, second, await manager.networkWallet(main.id, quick)]) {
+    assert.equal(result.record.id, first.record.id);
+    assert.equal(result.record.electrum.host, regtest.electrum.host);
+  }
+  const back = await manager.networkWallet(first.record.id, { network: 'mainnet', editServers: false });
+  assert.equal(back.record.id, main.id);
+  assert.equal(back.record.electrum.host, ELECTRUM.host);
+  const edited = await manager.networkWallet(main.id, { ...regtest, electrum: ELECTRUM, editServers: true });
+  assert.equal(edited.record.electrum.host, ELECTRUM.host);
+});

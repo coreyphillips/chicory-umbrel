@@ -98,6 +98,13 @@ class Host extends UmbrelWalletClient {
     this.selectWallet(created.id);
     return created;
   }
+  override async networkWallet(source: string, input: Parameters<UmbrelWalletClient['networkWallet']>[1]) {
+    this.events.push(`network:${source}:${input.network}`);
+    const target = [record, testRecord].find(wallet => wallet.network === input.network);
+    if (!target) throw new Error('Unexpected test network');
+    if (!this.records.some(wallet => wallet.id === target.id)) this.records.push(target);
+    return { id: target.id, electrum: input.electrum, primaryUri: input.primaryUri };
+  }
   override async updateWalletSettings() { this.events.push('settings'); }
 }
 const roots = new Set<ReactTestRenderer>();
@@ -490,18 +497,94 @@ test('switching a wallet with a pending read keeps both daemons running and disc
   assert.deepEqual(host.events.filter(event => event.startsWith('stop:')), [`stop:${newRecord.id}`]);
 });
 
-test('switching networks with or without a destination never stops a host daemon', async () => {
-  for (const records of [[record, testRecord], [record]]) {
-    sessionStore.entries.clear();
+test('switching selects the same-seed wallet chosen by the host and keeps earlier wallets running', async () => {
+  const separate = { ...testRecord, id: 'different-phrase', name: 'Other regtest' };
+  for (const records of [[record, separate, testRecord], [record, separate], [record]]) {
+    sessionStore.setItem('chicory:host-selection', JSON.stringify({ walletId: record.id }));
     const host = new Host(records);
     const app = await mount(host);
     await act(async () => { await app.session.switchNetwork({
       ...app.session.activeProfile, network: 'regtest', electrum: { host: 'regtest.local', port: 50001, tls: false },
     }); });
-    assert.equal(app.session.walletId, records.includes(testRecord) ? testRecord.id : '');
-    assert.equal(host.events.some(event => event.startsWith('stop:')), false);
+    assert.equal(app.session.walletId, testRecord.id);
+    assert.equal(app.session.snapshot?.wallet.id, testRecord.id);
+    assert.equal(app.session.rememberedSession?.backupPending, false);
+    assert.deepEqual(host.events.filter(event => event.startsWith('network:')), [`network:${record.id}:regtest`]);
+    assert.ok(!host.events.some(event => event.startsWith('stop:') || event === 'create'));
     await app.unmount();
+    sessionStore.entries.clear();
+    const freshTab = await mount(new Host(records));
+    assert.equal(freshTab.session.walletId, testRecord.id);
+    await freshTab.unmount();
   }
+});
+
+test('a quick switch accepts the hosted target configuration in a browser with no saved regtest server', async () => {
+  const host = new Host([record, testRecord]);
+  sessionStore.setItem('chicory:host-selection', JSON.stringify({ walletId: record.id }));
+  const actual = { host: 'saved.local', port: 60401, tls: false };
+  host.networkWallet = async (source, input) => {
+    assert.equal(source, record.id);
+    assert.equal(input.editServers, false);
+    assert.equal(input.electrum.host, '');
+    return { id: testRecord.id, electrum: actual, primaryUri: DEFAULT_PRIMARY_URI };
+  };
+  const app = await mount(host);
+  await act(async () => { await app.session.switchNetwork({
+    ...app.session.activeProfile, network: 'regtest', electrum: { host: '', port: 60401, tls: false },
+  }, false); });
+  assert.deepEqual(app.session.activeProfile.electrum, actual);
+  assert.equal(app.session.walletId, testRecord.id);
+});
+
+test('a slow first snapshot leaves the selected network usable and a switch back ignores the late read', async () => {
+  const host = new Host();
+  const app = await mount(host);
+  const mainnet = app.session.activeProfile;
+  const late = deferred<WalletSnapshot>();
+  host.read = () => late.promise;
+  await act(async () => { await app.session.switchNetwork({
+    ...mainnet, network: 'regtest', electrum: { host: 'regtest.local', port: 60401, tls: false },
+  }); });
+  assert.equal(app.session.walletId, testRecord.id);
+  assert.equal(app.session.switching, false);
+  assert.equal(app.session.snapshot, null);
+  host.read = null;
+  await act(async () => { await app.session.switchNetwork(mainnet); });
+  await act(async () => { late.resolve(snapshot(testRecord, 707)); });
+  assert.equal(app.session.snapshot?.wallet.id, record.id);
+});
+
+test('a denied network switch keeps the original wallet and a retry uses the same source', async () => {
+  const host = new Host();
+  const app = await mount(host);
+  const next = { ...app.session.activeProfile, network: 'regtest' as const, electrum: { host: 'regtest.local', port: 60401, tls: false } };
+  const resolve = host.networkWallet.bind(host);
+  host.networkWallet = async () => { throw new Error('Add a primary for regtest.'); };
+  await act(async () => { await assert.rejects(app.session.switchNetwork(next), /primary/); });
+  assert.equal(app.session.walletId, record.id);
+  assert.equal(app.session.snapshot?.wallet.id, record.id);
+  assert.equal(app.session.activeProfile.network, 'mainnet');
+  assert.match(app.session.switchError, /primary/);
+  host.networkWallet = resolve;
+  await act(async () => { await app.session.switchNetwork(next); });
+  assert.equal(app.session.walletId, testRecord.id);
+  assert.ok(host.events.includes('network:' + record.id + ':regtest'));
+});
+
+test('a returning wallet waiting for Electrum allows switching immediately and does not restart its daemon', async () => {
+  const host = new Host([{ ...testRecord, status: 'waiting-electrum' }, record]);
+  sessionStore.setItem('chicory:host-selection', JSON.stringify({ walletId: testRecord.id }));
+  host.readyForSnapshot = async () => { throw new WalletError('Umbrel cannot reach the Electrum server.', 'WAITING_ELECTRUM'); };
+  const app = await mount(host);
+  assert.match(app.session.error, /cannot reach the Electrum/);
+  assert.equal(app.session.connecting, false);
+  assert.ok(!host.events.includes('start:' + testRecord.id));
+  await act(async () => { await app.session.switchNetwork({
+    ...app.session.activeProfile, network: 'mainnet', electrum: { host: 'test.invalid', port: 50002, tls: true },
+  }); });
+  assert.equal(app.session.walletId, record.id);
+  assert.equal(app.session.error, '');
 });
 
 test('an explicit stop with a stale client selection leaves both daemons running', async () => {

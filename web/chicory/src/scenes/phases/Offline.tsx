@@ -14,8 +14,10 @@ import Reanimated, {
 } from 'react-native-reanimated';
 import type { EntryExitAnimationFunction } from 'react-native-reanimated';
 import Svg, { Path } from 'react-native-svg';
-import type { Network } from '@beignet/wallet-core';
+import type { Network, WalletRecord } from '@beignet/wallet-core';
 import { LinkButton } from '../../components/ui';
+import { OtherWallets } from '../settings/WalletPicker';
+import { Note } from '../settings/ui';
 import { RecoveryPhrase } from '../../components/RecoveryPhrase';
 import { copy } from '../../design/copy';
 import { GLYPHS, strokeFor } from '../../design/glyphs';
@@ -69,6 +71,8 @@ export function OfflineWallet({
   onRetrySetup,
   onToggleNetwork,
   onApplyNetwork,
+  wallets,
+  onSelectWallet,
   onDisconnect,
   loadPhrase,
   client,
@@ -83,13 +87,17 @@ export function OfflineWallet({
   onRetrySetup: () => void;
   onToggleNetwork: () => void;
   onApplyNetwork: (profile: NetworkProfile) => Promise<void>;
+  wallets: WalletRecord[];
+  onSelectWallet: (wallet: WalletRecord) => Promise<void>;
   onDisconnect: () => void;
   loadPhrase: () => Promise<string>;
   client: WalletAdapter;
 }) {
   // An editor left open elsewhere opens the panel it lives in.
   const [panel, setPanel] = useState(networkEditor);
+  useEffect(() => { if (networkEditor) setPanel(true); }, [networkEditor]);
   const [diagnostics, setDiagnostics] = useState(false);
+  const [choosingWallet, setChoosingWallet] = useState(false);
   // Closing the panel closes the editor inside it, so back never has an
   // unseen editor to close first.
   const togglePanel = () => {
@@ -145,6 +153,7 @@ export function OfflineWallet({
         label={error ? copy.phase.offline : copy.phase.connecting}
         apart={!!error}
       />
+      {error ? <Note tone="error">{error}</Note> : null}
       <View style={styles.controls}>
         <GlyphButton
           glyph="boltRetry"
@@ -182,15 +191,23 @@ export function OfflineWallet({
             label={
               networkEditor ? copy.phase.hideNetwork : copy.phase.changeNetwork
             }
-            disabled={busy}
             onPress={onToggleNetwork}
           />
           {networkEditor ? (
             <NetworkSettings
               initialNetwork={network}
+              sourceNetwork={network}
+              defaultPrimary={false}
               onApply={onApplyNetwork}
             />
           ) : null}
+          {wallets.some(wallet => wallet.id !== client.connection.walletId) && (
+            <>
+              <LinkButton label="Switch wallet" onPress={() => setChoosingWallet(!choosingWallet)} />
+              {choosingWallet && <OtherWallets wallets={wallets} current={client.connection.walletId ?? ''}
+                onSelect={wallet => { void onSelectWallet(wallet).catch(() => {}); }} />}
+            </>
+          )}
           <RecoveryPhrase loadPhrase={loadPhrase} />
           <LinkButton
             label={

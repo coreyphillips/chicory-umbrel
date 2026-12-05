@@ -22,7 +22,7 @@ Chicory mobile build that includes pairing.
 
 - Wide browsers use Chicory desktop’s navigation rail and persistent Activity
   column. Compact browsers use the native panes. Hosts with multiple wallets
-  can switch between them in **Settings > Wallet > Switch wallet**.
+  can switch between them in **Settings > Switch wallet**.
 - Chicory's custom motion executes the native Reanimated animation objects,
   including springs, delays, sequences, cancellation and reduced motion.
 - Physical amount entry, keyboard controls, Escape navigation and deliberate
@@ -123,10 +123,17 @@ It does not reproduce the phone's SQLCipher and Keychain encryption model.
 Umbrel login protects access to the application; the browser does not pretend
 to offer a native biometric lock.
 
-Same-seed imports on the same network are rejected before a second wallet can
-be provisioned. When creating a wallet on a second network, you can explicitly reuse the
-named wallet's recovery phrase or create an independent wallet. The host
-performs phrase sharing locally and keeps existing funds in the original wallet.
+Switch networks in **Settings > Network & servers**. Chicory opens the current
+wallet on that network with the same recovery phrase. The first visit to a
+network may ask for an Electrum server and a primary node. Paste a complete
+Electrum address such as `electrum.local:60401:t` for TCP or
+`electrum.example:50002:s` for TLS. Umbrel resolves LAN names through its host
+resolver. Each network has its own balance, history and Lightning channels.
+
+If you previously created an independent regtest wallet, it is still available
+under **Settings > Switch wallet**. To open regtest using your original
+mainnet phrase, select the original mainnet wallet there and then switch its
+network to regtest. The host reuses the phrase locally.
 
 QR scanning decodes frames locally and stops the camera when hidden. Camera
 and clipboard APIs depend on browser permissions and a secure origin. A LAN

@@ -16,7 +16,7 @@ import Reanimated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import { validatePrimaryUri } from '@beignet/wallet-core';
+import { validatePrimaryUri, WalletError } from '@beignet/wallet-core';
 import type { Network, WalletSnapshot } from '@beignet/wallet-core';
 import { HostedBackups } from '../../../platform/HostedBackups';
 import { HostedSettings } from '../../../platform/HostedSettings';
@@ -133,6 +133,7 @@ import type { Unit } from '../theme';
 // The new wallet sheet and the picker are drawn in the Settings language
 // too, and the suites find them here.
 export { CreateWalletScreen } from '../scenes/settings/CreateWallet';
+import { OtherWallets } from '../scenes/settings/WalletPicker';
 export { WalletPicker } from '../scenes/settings/WalletPicker';
 
 const words = copy.settings;
@@ -187,15 +188,7 @@ function Outcome({ outcome }: { outcome: SettingsOutcome }) {
   );
 }
 
-/**
- * What Network & servers opens: the network this wallet is on and the way
- * to another. Choosing a network only proposes it; the switch is its own
- * press, with the line about what the other network keeps. The servers
- * behind each network open below, in place, behind Edit servers, and the
- * networks give the editor their room while it is open. The editor leaves
- * out each network's default primary node, which only seeds a new wallet:
- * this wallet's own node changes under Primary node, and nowhere else.
- */
+/** Selecting a configured network opens its wallet; a new network opens its server editor. */
 function NetworkPanel({
   snapshot,
   busy,
@@ -205,42 +198,32 @@ function NetworkPanel({
   snapshot: WalletSnapshot;
   busy: boolean;
   switchError: string;
-  onNetwork: (profile: NetworkProfile) => Promise<void>;
+  onNetwork: (profile: NetworkProfile, editServers?: boolean) => Promise<void>;
 }) {
   const current = snapshot.wallet.network;
   const [editing, setEditing] = useState(false);
-  // Switching networks used to mean opening a settings sub-form, filling in
-  // server fields and pressing apply. The network itself is the thing people
-  // want to change, so it is the first thing here; the servers stay behind
-  // the editor.
-  const [target, setTarget] = useState<Network>(current);
   const [switching, setSwitching] = useState(false);
+  const [problem, setProblem] = useState('');
   // The network the editor opens on, when a switch sent it there.
   const [shown, setShown] = useState<Network | undefined>(undefined);
-  useEffect(() => {
-    setTarget(current);
-  }, [current]);
   async function switchTo(network: Network) {
     if (switching || network === current) return;
-    setSwitching(true);
+    setSwitching(true); setProblem('');
     try {
       const preferences = await loadNetworkPreferences();
       const profile = preferences.profiles[network];
-      // A network nobody has given a server (testnet and regtest ship
-      // without one) cannot be switched to. Its servers open instead, where
-      // the server goes and the editor says what is missing.
-      if (!profile.electrum.host.trim()) {
-        setTarget(current);
+      if (snapshot.demo && !profile.electrum.host.trim()) {
         setShown(network);
         setEditing(true);
         return;
       }
-      await onNetwork(profile);
-    } catch {
-      // The reason is held by the session, which outlives this screen: a
-      // switch replaces it with a full-page wait, so anything set here would
-      // be unmounted before it could be read.
-      setTarget(current);
+      await onNetwork(profile, false);
+    } catch (cause) {
+      if (cause instanceof WalletError && ['PRIMARY_REQUIRED', 'BAD_ELECTRUM'].includes(cause.code)) {
+        setShown(network);
+        setEditing(true);
+      }
+      setProblem(cause instanceof Error ? cause.message : words.network.failed);
     } finally {
       setSwitching(false);
     }
@@ -250,29 +233,12 @@ function NetworkPanel({
       {editing ? null : (
         <NetworkChoice
           options={NETWORKS}
-          value={target}
+          value={current}
           disabled={switching || busy}
-          onChange={setTarget}
+          onChange={switchTo}
         />
       )}
-      {!editing && target !== current ? (
-        <Reanimated.View
-          entering={riseIn()}
-          exiting={dropOut(8)}
-          style={styles.stack}
-        >
-          <Note glyph={testNetwork(target) ? 'flask' : 'info'}>
-            {words.wallet.switchNote(target)}
-          </Note>
-          <Action
-            label={words.wallet.switchTo(target)}
-            glyph="swap"
-            busy={switching}
-            onPress={() => switchTo(target)}
-          />
-        </Reanimated.View>
-      ) : null}
-      {switchError ? <Note tone="error">{switchError}</Note> : null}
+      {switchError || problem ? <Note tone="error">{switchError || problem}</Note> : null}
       <Row
         glyph="cog"
         label={words.wallet.editServers}
@@ -287,6 +253,7 @@ function NetworkPanel({
           <NetworkSettings
             initialNetwork={current}
             showNetwork={shown}
+            sourceNetwork={current}
             busy={busy}
             defaultPrimary={false}
             onApply={onNetwork}
@@ -1048,7 +1015,7 @@ export function SettingsScreen({
    * Empty wallet following its progress. `onRefresh` stands in without one.
    */
   onRead?: () => unknown;
-  onNetwork: (profile: NetworkProfile) => Promise<void>;
+  onNetwork: (profile: NetworkProfile, editServers?: boolean) => Promise<void>;
   /** Erase every device wallet from this phone. Device mode only. */
   onErase?: () => Promise<void>;
   /** The recovery phrase has not been confirmed as saved yet. */
@@ -1237,7 +1204,7 @@ export function SettingsScreen({
   const erasable = !!onErase;
   const host = useContext(HostedSettings);
   const hosted = !!host?.receipts;
-  const multipleWallets = hosted && host.wallets.length > 1;
+  const multipleWallets = !!host && host.wallets.length > 1;
   const items = useMemo(
     () => hubItems({ lead, drain: drainAvailable, erase: erasable, hosted, multipleWallets }),
     [lead, drainAvailable, erasable, hosted, multipleWallets],
@@ -1270,12 +1237,7 @@ export function SettingsScreen({
         return host && (
           <DisclosureRow key="switchWallet" id="switchWallet" {...at} glyph="wallet" label="Switch wallet"
             value={snapshot.wallet.name} open={open === 'switchWallet'} onToggle={toggle}>
-            {open === 'switchWallet' && host.wallets.filter(wallet => wallet.id !== snapshot.wallet.id).map(wallet => {
-              const duplicate = host.wallets.some(other => other.id !== wallet.id &&
-                other.name === wallet.name && other.network === wallet.network);
-              const label = [wallet.name, wallet.network, ...(duplicate ? [wallet.id.slice(0, 6)] : [])].join(' · ');
-              return <Row key={wallet.id} label={label} onPress={() => host.selectWallet(wallet)} />;
-            })}
+            {open === 'switchWallet' && <OtherWallets wallets={host.wallets} current={snapshot.wallet.id} onSelect={host.selectWallet} />}
           </DisclosureRow>
         );
       case 'phones':
