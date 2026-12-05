@@ -194,3 +194,49 @@ test('a missing APNs credential leaves a configured Android provider available',
   assert.equal(p.capabilities().unifiedpush, true);
   assert.deepEqual(messages, ['Chicory APNs configuration is unavailable.']);
 });
+
+test('an owner can override environment defaults, pause, and resume with the same VAPID key', t => {
+  const dir = directory(t);
+  const env = {
+    CHICORY_UNIFIEDPUSH_ORIGINS: 'https://first.example,https://second.example',
+    CHICORY_WEBPUSH_SUBJECT: 'mailto:host@example.org',
+  };
+  const provider = createReceiptProviders(dir, env);
+  const key = provider.capabilities().vapidPublicKey;
+  assert.deepEqual(provider.androidSettings(), { enabled: true, origins: ['https://first.example', 'https://second.example'] });
+  const paused = { enabled: false, origins: ['https://first.example'] };
+  assert.deepEqual(provider.setAndroidSettings(paused), paused);
+  assert.equal(provider.capabilities().unifiedpush, false);
+  const restarted = createReceiptProviders(dir, env);
+  assert.deepEqual(restarted.androidSettings(), paused);
+  const active = { enabled: true, origins: ['https://new.example:8443'] };
+  assert.deepEqual(restarted.setAndroidSettings({ enabled: true, origins: ['https://NEW.example:8443/', ...active.origins] }), active);
+  assert.equal(restarted.capabilities().vapidPublicKey, key);
+  const freshEnv = createReceiptProviders(dir, {});
+  assert.deepEqual(freshEnv.androidSettings(), active);
+  assert.equal(freshEnv.capabilities().vapidPublicKey, key);
+  assert.equal(fs.statSync(path.join(dir, 'android-settings.json')).mode & 0o777, 0o600);
+});
+
+test('invalid or unsaved settings never activate a different Android provider', t => {
+  const dir = directory(t);
+  const p = createReceiptProviders(dir, {});
+  const first = { enabled: true, origins: ['https://ntfy.sh'] };
+  p.setAndroidSettings(first);
+  for (const origins of [[], ['http://plain.example'], ['https://*.example'], ['https://a.example/topic'], ['https://name@a.example'],
+    ['https://a.example?token=secret'], ['https://a.example#'], [['https://a.example']], null]) {
+    assert.throws(() => p.setAndroidSettings({ enabled: true, origins }), { code: 'INVALID_RECEIPT_SETTINGS' });
+  }
+  fs.mkdirSync(path.join(dir, 'android-settings.json.tmp'));
+  assert.throws(() => p.setAndroidSettings({ enabled: false, origins: [] }), { code: 'EISDIR' });
+  assert.deepEqual(p.androidSettings(), first);
+  assert.deepEqual(createReceiptProviders(dir, {}).androidSettings(), first);
+
+  fs.writeFileSync(path.join(dir, 'android-settings.json'), '{');
+  const messages = [];
+  const broken = createReceiptProviders(dir, {
+    CHICORY_UNIFIEDPUSH_ORIGINS: 'https://default.example', CHICORY_WEBPUSH_SUBJECT: 'mailto:a@example.com',
+  }, { log: msg => messages.push(msg) });
+  assert.deepEqual(broken.androidSettings(), { enabled: false, origins: [] });
+  assert.equal(messages.length, 1);
+});

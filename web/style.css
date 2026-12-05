@@ -119,6 +119,21 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid #8fa5e4; outlin
 .host-wallet-dialog label { display: flex; align-items: center; gap: 8px; min-height: 48px; margin: 12px 0; }
 .host-wallet-dialog input[type="checkbox"] { flex: none; width: 20px; height: 20px; accent-color: #8fa5e4; }
 
+.android-receipts .receipt-settings-action {
+  width: 100%; min-height: 48px; padding: 10px 16px; border: 1px solid #4a3e36;
+  border-radius: 16px; color: #f3ecdf; background: #241d19; font-weight: 600;
+}
+.host-wallet-dialog .android-receipts label { min-height: 0; margin: 0 0 8px; font-weight: 600; }
+.android-receipts textarea {
+  display: block; box-sizing: border-box; width: 100%; min-height: 48px; resize: vertical;
+  padding: 10px 12px; border: 1px solid #4a3e36; border-radius: 14px; color: #f3ecdf; background: #110e0c;
+}
+.android-receipts #receipt-server-format { margin-top: 6px; font-size: .8125rem; }
+.host-wallet-dialog .android-receipts [role="alert"] { color: #ff8373; }
+@media (hover: hover) {
+  .android-receipts .receipt-settings-action:hover:enabled { border-color: #b9ad9e; }
+}
+
 .hosted-backups [role="group"] { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 16px; }
 .hosted-backups button[aria-pressed] {
   min-width: 48px; min-height: 48px; padding: 8px 16px; border: 1px solid #3d332c;

@@ -70,7 +70,7 @@ test('durable scoped consent excludes admin, spends by default and another phone
   assert.deepEqual(await restarted.dispatch(dev, { ...scope, op: 'status' }), expected);
   const call = (action, args = []) => restarted.dispatch(dev, { ...scope, op: 'wallet', action, args });
   await assert.rejects(call('send', [{}]), { code: 'SPEND_DISABLED' });
-  for (const action of ['getMnemonic', '_request', 'constructor', 'startWallet', 'prepareDrain', '__proto__'])
+  for (const action of ['getMnemonic', '_request', 'constructor', 'startWallet', 'prepareDrain', 'setAndroidSettings', '__proto__'])
     await assert.rejects(call(action), { code: 'UNSUPPORTED_ACTION' });
   assert.deepEqual(await call('snapshot'), {});
   const notice = { ...scope, op: 'notifications', subscription: {}, deviceId: other };

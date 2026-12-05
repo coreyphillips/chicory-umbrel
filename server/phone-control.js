@@ -63,6 +63,18 @@ function mountPhoneControl(app, { manager, dataDir, origin, strictGuard }) {
       }
     };
   }
+  const settingsRoute = '/api/receipt-settings';
+  app.use(settingsRoute, strictGuard, browserOrigin('x-chicory-pairing', 'Open paired phones in Chicory settings.'));
+  const receiptSettings = handle(req => {
+    try {
+      return req.method === 'PUT' ? delivery.setAndroidSettings(req.body) : delivery.getAndroidSettings();
+    } catch (error) {
+      if (error.code === 'INVALID_RECEIPT_SETTINGS') fail(error.code, error.message);
+      fail('PUSH_UNAVAILABLE', 'Could not access Android notification settings on this Umbrel.', 503);
+    }
+  });
+  app.get(settingsRoute, receiptSettings);
+  app.put(settingsRoute, receiptSettings);
   app.get(base, handle(req => pairing.list(req.params.id)));
   app.post(base + '/invite', handle(async req => {
     pairing.record(req.params.id);

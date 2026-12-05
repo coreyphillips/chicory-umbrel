@@ -209,3 +209,64 @@ test('reconnect delivers an external locked funding once and waits through unava
   assert.equal(f.sent.length, 2);
   assert.equal(f.sent[0].id, f.sent[1].id);
 });
+
+test('pausing a server drops its queued alerts, keeps enrollment, and resumes for new receipts', async t => {
+  const { createReceiptProviders } = require('./receipt-providers');
+  const { createECDH, randomBytes } = require('node:crypto');
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'receipt-pause-'));
+  const sent = [];
+  const provider = createReceiptProviders(directory, {}, { post: async details => {
+    sent.push(details.endpoint);
+    return 'retry';
+  } });
+  const server = 'https://push.example.org';
+  const key = createECDH('prime256v1');
+  const subscription = { provider: 'unifiedpush', endpoint: server + '/receipt',
+    keys: { p256dh: key.generateKeys().toString('base64url'), auth: randomBytes(16).toString('base64url') } };
+  const activity = [];
+  let time = 100;
+  const worker = createReceiptDelivery({ directory, providers: provider, isApproved: () => true,
+    now: () => time, snapshot: async () => ({ wallet: { id: grant.walletId, network: grant.network }, updatedAt: time, activity }) });
+  t.after(async () => { await worker.close(); fs.rmSync(directory, { recursive: true, force: true }); });
+  worker.setAndroidSettings({ enabled: true, origins: [server] });
+  await worker.setSubscription(grant, subscription);
+  activity.push(row('a', ++time));
+  await worker.reconcile();
+  assert.equal(sent.length, 1);
+  worker.setAndroidSettings({ enabled: true, origins: ['https://elsewhere.example'] });
+  await assert.rejects(worker.setSubscription(grant, subscription), { code: 'INVALID_SUBSCRIPTION' });
+  time += 31000;
+  activity.push(row('b', time));
+  await worker.reconcile();
+  assert.equal(sent.length, 1);
+  worker.setAndroidSettings({ enabled: false, origins: [server] });
+  await assert.rejects(worker.setSubscription(grant, subscription), { code: 'PUSH_UNAVAILABLE' });
+  worker.setAndroidSettings({ enabled: true, origins: [server] });
+  await worker.reconcile();
+  assert.equal(sent.length, 1);
+  activity.push(row('c', ++time));
+  await worker.reconcile();
+  assert.deepEqual(sent, [subscription.endpoint, subscription.endpoint]);
+});
+
+test('removing a server while a phone registers prevents enrollment after its snapshot resolves', async t => {
+  const { createReceiptProviders } = require('./receipt-providers');
+  const { createECDH, randomBytes } = require('node:crypto');
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'receipt-enroll-'));
+  const provider = createReceiptProviders(directory, {}, { post: async () => assert.fail('unexpected delivery') });
+  const server = 'https://push.example.org';
+  const subscription = { provider: 'unifiedpush', endpoint: server + '/receipt',
+    keys: { p256dh: createECDH('prime256v1').generateKeys().toString('base64url'), auth: randomBytes(16).toString('base64url') } };
+  const snapshot = Promise.withResolvers();
+  let scans = 0;
+  const worker = createReceiptDelivery({ directory, providers: provider, isApproved: () => true,
+    snapshot: () => { scans++; return snapshot.promise; } });
+  t.after(async () => { await worker.close(); fs.rmSync(directory, { recursive: true, force: true }); });
+  worker.setAndroidSettings({ enabled: true, origins: [server] });
+  const registration = worker.setSubscription(grant, subscription);
+  worker.setAndroidSettings({ enabled: false, origins: [server] });
+  snapshot.resolve({ wallet: { id: grant.walletId, network: grant.network }, updatedAt: 100, activity: [] });
+  await assert.rejects(registration, { code: 'PUSH_UNAVAILABLE' });
+  await worker.reconcile();
+  assert.equal(scans, 1);
+});
