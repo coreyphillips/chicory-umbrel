@@ -26,8 +26,8 @@ gallery:
 dependencies: []
 path: ""
 releaseNotes: >-
-  Paired Android phones can show the payment amount and type when a payment
-  arrives. Turn on payment details in the paired wallet's Settings on a
-  compatible Chicory mobile build. Each alert follows your Umbrel amount
-  format, such as 1,000 sats, ₿1,000 or 0.00001 BTC. Fresh installations
-  use ₿ by default. Payment amounts remain private until you enable previews.
+  Review each paired phone and its permissions in Settings. Revoke access
+  asks for confirmation and names the phone. Expired pairing codes can be
+  renewed in the same dialog. Copy the QR code or select its text manually.
+  Compatible paired Android phones can show incoming payment details in
+  your Umbrel wallet's chosen Bitcoin amount format.
