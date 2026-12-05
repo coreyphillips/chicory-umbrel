@@ -69,6 +69,35 @@ test('new wallet creation remains on the create route and selects its record', a
   assert.equal(calls.length, 1);
 });
 
+test('first open and its backup confirmation use guarded, phrase-free host requests', async () => {
+  const settings = {
+    network: 'mainnet' as const, primaryUri: DEFAULT_PRIMARY_URI,
+    electrum: { host: 'electrum.local', port: 50001, tls: false },
+  };
+  const { client, calls } = fixture((path, init) => {
+    assert.equal(init.method, 'POST');
+    assert.equal(new Headers(init.headers).get('x-chicory-first-open'), '1');
+    if (path === '/api/wallets/first-open') {
+      assert.deepEqual(JSON.parse(String(init.body)), settings);
+      return response({ walletId: record.id, backupPending: true });
+    }
+    assert.equal(path, '/api/wallets/wallet-1/first-backup-saved');
+    assert.equal(init.body, '{}');
+    return response({});
+  });
+  assert.equal(await client.ensureFirstWallet(settings), record.id);
+  await assert.rejects(client.acknowledgeFirstWalletBackup(record.id), { code: 'WALLET_CHANGED' });
+  client.selectWallet(record.id);
+  await client.acknowledgeFirstWalletBackup(record.id);
+  assert.equal(calls.length, 2);
+  const skipped = fixture(() => response({ walletId: null, backupPending: false }));
+  assert.equal(await skipped.client.ensureFirstWallet(settings), null);
+  for (const malformed of [null, {}, { walletId: '../lost', backupPending: true }, { walletId: null, backupPending: true }]) {
+    const invalid = fixture(() => response(malformed));
+    await assert.rejects(invalid.client.ensureFirstWallet(settings), { code: 'INVALID_RESPONSE' });
+  }
+});
+
 test('restoring routes the normalized phrase to import once and never generates a wallet', async () => {
   const { client, calls } = fixture((path, init) => {
     assert.equal(path, '/api/wallets/import');

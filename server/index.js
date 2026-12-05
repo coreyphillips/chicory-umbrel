@@ -187,10 +187,12 @@ async function main() {
 
 	api.get('/config', (req, res) => {
 		const settings = manager.getSettings();
+		res.set('Cache-Control', 'no-store');
 		res.json({
 			ok: true,
 			result: {
 				defaultNetwork: settings.defaultNetwork,
+				firstWalletBackupPendingId: manager.firstWalletBackupPendingId(),
 				defaultElectrum: settings.defaultElectrum,
 				hasDefaultElectrum: !!settings.defaultElectrum,
 				supportedNetworks: SUPPORTED_NETWORKS,
@@ -336,6 +338,15 @@ async function main() {
 	);
 
 	api.get('/wallets', (req, res) => res.json({ ok: true, result: manager.list() }));
+
+	const firstOpenOrigin = browserOrigin('x-chicory-first-open', 'Open your wallet in Chicory.');
+	api.post('/wallets/first-open', ownerGuard, firstOpenOrigin, asyncHandler(async (req, res) => {
+		res.json({ ok: true, result: await manager.ensureFirstWallet(req.body || {}) });
+	}));
+	api.post('/wallets/:id/first-backup-saved', ownerGuard, firstOpenOrigin, (req, res) => {
+		manager.acknowledgeFirstWalletBackup(req.params.id);
+		res.json({ ok: true, result: {} });
+	});
 
 	const relatedOrigin = browserOrigin('x-chicory-related-wallet', 'Open the wallet creation form in Chicory.');
 	api.post(

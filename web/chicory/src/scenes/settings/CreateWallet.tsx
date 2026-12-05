@@ -315,6 +315,7 @@ export function CreateWalletScreen({
           }
         />
       </Section>
+      {/@iroh:/i.test(primary) ? <Note>{copy.settings.primary.iroh}</Note> : null}
       {source ? <>
         {reuse ? <Note glyph="key">{words.reuses(sourceLabel)}</Note> : null}
         <Link label={reuse ? words.useNewPhrase : words.usePhraseFrom(sourceLabel)}

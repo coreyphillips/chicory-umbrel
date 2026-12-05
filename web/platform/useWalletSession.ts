@@ -5,6 +5,7 @@ import type {
   WalletRecord, WalletSnapshot,
 } from '@beignet/wallet-core';
 import { createHostWalletClient, UmbrelWalletClient } from './walletClient.ts';
+import type { UmbrelHostConfig } from './walletClient.ts';
 import {
   defaultProfile, loadNetworkPreferences, reachablePrimary, saveNetworkPreferences, validateProfile,
 } from '../chicory/src/services/networks.ts';
@@ -91,6 +92,9 @@ export function useWalletSession(
   const [activeProfile, setActiveProfile] = useState(() => defaultProfile('mainnet'));
   const profile = useRef(activeProfile);
   const irohAvailable = useRef<boolean | undefined>(undefined);
+  const firstWalletBackupPendingId = useRef<string | null>(null);
+  const needsBackup = useCallback((id: string) =>
+    !demoMode.current && (id === firstWalletBackupPendingId.current || pendingBackup(id)), []);
   const [rememberedSession, setRememberedSession] = useState<Remembered | null>(null);
   const [initializing, setInitializing] = useState(true);
   const [connecting, setConnecting] = useState(false);
@@ -241,7 +245,7 @@ export function useWalletSession(
 
   const selectWallet = useCallback(async (
     wallet: WalletRecord, created = false,
-    backup = created ? false : !demoMode.current && pendingBackup(wallet.id),
+    backup = !created && needsBackup(wallet.id),
   ) => {
     const adapter = current.current;
     if (!adapter) throw new WalletError('Open the wallet host first.', 'NO_WALLET');
@@ -253,7 +257,7 @@ export function useWalletSession(
       await activate(adapter, wallet, backup, token, true);
     } catch (cause) { if (valid(token, adapter)) setError(errorMessage(cause)); throw cause; }
     finally { finish(token); }
-  }, [activate, begin, finish, valid]);
+  }, [activate, begin, finish, needsBackup, valid]);
 
   const connect = useCallback(async (
     input?: NetworkProfile | { restore?: boolean }, options: OpenOptions = {}, automatic = false,
@@ -265,22 +269,45 @@ export function useWalletSession(
     try {
       if (configured) validateProfile(configured, true);
       const adapter = current.current ?? wrapClient(makeRaw());
-      const [config, records, preferences] = await Promise.all([
-        adapter.getConfig(), adapter.listWallets(), loadNetworkPreferences(),
+      const [listed, preferences] = await Promise.all([
+        adapter.listWallets(), loadNetworkPreferences(),
       ]);
       if (!valid(token)) return;
-      irohAvailable.current = (config as { irohAvailable?: boolean }).irohAvailable;
+      // Read the backup marker after the list so a wallet just created in
+      // another tab already has its host-side reminder when selected here.
+      const config: UmbrelHostConfig = await adapter.getConfig();
+      if (!valid(token)) return;
+      irohAvailable.current = config.irohAvailable;
+      firstWalletBackupPendingId.current = config.firstWalletBackupPendingId ?? null;
       const saved = demoMode.current ? {} : savedSelection();
+      const hostProfile = (network: Network): NetworkProfile => ({
+        ...preferences.profiles[network],
+        ...(config.defaultElectrum ? { electrum: config.defaultElectrum } : {}),
+      });
+      let records = listed;
+      if (adapter instanceof UmbrelWalletClient && !demoMode.current && !configured && !restoring &&
+          !options.existingOnly && !options.walletId && !saved.locked && !records.length &&
+          config.firstWalletBackupPendingId !== undefined) {
+        const first = hostProfile(config.defaultNetwork ?? preferences.selectedNetwork);
+        // Networks without a default primary or Electrum server still need setup.
+        if (first.primaryUri && first.electrum.host.trim()) {
+          const pendingId = await adapter.ensureFirstWallet({
+            network: first.network, electrum: first.electrum,
+            primaryUri: reachablePrimary(first.primaryUri, config.irohAvailable),
+          });
+          if (!valid(token)) return;
+          firstWalletBackupPendingId.current = pendingId;
+          records = await adapter.listWallets();
+          if (!valid(token)) return;
+        }
+      }
       const requested = options.walletId ?? saved.walletId;
       const candidates = records.filter(item => item.status !== 'restored' && (!configured || item.network === configured.network));
       const selected = candidates.find(item => item.id === requested) ??
         candidates.find(item => item.network === (configured?.network ?? preferences.selectedNetwork)) ??
         (configured ? undefined : candidates[0]);
       const network = configured?.network ?? selected?.network ?? config.defaultNetwork ?? preferences.selectedNetwork;
-      setProfile(configured ?? {
-        ...preferences.profiles[network],
-        ...(config.defaultElectrum ? { electrum: config.defaultElectrum } : {}),
-      });
+      setProfile(configured ?? hostProfile(network));
       setWallets(records); setDeviceHint(records.length > 0);
       setNetworkEditor(false); setDeviceVisible(false);
       if (automatic && saved.locked && selected) {
@@ -294,13 +321,14 @@ export function useWalletSession(
         callbacks.current.onCloseSheet();
         return;
       }
-      await activate(adapter, selected, options.backupPending ?? (!demoMode.current && pendingBackup(selected.id)), token);
+      const backup = selected.id === firstWalletBackupPendingId.current || (options.backupPending ?? needsBackup(selected.id));
+      await activate(adapter, selected, backup, token);
     } catch (cause) {
       if (valid(token)) setError(errorMessage(cause));
       if (!automatic) throw cause;
     }
     finally { finish(token); }
-  }, [activate, begin, clearRead, finish, makeRaw, setProfile, valid, wrapClient]);
+  }, [activate, begin, clearRead, finish, makeRaw, needsBackup, setProfile, valid, wrapClient]);
   const openWallet = useCallback(async (
     input?: NetworkProfile | { restore?: boolean }, options?: OpenOptions,
   ) => connect(input, options), [connect]);
@@ -411,7 +439,7 @@ export function useWalletSession(
       await saveNetworkPreferences(preferences);
       if (!valid(token, adapter)) return;
       setProfile(next); setWallets(records); setNetworkEditor(false);
-      if (selected) await activate(adapter, selected, !demoMode.current && pendingBackup(selected.id), token);
+      if (selected) await activate(adapter, selected, needsBackup(selected.id), token);
       else {
         selectedId.current = ''; setWalletId(''); clearRead(); setRememberedSession(null);
         if (!demoMode.current) remember('', false);
@@ -419,7 +447,7 @@ export function useWalletSession(
       }
     } catch (cause) { if (valid(token, adapter)) setSwitchError(errorMessage(cause)); throw cause; }
     finally { finish(token); }
-  }, [activate, begin, clearRead, finish, setProfile, valid]);
+  }, [activate, begin, clearRead, finish, needsBackup, setProfile, valid]);
 
   const leave = useCallback(async (stopSelected: boolean) => {
     // A stop or local lock can overtake a slow connection, create, read or switch.
@@ -449,10 +477,20 @@ export function useWalletSession(
     } finally { finish(token); }
   }, [begin, clearRead, finish, valid]);
   const disconnect = useCallback(() => leave(true), [leave]);
-  const acknowledgeBackup = useCallback(() => {
+  const acknowledgeBackup = useCallback(async () => {
     const id = selectedId.current;
+    const adapter = current.current;
     if (!id) return;
-    if (!demoMode.current) {
+    if (firstWalletBackupPendingId.current === id && adapter instanceof UmbrelWalletClient) {
+      try { await adapter.acknowledgeFirstWalletBackup(id); }
+      catch (cause) {
+        if (mounted.current && current.current === adapter && selectedId.current === id) setError(errorMessage(cause));
+        return;
+      }
+      if (firstWalletBackupPendingId.current === id) firstWalletBackupPendingId.current = null;
+      if (!mounted.current || current.current !== adapter || selectedId.current !== id) return;
+      setError('');
+    } else if (!demoMode.current) {
       try { localStorage.removeItem(BACKUP + id); }
       catch { setError('The browser could not remember the backup acknowledgement.'); return; }
     }

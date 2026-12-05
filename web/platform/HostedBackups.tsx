@@ -1,4 +1,6 @@
+import type { ReactNode } from 'react';
 import React, { useEffect, useRef, useState } from 'react';
+import { Glyph } from '../chicory/src/design/glyphs';
 
 type WalletPreview = { id: string; name: string; network: string; action: 'restore' | 'present' | 'incomplete' };
 type Preview = { wallets: WalletPreview[]; conflicts: unknown[]; settings: boolean };
@@ -26,7 +28,10 @@ function readArchive(file: File): Promise<string> {
   });
 }
 
-export function HostedBackups({ onRestored }: { onRestored?: () => void } = {}) {
+export function HostedBackups({ onRestored, children }: {
+  onRestored: () => void;
+  children: (open: () => void) => ReactNode;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<'export' | 'restore'>('export');
@@ -45,7 +50,7 @@ export function HostedBackups({ onRestored }: { onRestored?: () => void } = {}) 
   function clear() {
     setPassphrase(''); setConfirmation(''); setPreview(null); setFile(null); setNotice('');
   }
-  function close() { if (!active.current) { clear(); setOpen(false); } }
+  function close() { if (!active.current) { dialog.current?.close(); clear(); setOpen(false); } }
   function changeMode(value: 'export' | 'restore') {
     clear(); setMode(value);
   }
@@ -73,7 +78,7 @@ export function HostedBackups({ onRestored }: { onRestored?: () => void } = {}) 
           const result: Restored = (await (await post('restore', { passphrase, archive: preview.archive })).json()).result;
           if (!mounted.current) return;
           clear(); setNotice(`Restored ${result.restored.length} stopped wallet(s).${result.settings ? ' Host settings were restored.' : ''}`);
-          onRestored?.();
+          onRestored();
         } else {
           const archive = await readArchive(file);
           if (!mounted.current) return;
@@ -87,13 +92,15 @@ export function HostedBackups({ onRestored }: { onRestored?: () => void } = {}) 
   }
   const valid = mode === 'export' ? passphrase.normalize('NFKC').length >= 8 && confirmation === passphrase
     : !!file && !!passphrase && (!preview || (!preview.conflicts.length && (preview.settings || preview.wallets.some(w => w.action === 'restore'))));
-  return <div className="paired-phones hosted-backups">
-    <button type="button" className="paired-phones-open" onClick={() => setOpen(true)}>Wallet backups</button>
-    {open && <dialog ref={dialog} onCancel={e => { e.preventDefault(); close(); }} aria-labelledby="hosted-backup-title">
-      <header><h2 id="hosted-backup-title">Wallet backups</h2><button type="button" disabled={busy} onClick={close}>Close</button></header>
+  return <>
+    {children(() => setOpen(true))}
+    {open && <dialog className="host-wallet-dialog hosted-backups" ref={dialog} onCancel={e => { e.preventDefault(); close(); }} aria-labelledby="hosted-backup-title">
+      <header><h2 id="hosted-backup-title">Wallet backups</h2>
+        <button type="button" className="host-dialog-close" aria-label="Close" disabled={busy} onClick={close}><Glyph name="close" size={20} /></button>
+      </header>
       <p>Save the recovery phrases, API tokens and settings for every wallet on this host. Live Lightning channels require separate channel recovery.</p>
       <div role="group" aria-label="Backup action">
-        <button type="button" disabled={busy} aria-pressed={mode === 'export'} onClick={() => changeMode('export')}>Export</button>{' '}
+        <button type="button" disabled={busy} aria-pressed={mode === 'export'} onClick={() => changeMode('export')}>Export</button>
         <button type="button" disabled={busy} aria-pressed={mode === 'restore'} onClick={() => changeMode('restore')}>Restore</button>
       </div>
       <form onSubmit={e => { e.preventDefault(); void submit(); }}>
@@ -113,11 +120,11 @@ export function HostedBackups({ onRestored }: { onRestored?: () => void } = {}) 
           {preview.settings && <p>Restoring also applies the archived host settings.</p>}
           {!!preview.conflicts.length && <p>A wallet uses a recovery phrase or node identity already in this restore or on this host. Resolve the duplicate before restoring.</p>}
         </section>}
-        <button type="submit" disabled={busy || !valid}>
+        <button type="submit" className="host-dialog-primary" disabled={busy || !valid}>
           {busy ? 'Please wait…' : mode === 'export' ? 'Download encrypted backup' : preview ? 'Restore from this archive' : 'Inspect archive'}
         </button>
       </form>
       {notice && <p role="status">{notice}</p>}
     </dialog>}
-  </div>;
+  </>;
 }

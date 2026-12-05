@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
+import React, { memo, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { HostInstance } from 'react-native';
 import Reanimated, {
@@ -7,6 +7,8 @@ import Reanimated, {
   withTiming,
 } from 'react-native-reanimated';
 import type { WalletRecord } from '@beignet/wallet-core';
+import { HostedBackups } from '../../../../platform/HostedBackups';
+import { HostedSettings } from '../../../../platform/HostedSettings';
 import { copy } from '../../design/copy';
 import { Glyph } from '../../design/glyphs';
 import { haptics } from '../../design/haptics';
@@ -82,6 +84,7 @@ export function Picker({
     return true;
   });
   const focus = useFocus();
+  const host = useContext(HostedSettings);
   const [chosen, setChosen] = useState<string | null>(null);
   const open = useCallback(
     (wallet: WalletRecord) => {
@@ -169,6 +172,10 @@ export function Picker({
         ) : null}
       </View>
       <View style={styles.bar}>
+        {host && <HostedBackups onRestored={host.onRestored}>
+          {open => <GlyphButton glyph="key" size={SIZES.cog} label="Wallet backups"
+            disabled={selecting} onPress={open} />}
+        </HostedBackups>}
         <GlyphButton
           glyph="restore"
           size={SIZES.cog}

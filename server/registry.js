@@ -49,7 +49,7 @@ class Registry {
 		}
 	}
 
-	save() {
+	save(records = this.records.values()) {
 		if (this.loadError) {
 			throw new Error(
 				`registry file could not be parsed; refusing to overwrite it (${this.loadError.message})` +
@@ -58,7 +58,7 @@ class Registry {
 		}
 		fs.mkdirSync(path.dirname(this.file), { recursive: true });
 		const tmp = `${this.file}.tmp`;
-		fs.writeFileSync(tmp, JSON.stringify([...this.records.values()], null, 2));
+		fs.writeFileSync(tmp, JSON.stringify([...records], null, 2));
 		fs.renameSync(tmp, this.file);
 	}
 
@@ -73,6 +73,18 @@ class Registry {
 	upsert(rec) {
 		this.records.set(rec.id, rec);
 		this.save();
+	}
+
+	// First-open retries must see only identities and acknowledgements that
+	// reached disk. Leave the current record untouched when persistence fails.
+	upsertPersisted(rec) {
+		const records = new Map(this.records).set(rec.id, rec);
+		this.save(records.values());
+		// Daemon callbacks may hold the live record while an owner confirms
+		// backup. Their next save must retain that acknowledgement.
+		const current = this.records.get(rec.id);
+		if (current) Object.assign(current, rec);
+		else this.records.set(rec.id, rec);
 	}
 
 	remove(id) {

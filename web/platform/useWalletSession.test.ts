@@ -168,7 +168,7 @@ test('a late opening snapshot cannot land or release the latch of an ongoing loc
   assert.equal(app.session.closing, false);
 });
 
-test('default creation runs once and pending backup survives a page reload', async () => {
+test('manual creation on an older host runs once and its backup reminder survives a reload', async () => {
   const records: WalletRecord[] = [];
   const host = new Host(records);
   const creator = new Host(records);
@@ -195,6 +195,133 @@ test('default creation runs once and pending backup survives a page reload', asy
   await act(async () => { reloaded.session.acknowledgeBackup(); });
   assert.equal(local.getItem(`chicory:backup-pending:${newRecord.id}`), null);
   assert.equal(reloaded.session.rememberedSession?.backupPending, false);
+});
+
+test('fresh host opens its first wallet and remembers the backup across browsers', async () => {
+  const host = new Host([]);
+  const electrum = { host: 'electrum.local', port: 50001, tls: false };
+  let pendingId: string | null = null;
+  host.config = async () => ({
+    defaultNetwork: 'mainnet', irohAvailable: false, defaultElectrum: electrum,
+    firstWalletBackupPendingId: pendingId,
+  } as unknown as HostConfig);
+  let firstOpens = 0;
+  host.ensureFirstWallet = async input => {
+    firstOpens++;
+    assert.deepEqual(input, { network: 'mainnet', primaryUri: DEFAULT_PRIMARY_URI, electrum });
+    host.records.push(newRecord);
+    return pendingId = newRecord.id;
+  };
+  const first = await mount(host);
+  assert.equal(first.session.snapshot?.wallet.id, newRecord.id);
+  assert.equal(first.session.rememberedSession?.backupPending, true);
+  assert.ok(!host.events.includes('create'));
+  await first.unmount();
+  local.entries.clear(); sessionStore.entries.clear();
+  const second = await mount(host);
+  assert.equal(firstOpens, 1);
+  assert.equal(second.session.rememberedSession?.backupPending, true);
+  host.acknowledgeFirstWalletBackup = async () => { throw new Error('Host unavailable'); };
+  await act(async () => { await second.session.acknowledgeBackup(); });
+  assert.equal(second.session.rememberedSession?.backupPending, true);
+  assert.match(second.session.error, /Host unavailable/);
+  host.acknowledgeFirstWalletBackup = async id => { assert.equal(id, newRecord.id); pendingId = null; };
+  await act(async () => { await second.session.acknowledgeBackup(); });
+  assert.equal(second.session.rememberedSession?.backupPending, false);
+  assert.equal(second.session.error, '');
+  await second.unmount();
+  local.entries.clear(); sessionStore.entries.clear();
+  const third = await mount(host);
+  assert.equal(third.session.snapshot?.wallet.id, newRecord.id);
+  assert.equal(third.session.rememberedSession?.backupPending, false);
+  assert.equal(firstOpens, 1);
+});
+
+test('a declined first open relists existing wallets and respects a restore hold', async () => {
+  const host = new Host([]);
+  host.config = async () => ({ defaultNetwork: 'mainnet', firstWalletBackupPendingId: null } as unknown as HostConfig);
+  host.ensureFirstWallet = async () => {
+    host.records.push({ ...record, status: 'restored' });
+    return null;
+  };
+  const app = await mount(host);
+  assert.equal(app.session.walletId, '');
+  assert.deepEqual(app.session.wallets.map(w => w.id), [record.id]);
+  assert.ok(!host.events.some(event => /^(create|resume:|start:)/.test(event)));
+});
+
+test('a late first-open response after a lock never selects or starts the wallet', async () => {
+  const host = new Host([]);
+  const response = deferred<string | null>();
+  host.config = async () => ({ defaultNetwork: 'mainnet', firstWalletBackupPendingId: null } as unknown as HostConfig);
+  host.ensureFirstWallet = () => { host.events.push('first-open'); return response.promise; };
+  const app = await mount(host);
+  assert.ok(host.events.includes('first-open'));
+  await act(async () => {
+    await app.session.disconnect();
+    host.records.push(newRecord);
+    response.resolve(newRecord.id);
+  });
+  assert.equal(app.session.walletId, '');
+  assert.equal(app.session.client, null);
+  assert.ok(!host.events.some(event => /^(create|resume:|start:)/.test(event)));
+});
+
+test('a lost first-open reply recovers the same wallet and reminder on retry', async () => {
+  const records: WalletRecord[] = [];
+  const host = new Host(records);
+  const retry = new Host(records);
+  const config = async () => ({
+    defaultNetwork: 'mainnet', firstWalletBackupPendingId: records[0]?.id ?? null,
+  } as unknown as HostConfig);
+  host.config = retry.config = config;
+  host.ensureFirstWallet = async () => {
+    records.push(newRecord);
+    throw new Error('Host disconnected');
+  };
+  const app = await mount(host, [retry]);
+  assert.equal(app.session.walletId, '');
+  assert.match(app.session.error, /disconnected/);
+  await act(async () => { await app.session.openWallet(); });
+  assert.equal(app.session.snapshot?.wallet.id, newRecord.id);
+  assert.equal(app.session.rememberedSession?.backupPending, true);
+  assert.equal(app.session.error, '');
+  assert.equal(records.length, 1);
+});
+
+test('first open on regtest waits for a primary and uses the configured regtest services', async () => {
+  const host = new Host([]);
+  const electrum = { host: 'regtest.local', port: 60401, tls: false };
+  host.config = async () => ({
+    defaultNetwork: 'regtest', defaultElectrum: electrum, firstWalletBackupPendingId: null,
+  } as unknown as HostConfig);
+  const primaryUri = parsePrimaryUri(DEFAULT_PRIMARY_URI).pubkey + '@regtest.local:9735';
+  let calls = 0;
+  host.ensureFirstWallet = async input => {
+    calls++;
+    assert.deepEqual(input, { network: 'regtest', electrum, primaryUri });
+    host.records.push(testRecord);
+    return testRecord.id;
+  };
+  const app = await mount(host);
+  assert.equal(calls, 0);
+  assert.equal(app.session.activeProfile.network, 'regtest');
+  assert.equal(app.session.walletId, '');
+  const { saveNetworkPreferences, defaultPreferences } = await import('../chicory/src/services/networks.ts');
+  const preferences = defaultPreferences();
+  preferences.profiles.regtest.primaryUri = primaryUri;
+  await saveNetworkPreferences(preferences);
+  try {
+    await act(async () => { await app.session.openWallet({ restore: true }); });
+    assert.equal(calls, 0);
+    await act(async () => { await app.session.openWallet(); });
+    assert.equal(calls, 1);
+    assert.equal(app.session.snapshot?.wallet.id, testRecord.id);
+    assert.equal(app.session.rememberedSession?.backupPending, true);
+  } finally {
+    const Keychain = await import('./keychain.ts');
+    await Keychain.resetGenericPassword({ service: 'com.beignet.wallet.network-profiles' });
+  }
 });
 
 test('opening restore and leaving the picker keep the previous daemon running', async () => {
@@ -455,6 +582,7 @@ test('only the Iroh default gives way to the onion address, and only where Iroh 
 test('a restored wallet stays in the picker until its owner chooses it', async () => {
   const restored = { ...record, status: 'restored' };
   const host = new Host([restored]);
+  host.config = async () => ({ defaultNetwork: 'mainnet', firstWalletBackupPendingId: null } as unknown as HostConfig);
   const app = await mount(host);
   assert.equal(app.session.walletId, '');
   assert.deepEqual(app.session.wallets.map(w => w.id), [record.id]);

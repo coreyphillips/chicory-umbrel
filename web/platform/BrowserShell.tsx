@@ -5,8 +5,7 @@ import type { PropsWithChildren } from 'react';
 import { Glyph } from '../chicory/src/design/glyphs';
 import type { GlyphName } from '../chicory/src/design/glyphs';
 import { Bloom } from '../chicory/src/glyphs/Bloom';
-import { PairedPhones } from './PairedPhones';
-import { HostedBackups } from './HostedBackups';
+import { HostedSettings, useReceiptPreference } from './HostedSettings';
 import { HostedReceiptAlerts } from './HostedReceiptAlerts';
 import { useStage } from '../chicory/src/stage/StageContext';
 import type { useWalletSession } from './useWalletSession';
@@ -49,8 +48,16 @@ export function BrowserShell({ session, phase, children }: PropsWithChildren<{
   const connection = counts.total > 1
     ? `${counts.connected} of ${counts.total} primaries connected`
     : connected ? 'Primary connected' : 'Primary disconnected';
-  const showBackups = document.documentElement.dataset.demo !== 'true' && !state.busy &&
-    !state.overlay && !choosing && ((ready && active === 'settings') || phase.kind === 'picker');
+  const hostWallet = ready && !choosing && snapshot && !snapshot.demo && session.walletId === wallet.id ? wallet : null;
+  const receipts = useReceiptPreference(hostWallet?.network, hostWallet?.id);
+  const picker = phase.kind === 'picker' && document.documentElement.dataset.demo !== 'true';
+  const hostedSettings = !choosing && !state.busy && !state.overlay && (picker || (hostWallet && active === 'settings'))
+    ? {
+        receipts, wallets: session.wallets,
+        selectWallet: (record: (typeof session.wallets)[number]) => { void session.selectWallet(record).catch(() => {}); },
+        onRestored: () => { void session.openWallet({ restore: true }).catch(() => {}); },
+      }
+    : null;
   const modifier = /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl+';
   return (
     <div className="browser-shell">
@@ -60,45 +67,29 @@ export function BrowserShell({ session, phase, children }: PropsWithChildren<{
         <nav aria-label="Wallet">
           {navigation.map(item => <button key={item.name} type="button"
             aria-current={active === item.name ? 'page' : undefined}
-            disabled={blocked} aria-label={item.label} title={`${item.label} (${modifier}${shortcuts[item.name]})`}
+            data-scene={item.name} disabled={blocked} aria-label={item.label} title={`${item.label} (${modifier}${shortcuts[item.name]})`}
             onClick={() => actions.navigate(item.name)}>
             <Glyph name={item.glyph} size={20} color="currentColor" />
-            <span>{item.label}</span>
+            <span className="browser-nav-label">{item.label}</span>
+            <kbd aria-hidden="true">{modifier}{shortcuts[item.name]}</kbd>
           </button>)}
         </nav>
-        {phase.kind !== 'locked' && <div className="browser-wallet-identity">
-          <label htmlFor="browser-wallet-selector" className="browser-wallet-caption">Wallet</label>
-          <select id="browser-wallet-selector" aria-label="Wallet" value={session.walletId}
-            disabled={!session.client || state.busy || choosing || !!state.overlay}
-            onChange={event => {
-              const selected = session.wallets.find(item => item.id === event.target.value);
-              if (selected && !state.busy && !choosing && !state.overlay)
-                void session.selectWallet(selected).catch(() => {});
-            }}>
-            {!session.walletId && <option value="">Choose wallet</option>}
-            {session.wallets.map(item => <option key={item.id} value={item.id}>
-              {item.name}{session.wallets.filter(other => other.name === item.name).length > 1 ? ` (${item.id.slice(0, 6)})` : ''}
-            </option>)}
-          </select>
-          <span className="browser-network" title={connection} aria-label={`${network}, ${connection}`}><i data-connected={connected} />{network}{counts.total > 1 && ` · ${counts.connected}/${counts.total}`}</span>
+        {phase.kind !== 'locked' && <div className="browser-wallet-identity" data-wallet={session.walletId || undefined}>
+          <span className="browser-network" title={`${network}, ${connection}`} aria-label={`${network}, ${connection}`}>
+            <i data-connected={connected} /><span>{network}</span>
+          </span>
+          {!snapshot?.demo && <span className="browser-device-caption">On Umbrel</span>}
         </div>}
       </aside>
       <main id="wallet-workspace" className="browser-stage" tabIndex={-1}>
-        {ready && !choosing && session.snapshot && !session.snapshot.demo && session.walletId === wallet.id &&
-          <HostedReceiptAlerts key={`${wallet.network}:${wallet.id}`} snapshot={session.snapshot}
-            showPreference={active === 'settings' && !state.busy && !state.overlay} />}
-        {ready && !choosing && session.snapshot && !session.snapshot.demo && session.walletId === wallet.id &&
-          active === 'settings' && !state.busy && !state.overlay &&
-          <PairedPhones key={wallet.network + wallet.id} walletId={wallet.id} name={wallet.name} network={wallet.network} />}
-        {showBackups && <HostedBackups onRestored={() => {
-          void session.openWallet({ restore: true }).catch(() => {});
-        }} />}
+        {hostWallet && snapshot && receipts?.enabled &&
+          <HostedReceiptAlerts key={hostWallet.network + hostWallet.id} snapshot={snapshot} />}
         {ready && session.showingLastBalance && snapshot && (
           <div className="browser-last-balance" role="status">
             Last confirmed balance as of {new Date(snapshot.updatedAt).toLocaleString()}. Waiting for the wallet.
           </div>
         )}
-        {children}
+        <HostedSettings.Provider value={hostedSettings}>{children}</HostedSettings.Provider>
       </main>
     </div>
   );
