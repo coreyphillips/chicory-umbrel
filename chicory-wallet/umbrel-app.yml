@@ -4,7 +4,7 @@ name: Chicory
 tagline: Self-custodial Bitcoin and Lightning wallet
 icon: https://raw.githubusercontent.com/coreyphillips/chicory-umbrel/main/chicory-wallet/icon.png
 category: bitcoin
-version: "0.1.2"
+version: "0.1.4"
 port: 3016
 description: >-
   Send and receive Bitcoin and Lightning payments from a wallet running on
@@ -26,9 +26,7 @@ gallery:
 dependencies: []
 path: ""
 releaseNotes: >-
-  Chicory opens a running wallet faster and updates the connection indicator
-  as the Lightning primary comes online. Send and Receive fit the keypad to
-  your screen, with the amount beside the keys in short, wide windows.
-  Payment confirmation and QR actions fit on small screens, and an enlarged
-  QR stays inside the wallet pane. The sidebar now shows just the network
-  and connection indicator at the bottom.
+  Overview keeps payment actions and recent activity in reach on short screens.
+  Activity keeps the selected payment visible on desktop and supports faster
+  keyboard search. Settings labels and switches work better on narrow screens.
+  Under Paired phones, tap the pairing QR to copy its invitation.
