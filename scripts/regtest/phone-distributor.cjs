@@ -13,7 +13,7 @@ key.generateKeys();
 const auth = crypto.randomBytes(16);
 const endpoint = '/push/' + crypto.randomBytes(24).toString('hex');
 fs.writeFileSync('/tmp/phone-subscription.json', JSON.stringify({
-  provider: 'unifiedpush', endpoint: 'https://distributor:8443' + endpoint,
+  provider: 'unifiedpush', showDetails: true, endpoint: 'https://distributor:8443' + endpoint,
   keys: { p256dh: key.getPublicKey().toString('base64url'), auth: auth.toString('base64url') },
 }), { mode: 0o600 });
 https.createServer({ cert: fs.readFileSync('/tls/cert.pem'), key: fs.readFileSync('/tls/key.pem') }, async (req, res) => {
@@ -27,7 +27,7 @@ https.createServer({ cert: fs.readFileSync('/tls/cert.pem'), key: fs.readFileSyn
     const message = JSON.parse(ece.decrypt(Buffer.concat(bytes), {
       version: 'aes128gcm', privateKey: key, authSecret: auth,
     }));
-    assert.deepEqual(message, { type: 'chicory.receipt.v1' });
+    assert.deepEqual(message, { type: 'chicory.receipt.v1', receipt: { count: 1, amountSats: 1000, method: 'lightning' } });
     fs.appendFileSync('/tmp/phone-deliveries.jsonl', JSON.stringify(message) + '\n', { mode: 0o600 });
     res.writeHead(201).end();
   } catch { res.writeHead(400).end(); }

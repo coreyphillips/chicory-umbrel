@@ -18,7 +18,7 @@ test('an unconfigured host advertises neither provider', (t) => {
   assert.deepEqual(p.capabilities(), { apns: false, unifiedpush: false });
   assert.throws(() => p.validate({ provider: 'apns' }), { code: 'PUSH_UNAVAILABLE' });
 });
-test('Web Push uses a durable VAPID key, an approved origin, and an encrypted generic alert', async (t) => {
+test('Web Push encrypts only the fields requested by this phone and pads detailed previews', async (t) => {
   const dir = directory(t);
   const env = {
     CHICORY_UNIFIEDPUSH_ORIGINS: 'https://distributor.example',
@@ -32,6 +32,7 @@ test('Web Push uses a durable VAPID key, an approved origin, and an encrypted ge
     endpoint: 'https://distributor.example/up/opaque',
     keys: { p256dh: receiver.getPublicKey().toString('base64url'), auth: auth.toString('base64url') },
   };
+  const messages = [], sizes = [];
   const provider = createReceiptProviders(dir, env, {
     post: async (request) => {
       assert.equal(request.endpoint, sub.endpoint);
@@ -44,7 +45,8 @@ test('Web Push uses a durable VAPID key, an approved origin, and an encrypted ge
         privateKey: receiver,
         authSecret: auth,
       });
-      assert.deepEqual(JSON.parse(payload), { type: 'chicory.receipt.v1' });
+      messages.push(JSON.parse(payload));
+      sizes.push(request.body.length);
       return 'sent';
     },
   });
@@ -56,7 +58,23 @@ test('Web Push uses a durable VAPID key, an approved origin, and an encrypted ge
   ]) {
     assert.throws(() => provider.validate({ ...sub, endpoint }), { code: 'INVALID_SUBSCRIPTION' });
   }
-  assert.equal(await provider.send(sub, crypto.randomUUID(), new AbortController().signal), 'sent');
+  assert.equal(provider.capabilities().receiptDetails, true);
+  assert.deepEqual(provider.validate({ ...sub, showDetails: false }), sub);
+  assert.throws(() => provider.validate({ ...sub, showDetails: 'true' }), { code: 'INVALID_SUBSCRIPTION' });
+  const summary = { count: 1, amountSats: 2100, method: 'lightning', walletName: 'private', paymentHash: 'private' };
+  const detailed = { ...sub, showDetails: true };
+  const send = (subscription, receipt) => provider.send(subscription, crypto.randomUUID(), new AbortController().signal, receipt);
+  assert.equal(await send(sub, summary), 'sent');
+  assert.equal(await send(detailed, summary), 'sent');
+  assert.equal(await send(detailed, { count: 3, amountSats: -1, method: 'private' }), 'sent');
+  assert.equal(await send(detailed, { count: 0 }), 'sent');
+  assert.deepEqual(messages, [
+    { type: 'chicory.receipt.v1' },
+    { type: 'chicory.receipt.v1', receipt: { count: 1, amountSats: 2100, method: 'lightning' } },
+    { type: 'chicory.receipt.v1', receipt: { count: 3 } },
+    { type: 'chicory.receipt.v1' },
+  ]);
+  assert.equal(sizes[1], sizes[2]);
 });
 test('APNs signs a provider token and issues a user-visible production notification to the pinned app', async (t) => {
   const dir = directory(t);
@@ -103,7 +121,8 @@ test('APNs signs a provider token and issues a user-visible production notificat
   assert.throws(() => provider.validate({ ...sub, binding: 'wallet name' }), {
     code: 'INVALID_SUBSCRIPTION',
   });
-  assert.equal(await provider.send(sub, id), 'sent');
+  assert.equal(await provider.send({ ...sub, showDetails: true }, id, undefined,
+    { count: 1, amountSats: 2100, method: 'lightning' }), 'sent');
   assert.equal(remote, 'https://api.push.apple.com');
   const [head, claims, signature] = headers.authorization.slice(7).split('.');
   assert(
@@ -118,7 +137,7 @@ test('APNs signs a provider token and issues a user-visible production notificat
   assert.equal(headers['apns-push-type'], 'alert');
   assert.equal(headers[':path'], '/3/device/' + token);
   assert.deepEqual(body, {
-    aps: { alert: { title: 'Chicory', body: 'Open Chicory to check Activity.' }, sound: 'default' },
+    aps: { alert: { title: 'Payment received', body: 'Your Umbrel wallet received a payment.' }, sound: 'default' },
     type: 'chicory.receipt.v1',
     binding,
   });
@@ -173,7 +192,8 @@ test('an installation sends opaque APNs routes through a fixed HTTPS relay witho
   );
   const id = crypto.randomUUID();
   assert.equal((await fetch(local, { method: 'POST' })).status, 401);
-  assert.equal(await provider.send({ ...allowed, description: 'private amount' }, id), 'sent');
+  assert.equal(await provider.send({ ...allowed, showDetails: true, description: 'private amount' }, id, undefined,
+    { count: 1, amountSats: 2100 }), 'sent');
   assert.deepEqual(calls, [{ id, sub: allowed }]);
   provider.close();
 });

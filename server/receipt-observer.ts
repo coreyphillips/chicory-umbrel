@@ -9,7 +9,14 @@ function id(method: ReceiptMethod, reference?: string): ReceiptId | undefined {
   if (reference && /^[a-f\d]{64}$/i.test(reference)) return `${method}:${reference.toLowerCase()}`;
 }
 
-function settledIds(row: Activity): ReceiptId[] {
+type SettledReceipt = { reference: ReceiptId; amountSats?: number };
+
+function settled(method: ReceiptMethod, identifier: string | undefined, amountSats: number): SettledReceipt[] {
+  const reference = id(method, identifier);
+  return reference ? [{ reference, amountSats }] : [];
+}
+
+function settledReceipts(row: Activity): SettledReceipt[] {
   if (row.kind !== 'received' || !Number.isSafeInteger(row.amountSats) || row.amountSats <= 0) return [];
 
   const receipt = row.receiveStatus;
@@ -17,18 +24,17 @@ function settledIds(row: Activity): ReceiptId[] {
     // A raw Bitcoin row can later appear under the paid request. Its actual
     // confirmed transaction keeps the same identity across both shapes.
     return (receipt.transactions ?? []).filter(tx => tx.confirmed && tx.amountSats > 0)
-      .map(tx => id('bitcoin', tx.txid)).filter((ref): ref is ReceiptId => !!ref);
+      .flatMap(tx => settled('bitcoin', tx.txid, tx.amountSats));
   }
   if (row.status !== 'completed' || (receipt && receipt.phase !== 'completed')) return [];
   if (receipt?.method === 'direct-funding') {
     // wallet-core joins the receiver's PAID offer receipt to its locked funding
     // transaction. A bare channel open or splice has no such receive status.
-    const funding = id('funding', receipt.fundingTxid);
-    return funding && id('lightning', receipt.paymentHash) && receipt.confirmedSats === row.amountSats &&
-      receipt.receivedSats === row.amountSats && receipt.pendingSats === 0 ? [funding] : [];
+    return id('lightning', receipt.paymentHash) && receipt.confirmedSats === row.amountSats &&
+      receipt.receivedSats === row.amountSats && receipt.pendingSats === 0
+      ? settled('funding', receipt.fundingTxid, row.amountSats) : [];
   }
-  const reference = row.txid ? id('bitcoin', row.txid) : id('lightning', row.paymentHash);
-  return reference ? [reference] : [];
+  return row.txid ? settled('bitcoin', row.txid, row.amountSats) : settled('lightning', row.paymentHash, row.amountSats);
 }
 
 /** The host persists these identities alongside its pending deliveries. No payment details are retained. */
@@ -39,7 +45,7 @@ export class ReceiptObserver {
   private scope = '';
   private since = 0;
   private updatedAt = 0;
-  private readonly confirmed = new Set<ReceiptId>();
+  private readonly confirmed = new Map<ReceiptId, SettledReceipt>();
   private readonly seen = new Set<ReceiptId>();
   private readonly pending = new Set<string>();
 
@@ -57,6 +63,29 @@ export class ReceiptObserver {
   }
 
   isConfirmed(reference: ReceiptId) { return this.confirmed.has(reference); }
+
+  // Keep amounts in the current snapshot only. A retry rechecks the amounts and
+  // confirmation along with its original pending receipt identities.
+  summarize(references: ReceiptId[]) {
+    const receipts = new Set<SettledReceipt>();
+    for (const reference of references) {
+      const receipt = this.confirmed.get(reference);
+      if (receipt) receipts.add(receipt);
+    }
+    if (!receipts.size) return;
+    const methods = new Set<string>();
+    let total = 0;
+    for (const { reference, amountSats } of receipts) {
+      const method = reference.split(':', 1)[0];
+      methods.add(method === 'funding' ? 'direct-funding' : method);
+      total += amountSats ?? NaN;
+    }
+    return {
+      count: receipts.size,
+      ...(methods.size === 1 && { method: [...methods][0] }),
+      ...(Number.isSafeInteger(total) && total > 0 && { amountSats: total }),
+    };
+  }
 
   observe({ wallet, demo, activity, updatedAt }: ReceiptSnapshot): ReceiptId[] {
     if (demo || !Number.isFinite(updatedAt) || updatedAt <= 0) return [];
@@ -94,7 +123,7 @@ export class ReceiptObserver {
     for (const row of activity) {
       if (row.receiveStatusUnavailable) {
         // An unqueried request can look pending while its old receipt is backfilled.
-        if (initial) for (const reference of settledIds(row)) this.seen.add(reference);
+        if (initial) for (const { reference } of settledReceipts(row)) this.seen.add(reference);
         continue;
       }
       if ((row.kind === 'received' || row.kind === 'request') && row.status === 'pending') {
@@ -105,13 +134,18 @@ export class ReceiptObserver {
         if (funding) this.pending.add(funding);
       }
       const observedPending = this.pending.has(row.id);
-      for (const reference of settledIds(row)) {
+      for (const receipt of settledReceipts(row)) {
+        const { reference } = receipt;
         if (internal.has(reference)) continue;
-        this.confirmed.add(reference);
+        // More than one Activity row can show part or all of one transaction.
+        // Its identity is certain, but the rows alone cannot establish its total.
+        if (this.confirmed.has(reference) || !Number.isSafeInteger(receipt.amountSats))
+          delete receipt.amountSats;
+        this.confirmed.set(reference, receipt);
         if (reference.startsWith('funding:')) {
           // A pending raw-chain delivery keeps its identity if Activity learns
           // the same transaction was an externally paid funding offer.
-          this.confirmed.add(`bitcoin:${reference.split(':')[1]}`);
+          this.confirmed.set(`bitcoin:${reference.split(':')[1]}`, receipt);
         } else if (reference.startsWith('bitcoin:')) {
           this.seen.add(`funding:${reference.split(':')[1]}`);
         }

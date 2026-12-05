@@ -144,7 +144,7 @@ function appleProvider(env, connect) {
         });
         req.end(
           JSON.stringify({
-            aps: { alert: { title: 'Chicory', body: 'Open Chicory to check Activity.' }, sound: 'default' },
+            aps: { alert: { title: 'Payment received', body: 'Your Umbrel wallet received a payment.' }, sound: 'default' },
             type: TYPE,
             ...(subscription.binding ? { binding: subscription.binding } : {}),
           })
@@ -274,22 +274,34 @@ function createReceiptProviders(
     } catch {
       throw invalid();
     }
-    return { provider: 'unifiedpush', endpoint: url.href, keys: { p256dh, auth } };
+    if (value.showDetails !== undefined && typeof value.showDetails !== 'boolean') throw invalid();
+    return { provider: 'unifiedpush', endpoint: url.href, keys: { p256dh, auth },
+      ...(value.showDetails === true && { showDetails: true }) };
   }
   return {
     capabilities: () => ({
       apns: !!apple,
       unifiedpush: !!keys,
-      ...(keys ? { vapidPublicKey: keys.publicKey } : {}),
+      ...(keys ? { vapidPublicKey: keys.publicKey, receiptDetails: true } : {}),
     }),
     androidSettings,
     setAndroidSettings: value => configureAndroid(value, true),
     canDeliver: sub => sub.provider !== 'unifiedpush' || (!!keys && allowed.has(URL.parse(sub.endpoint)?.origin)),
     validate,
-    async send(subscription, id, signal) {
+    async send(subscription, id, signal, receipt) {
       const sub = validate(subscription);
       if (sub.provider === 'apns') return apple.send(sub, id, signal);
-      const request = webPush.generateRequestDetails(sub, JSON.stringify({ type: TYPE }), {
+      const payload = { type: TYPE };
+      if (sub.showDetails && Number.isSafeInteger(receipt?.count) && receipt.count > 0) {
+        payload.receipt = { count: receipt.count };
+        if (Number.isSafeInteger(receipt.amountSats) && receipt.amountSats > 0)
+          payload.receipt.amountSats = receipt.amountSats;
+        if (['bitcoin', 'lightning', 'direct-funding'].includes(receipt.method))
+          payload.receipt.method = receipt.method;
+      }
+      // Keep the encrypted preview's size independent of the amount and rail.
+      const message = JSON.stringify(payload);
+      const request = webPush.generateRequestDetails(sub, payload.receipt ? message.padEnd(160) : message, {
         TTL: 86400,
         urgency: 'normal',
         topic: id.replaceAll('-', ''),

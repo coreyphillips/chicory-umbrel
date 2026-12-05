@@ -32,9 +32,9 @@ function fixture(t) {
     providers: {
       capabilities: () => ({}),
       validate: (s) => s,
-      async send(sub, id, signal) {
+      async send(sub, id, signal, receipt) {
         assert.equal(signal.aborted, false);
-        f.sent.push({ sub, id });
+        f.sent.push({ sub, id, receipt });
         return f.result;
       },
     },
@@ -269,4 +269,63 @@ test('removing a server while a phone registers prevents enrollment after its sn
   await assert.rejects(registration, { code: 'PUSH_UNAVAILABLE' });
   await worker.reconcile();
   assert.equal(scans, 1);
+});
+
+test('each phone controls its preview and a retried batch uses current confirmation evidence', async t => {
+  const f = fixture(t);
+  const details = { provider: 'unifiedpush', showDetails: true };
+  const otherPhone = { ...grant, deviceId: 'b'.repeat(64) };
+  await f.worker.setSubscription(grant, details);
+  await f.worker.setSubscription(otherPhone, { provider: 'unifiedpush' });
+  const deposit = { ...row('b', ++f.time), amountSats: 4200, receiveStatus: {
+    method: 'bitcoin', phase: 'partial', transactions: [
+      { txid: 'a'.repeat(64), amountSats: 180, confirmed: true },
+      { txid: 'd'.repeat(64), amountSats: 4020, confirmed: false },
+    ],
+  } };
+  f.rows = [deposit, row('c', f.time)];
+  f.result = 'retry';
+  await f.worker.reconcile();
+  assert.deepEqual(f.sent.map(d => d.receipt), [{ count: 2, amountSats: 680 }, undefined]);
+  await f.worker.close();
+  f.open();
+  f.time += 31000;
+  deposit.receiveStatus.transactions[0].confirmed = false;
+  await f.worker.reconcile();
+  assert.deepEqual(f.sent.slice(2).map(d => d.receipt), [{ count: 1, amountSats: 500, method: 'lightning' }, undefined]);
+  await f.worker.setSubscription(grant, { provider: 'unifiedpush' });
+  f.result = 'sent';
+  f.time += 65000;
+  await f.worker.reconcile();
+  assert.deepEqual(f.sent.slice(4).map(d => d.receipt), [undefined, undefined]);
+});
+
+test('detailed alerts count each confirmed identity once and omit ambiguous or unsafe totals', async t => {
+  const f = fixture(t);
+  await f.worker.setSubscription(grant, { provider: 'unifiedpush', showDetails: true });
+  const tx = { ...row('a', ++f.time), txid: 'a'.repeat(64) };
+  f.rows = [tx, { ...tx, id: 'another activity row', amountSats: 100 }];
+  await f.worker.reconcile();
+  assert.deepEqual(f.sent[0].receipt, { count: 1, method: 'bitcoin' });
+  f.rows.push({ ...row('b', ++f.time), amountSats: Number.MAX_SAFE_INTEGER }, row('c', f.time));
+  await f.worker.reconcile();
+  assert.deepEqual(f.sent[1].receipt, { count: 2, method: 'lightning' });
+});
+
+test('a queued on-chain receipt that resolves to direct funding shows the confirmed funding amount', async t => {
+  const f = fixture(t);
+  await f.worker.setSubscription(grant, { provider: 'unifiedpush', showDetails: true });
+  const txid = 'f'.repeat(64);
+  f.rows = [{ ...row('a', ++f.time), txid }];
+  f.result = 'retry';
+  await f.worker.reconcile();
+  assert.deepEqual(f.sent[0].receipt, { count: 1, method: 'bitcoin', amountSats: 500 });
+  const funding = row('b', f.time);
+  f.rows = [{ ...funding, receiveStatus: { method: 'direct-funding', phase: 'completed', fundingTxid: txid,
+    paymentHash: funding.paymentHash, receivedSats: 500, confirmedSats: 500, pendingSats: 0 } }];
+  f.result = 'sent';
+  f.time += 31000;
+  await f.worker.reconcile();
+  assert.equal(f.sent[0].id, f.sent[1].id);
+  assert.deepEqual(f.sent[1].receipt, { count: 1, method: 'direct-funding', amountSats: 500 });
 });
