@@ -7,14 +7,13 @@ import React, {
 } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Clipboard from '@react-native-clipboard/clipboard';
-import type { WalletDiagnostics } from '@beignet/wallet-core';
 import { announce } from '../../design/announce';
 import { copy } from '../../design/copy';
 import { palette } from '../../design/palette';
 import { SAFETY_CODE } from '../../motion/speech';
 import { recentDiagnostics } from '../../services/diagnosticLog';
 import type { DiagnosticEntry } from '../../services/diagnosticLog';
-import { threadCount } from '../../services/processInfo';
+import { hostDiagnostics } from '../../../../platform/hostDiagnostics';
 import type { WalletAdapter } from '../../services/wallet';
 import { fonts, radius, space, type } from '../../theme';
 import { Action, BREAK, Note, Working } from './ui';
@@ -111,22 +110,9 @@ function RecentErrors({ entries }: { entries: DiagnosticEntry[] }) {
   );
 }
 
-/**
- * What the engine reports about itself, on request. Figures only, the way
- * the shared client reads them: setup, the last channelize decision and the
- * last direct-funding offer, the chain tip, peers, channels, coins. It exists
- * so a stuck move or a refused payer can be read off the phone instead of
- * guessed at. The process's thread count sits beside the engine's figures,
- * so a copied report shows a process growing towards the system's limit.
- * Above it sit the app's own recent errors, in full.
- *
- * It is what Settings > Help > Diagnostics opens, drawn only while its row
- * is open, so it reads the report as it opens and again on Refresh, and the
- * report is turned into text only then, never on every Settings render.
- */
+/** Settings and the offline screen share the same redacted host and wallet report. */
 export function DiagnosticsPanel({ client }: { client: WalletAdapter }) {
-  const [report, setReport] = useState<WalletDiagnostics | null>(null);
-  const [threads, setThreads] = useState<number | null>(null);
+  const [text, setText] = useState('');
   const [events, setEvents] = useState<DiagnosticEntry[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -135,20 +121,20 @@ export function DiagnosticsPanel({ client }: { client: WalletAdapter }) {
   const load = useCallback(async () => {
     setBusy(true);
     setError('');
-    setEvents(recentDiagnostics());
-    threadCount().then(count => {
-      if (alive.current) setThreads(count);
-    });
-    try {
-      const next = await client.diagnostics();
-      if (alive.current) setReport(next);
-    } catch (e) {
-      if (alive.current) {
-        setError(e instanceof Error ? e.message : words.unreadable);
-      }
-    } finally {
-      if (alive.current) setBusy(false);
+    const entries = recentDiagnostics();
+    setEvents(entries);
+    const [config, wallet] = await Promise.allSettled([client.getConfig(), client.diagnostics()]);
+    if (!alive.current) return;
+    const report = hostDiagnostics(
+      config.status === 'fulfilled' ? config.value : null,
+      wallet.status === 'fulfilled' ? wallet.value : null,
+      entries,
+    );
+    setText(JSON.stringify(report, null, 1));
+    if (wallet.status === 'rejected') {
+      setError(wallet.reason instanceof Error ? wallet.reason.message : words.unreadable);
     }
+    setBusy(false);
   }, [client]);
   useEffect(() => {
     alive.current = true;
@@ -161,25 +147,14 @@ export function DiagnosticsPanel({ client }: { client: WalletAdapter }) {
     () => events.filter(entry => entry.phase === 'ui').reverse(),
     [events],
   );
-  const text = useMemo(
-    () =>
-      report
-        ? JSON.stringify(
-            { ...report, ...(threads === null ? {} : { threads }), events },
-            null,
-            1,
-          )
-        : '',
-    [report, threads, events],
-  );
   return (
     <>
       <RecentErrors entries={errors} />
       {error ? <Note tone="error">{error}</Note> : null}
-      {busy && !report ? (
+      {busy && !text ? (
         <Working size={24} accessibilityLabel={words.loading} />
       ) : null}
-      {report ? (
+      {text ? (
         <View style={styles.errors}>
           <Text accessibilityRole="header" style={styles.subheading}>
             {words.report}
@@ -204,7 +179,7 @@ export function DiagnosticsPanel({ client }: { client: WalletAdapter }) {
             label={words.copy}
             glyph="copy"
             tone="quiet"
-            disabled={!report}
+            disabled={!text}
             onPress={() => {
               Clipboard.setString(text);
               announce(words.copied);

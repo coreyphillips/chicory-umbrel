@@ -17,6 +17,20 @@ to a browser, backed by a Beignet wallet running on Umbrel.
   Settings without opening a real wallet or contacting a wallet host.
 - The live client uses the same-origin manager API and Umbrel login session.
   Daemon bearer credentials stay on the server.
+- In Settings, open Network & servers to scan or paste a Lightning primary
+  link, manage ranked nodes and choose the receive target. Mainnet uses the
+  same relay-only iroh primary default as Chicory mobile and desktop. This
+  connection runs from the Umbrel wallet to its Lightning peer.
+- The browser reads payment, primary and Electrum QR images locally. A
+  payment from an image or clipboard opens Send for review. Public Paykit
+  lists can supply payment destinations for a pubky. Looking one up shares
+  the pubky and your IP address with the lookup services.
+- Reopening a tab can show the last confirmed aggregate balances, labeled
+  with their original timestamp. Spending waits for a live wallet read.
+- Activity supports searchable private notes stored with the selected Umbrel
+  wallet. Balance visibility persists per browser. The wallet backup dialog
+  can export, inspect and restore a passphrase-encrypted identity/settings
+  archive. Current channel databases require a separate recovery procedure.
 - Pair Chicory mobile in Settings using the wallet's iroh QR and the matching
   six-digit code. The phone can view and receive, with a separate spending grant.
   Android UnifiedPush and iOS APNs deliver optional incoming payment alerts
@@ -52,8 +66,8 @@ connection offers retry rather than showing invented balances.
 ## Run the manager locally
 
 Install the pinned engine in an isolated directory and apply the reviewed
-fresh-address patch. The patch refuses source checkouts and other versions.
-The container image applies the same patch during its build.
+host engine patches. The installer refuses source checkouts and other versions.
+The container image applies the same patches during its build.
 
 ```sh
 npm --prefix server ci
@@ -96,8 +110,9 @@ Umbrel login protects access to the application; the browser does not pretend
 to offer a native biometric lock.
 
 Same-seed imports on the same network are rejected before a second wallet can
-be provisioned. Separate networks can use the same seed, but automatic phrase
-sharing between networks from the phone app is not implemented here.
+be provisioned. When creating a wallet on a second network, you can explicitly reuse the
+named wallet's recovery phrase or create an independent wallet. The host
+performs phrase sharing locally and keeps existing funds in the original wallet.
 
 QR scanning decodes frames locally and stops the camera when hidden. Camera
 and clipboard APIs depend on browser permissions and a secure origin. A LAN
@@ -105,7 +120,7 @@ HTTP URL may require an HTTPS access path for those features.
 
 ## Visual parity
 
-Browsers at least 1100 pixels wide use a navigation rail and persistent Activity
+Browsers at least 900 pixels wide use a navigation rail and persistent Activity
 column. Payment forms stay within a readable workspace. Smaller windows use
 the native pane arrangement. Resizing keeps the selected scene and updates
 the coordinates used by detail and scanner transitions.
@@ -115,8 +130,10 @@ layout callbacks through the native animation objects. Tests compare real
 timing, springs, interrupted velocity, delay and sequence behavior against the
 native algorithms. Exiting DOM remains inert until its animation ends.
 Reduced-motion crossfades, focus handoff and keyboard confirmation are covered.
-Device haptics, OS payment links and native biometric prompts retain their
-platform-specific behavior.
+With a wallet open, a link to the Umbrel app with a
+`#pay=<percent-encoded bitcoin: or lightning: URI>` fragment opens Send for
+review. The page clears the fragment immediately. Browser camera access,
+native NFC and system-level link handling depend on the platform.
 
 ## Verification
 

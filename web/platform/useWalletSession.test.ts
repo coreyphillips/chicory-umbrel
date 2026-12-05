@@ -4,7 +4,7 @@ import { registerHooks } from 'node:module';
 import React from 'react';
 import { act, create } from 'react-test-renderer';
 import type { ReactTestRenderer } from 'react-test-renderer';
-import { DemoWalletClient, DEFAULT_PRIMARY_URI } from '@beignet/wallet-core';
+import { DemoWalletClient, DEFAULT_PRIMARY_URI, parsePrimaryUri, WalletError } from '@beignet/wallet-core';
 import type {
   CreatedWallet, CreateWalletInput, HostConfig, WalletRecord, WalletSnapshot,
 } from '@beignet/wallet-core';
@@ -82,6 +82,7 @@ class Host extends UmbrelWalletClient {
   }
   override async getConfig() { this.events.push('config'); return this.config(); }
   override async listWallets() { this.events.push('list'); return this.list ? this.list() : this.records; }
+  override async resumeRestoredWallet() { this.events.push(`resume:${this.connection.walletId}`); }
   override async startWallet() { this.events.push(`start:${this.connection.walletId}`); await this.start(); }
   override async stopWallet() { this.events.push(`stop:${this.connection.walletId}`); await this.stop(); }
   override async refreshWallet() { this.events.push('reconnect'); await this.reconnect(); }
@@ -405,4 +406,139 @@ test('explicit demo mode uses only a DemoWalletClient and does not overwrite hos
   });
   assert.equal(app.session.client?.demo, true);
   assert.equal(sessionStore.getItem('chicory:host-selection'), 'saved-host-choice');
+});
+
+test('Umbrel defaults use the mobile primary and preserve custom profiles', async () => {
+  const {
+    DEFAULT_MAINNET_PRIMARY_URI, defaultPreferences, loadNetworkPreferences, saveNetworkPreferences,
+  } = await import('../chicory/src/services/networks.ts');
+  const preferences = defaultPreferences();
+  assert.equal(preferences.profiles.mainnet.primaryUri, DEFAULT_MAINNET_PRIMARY_URI);
+  // The Iroh link and the onion address wallet-core ships name the same node.
+  assert.equal(parsePrimaryUri(DEFAULT_MAINNET_PRIMARY_URI).pubkey, parsePrimaryUri(DEFAULT_PRIMARY_URI).pubkey);
+  assert.equal(parsePrimaryUri(DEFAULT_MAINNET_PRIMARY_URI).uri, DEFAULT_MAINNET_PRIMARY_URI);
+  const customPrimary = '02' + 'a'.repeat(64) + '@node.example:9735';
+  preferences.profiles.mainnet.primaryUri = customPrimary;
+  await saveNetworkPreferences(preferences);
+  assert.equal((await loadNetworkPreferences()).profiles.mainnet.primaryUri, customPrimary);
+});
+
+for (const [irohAvailable, expected] of [[false, 'onion'], [true, 'iroh'], [undefined, 'iroh']] as const) {
+  test(`the first wallet is made on the default node's ${expected} address when the host says Iroh is ${irohAvailable ?? 'unknown'}`, async () => {
+    const { DEFAULT_MAINNET_PRIMARY_URI } = await import('../chicory/src/services/networks.ts');
+    // Start with a fresh browser profile.
+    const Keychain = await import('./keychain.ts');
+    await Keychain.resetGenericPassword({ service: 'com.beignet.wallet.network-profiles' });
+    const records: WalletRecord[] = [];
+    const host = new Host(records);
+    const creator = new Host(records);
+    for (const item of [host, creator])
+      item.config = async () => ({ defaultNetwork: 'mainnet', irohAvailable } as unknown as HostConfig);
+    const sent: (string | undefined)[] = [];
+    creator.provision = async input => { sent.push(input?.primaryUri); return { ...newRecord, mnemonic: PHRASE }; };
+    const app = await mount(host, [creator]);
+    await act(async () => { await app.session.createDefaultWallet(); });
+    // The request must reach the wallet host with its supported transport.
+    assert.deepEqual(sent, [expected === 'onion' ? DEFAULT_PRIMARY_URI : DEFAULT_MAINNET_PRIMARY_URI]);
+    await app.unmount();
+  });
+}
+test('only the Iroh default gives way to the onion address, and only where Iroh cannot be dialled', async () => {
+  const { DEFAULT_MAINNET_PRIMARY_URI, reachablePrimary } = await import('../chicory/src/services/networks.ts');
+  assert.equal(reachablePrimary(DEFAULT_MAINNET_PRIMARY_URI, false), DEFAULT_PRIMARY_URI);
+  assert.equal(reachablePrimary(DEFAULT_MAINNET_PRIMARY_URI, true), DEFAULT_MAINNET_PRIMARY_URI);
+  const own = `${parsePrimaryUri(DEFAULT_PRIMARY_URI).pubkey}@iroh:${'c'.repeat(64)}`;
+  assert.equal(reachablePrimary(own, false), own);
+  assert.equal(reachablePrimary('', false), '');
+});
+
+test('a restored wallet stays in the picker until its owner chooses it', async () => {
+  const restored = { ...record, status: 'restored' };
+  const host = new Host([restored]);
+  const app = await mount(host);
+  assert.equal(app.session.walletId, '');
+  assert.deepEqual(app.session.wallets.map(w => w.id), [record.id]);
+  await act(async () => { await app.session.openWallet({ restore: true }); await app.session.manualRefresh(); });
+  assert.ok(!host.events.some(event => event.startsWith('resume:') || event.startsWith('start:')));
+  await act(async () => { await app.session.selectWallet(restored); });
+  assert.deepEqual(host.events.filter(event => /^resume:|^start:/.test(event)), [`resume:${record.id}`]);
+});
+
+test('a returning wallet labels original figures and gates payment calls until a fresh read', async () => {
+  const host = new Host();
+  const blocked = deferred<void>();
+  host.start = () => blocked.promise;
+  const at = Date.now() - 1000;
+  const { balance } = snapshot(record, 777);
+  const writes: number[] = [];
+  let quotes = 0;
+  host.quoteReceive = async () => { quotes++; throw new Error('fixture quote'); };
+  const app = await mount(host, [], {
+    createHostClient: () => host, createDemoClient: () => new DemoWalletClient(),
+    warmBalance: async (wallet, saved) => {
+      assert.equal(wallet.id, record.id);
+      if (saved) { writes.push(saved.balance.totalSats); return null; }
+      return { updatedAt: at, balance };
+    },
+  });
+  assert.equal(app.session.initializing, false);
+  assert.equal(app.session.showingLastBalance, true);
+  assert.equal(app.session.snapshot?.balance.totalSats, 777);
+  assert.equal(app.session.snapshot?.updatedAt, at);
+  assert.equal(app.session.snapshot?.primary.connected, false);
+  assert.deepEqual(app.session.snapshot?.activity, []);
+  await assert.rejects(app.session.client!.quoteReceive(), { code: 'WALLET_OPENING' });
+  await assert.rejects(app.session.client!.prepareSend({ request: 'not dispatched' }), { code: 'WALLET_OPENING' });
+  assert.equal(quotes, 0);
+  await act(async () => { blocked.resolve(); });
+  assert.equal(app.session.showingLastBalance, false);
+  assert.equal(app.session.snapshot?.balance.totalSats, 100);
+  assert.deepEqual(writes, [100]);
+  await assert.rejects(app.session.client!.quoteReceive(), /fixture quote/);
+  assert.equal(quotes, 1);
+});
+
+test('late saved figures cannot replace a live reading, or appear after a lock', async () => {
+  for (const lock of [false, true]) {
+    const host = new Host();
+    const cached = deferred<{ updatedAt: number; balance: WalletSnapshot['balance'] }>();
+    const app = await mount(host, [], {
+      createHostClient: () => host, createDemoClient: () => new DemoWalletClient(),
+      warmBalance: (_wallet, view) => view ? Promise.resolve(null) : cached.promise,
+    });
+    if (lock) await act(async () => { await app.session.disconnect(); });
+    await act(async () => { cached.resolve({ updatedAt: Date.now(), balance: snapshot(record, 777).balance }); });
+    assert.equal(app.session.showingLastBalance, false);
+    assert.equal(app.session.snapshot?.balance.totalSats, lock ? undefined : 100);
+    await app.unmount();
+    sessionStore.entries.clear();
+  }
+});
+
+test('a hidden or restored wallet never requests its saved balance', async () => {
+  const host = new Host([{ ...record, status: 'restored' }]);
+  let reads = 0;
+  const app = await mount(host, [], {
+    createHostClient: () => host, createDemoClient: () => new DemoWalletClient(),
+    warmBalance: async (_wallet, view) => { if (!view) reads++; return null; },
+  });
+  assert.equal(reads, 0);
+  assert.equal(app.session.snapshot, null);
+  await act(async () => { await app.session.selectWallet(host.records[0]); });
+  assert.equal(reads, 0);
+  assert.equal(app.session.showingLastBalance, false);
+});
+
+test('an acknowledged daemon start recovers from NOT_RUNNING as soon as the manager is ready', async () => {
+  const host = new Host();
+  let first = true;
+  host.read = async () => {
+    if (first) { first = false; throw new WalletError('Still starting.', 'NOT_RUNNING'); }
+    return snapshot(record, 500);
+  };
+  host.readyForSnapshot = async () => true;
+  const app = await mount(host);
+  assert.equal(app.session.snapshot?.balance.totalSats, 500);
+  assert.equal(app.session.error, '');
+  assert.equal(app.session.connecting, false);
 });

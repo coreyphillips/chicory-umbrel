@@ -181,3 +181,102 @@ test('only the verified engine version names completed outgoing debit semantics 
   manager.engineVersion = '0.37.0';
   assert.deepEqual((await fetch(url).then(result => result.json())).result, [outgoing, incoming, pending]);
 });
+
+const { encodeFundingEnvelope } = require(path.join(path.dirname(require.resolve('@beignet/wallet-core')), 'funding-envelope.js'));
+const fundingId = 'aa'.repeat(16);
+const fundingBody = () => ({
+  requestId: 'hosted-direct-funding', request: encodeFundingEnvelope({
+    network: 'regtest', nodeId: '03' + '11'.repeat(32), expiresAt: Date.now() + 300000,
+    amountSats: 250000, requestId: fundingId,
+  }),
+  address, amountSats: 250000, feeHeadroomSats: 1000,
+});
+
+test('lost signed funding reply or journal write recovers from its engine request ID after restart', async t => {
+  for (const lost of ['reply', 'journal write']) {
+    const body = fundingBody();
+    let dispatches = 0, writes = 0;
+    let engineStatus = 'SIGNED_PENDING';
+    const { atomicSave } = require('./browser-wallet');
+    const f = fixture(t, {
+      save(file, data) {
+        if (++writes === 2 && lost === 'journal write') throw new Error('Disk full');
+        atomicSave(file, data);
+      },
+      call: async (_method, route) => {
+        if (route === '/direct-funding/send') {
+          dispatches++;
+          assert.equal(JSON.parse(fs.readFileSync(f.file)).activity[0].fundingRequestId, fundingId);
+          if (lost === 'reply') throw new Error('Connection lost');
+          return { status: 'SIGNED_PENDING', offerId: 'offer', fundingTxid: hash };
+        }
+        assert.equal(route, '/direct-funding/sent');
+        return [
+          { requestId: 'other', offerId: 'offer', status: 'CONFIRMED', fundingTxid: previous },
+          { requestId: fundingId, offerId: 'offer', status: engineStatus, fundingTxid: hash },
+        ];
+      },
+    });
+    await assert.rejects(f.store.submitFunding(body), lost === 'reply' ? /Connection lost/ : { code: 'RESULT_UNCERTAIN' });
+    const fresh = new BrowserWallet(f.options);
+    const [signed] = await fresh.activity();
+    assert.equal(signed.status, 'pending');
+    assert.equal(signed.txid, hash);
+    assert.equal(signed.amountSats, 250000);
+    assert.deepEqual(await fresh.submitFunding(body), { status: 'SIGNED_PENDING', fundingTxid: hash });
+    await assert.rejects(fresh.submitFunding({ ...body, requestId: 'another-review' }), { code: 'REQUEST_ID_CONFLICT' });
+    engineStatus = 'CONFIRMED';
+    const [settled] = await fresh.activity();
+    assert.equal(settled.status, 'completed');
+    assert.equal(settled.id, signed.id);
+    assert.equal(dispatches, 1);
+  }
+});
+
+test('a funding in progress stays uncertain until the daemon answers or signs', async t => {
+  const body = fundingBody();
+  let dispatched, finish;
+  const started = new Promise(resolve => { dispatched = resolve; });
+  const f = fixture(t, {
+    call: async (_method, route) => {
+      if (route === '/direct-funding/send') {
+        dispatched(); return new Promise(resolve => { finish = resolve; });
+      }
+      return [{ requestId: fundingId, status: 'OFFERED' }];
+    },
+  });
+  const send = f.store.submitFunding(body);
+  await started;
+  assert.equal((await f.store.activity())[0].status, 'uncertain');
+  await assert.rejects(f.store.submitFunding(body), { code: 'RESULT_UNCERTAIN' });
+  finish({ status: 'OFFERED' });
+  await send;
+  assert.equal((await f.store.activity())[0].status, 'failed');
+});
+
+test('a known pre-witness refusal is durable and a retry of the same review only repeats the refusal', async t => {
+  const body = fundingBody();
+  let dispatches = 0;
+  const f = fixture(t, { call: async () => {
+    dispatches++;
+    throw Object.assign(new Error('Invoice already paid'), { code: 'DUPLICATE_PAYMENT' });
+  } });
+  await assert.rejects(f.store.submitFunding(body), { code: 'DUPLICATE_PAYMENT' });
+  const fresh = new BrowserWallet(f.options);
+  assert.equal((await fresh.activity())[0].status, 'failed');
+  await assert.rejects(fresh.submitFunding(body), { code: 'DUPLICATE_PAYMENT' });
+  assert.equal(dispatches, 1);
+});
+
+test('a missing funding result stays uncertain and never permits automatic redispatch', async t => {
+  const body = fundingBody();
+  let dispatched = 0;
+  const f = fixture(t, { call: async (_method, route) => {
+    if (route === '/direct-funding/sent') return [];
+    dispatched++; return null;
+  } });
+  await assert.rejects(f.store.submitFunding(body), { code: 'RESULT_UNCERTAIN' });
+  assert.equal((await f.store.activity())[0].status, 'uncertain');
+  await assert.rejects(f.store.submitFunding(body), { code: 'RESULT_UNCERTAIN' });
+  assert.equal(dispatched, 1);
+});

@@ -21,6 +21,8 @@ export const phase = {
   openDevice: 'Open Umbrel wallet',
   /** Said for a wallet whose name has not been read yet. */
   yourWallet: 'Your wallet',
+  showDiagnostics: 'Show diagnostics',
+  hideDiagnostics: 'Hide diagnostics',
   offline: 'Balances are unavailable until the connection is restored.',
   connecting: 'Connecting…',
   retryConnection: 'Retry connection',

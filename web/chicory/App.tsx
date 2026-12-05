@@ -64,9 +64,9 @@ function WalletApp() {
     (request: string) => dispatch({ type: 'link', request }),
     [dispatch],
   );
-  usePaymentLinks(!!session.walletId && !!session.snapshot, onLink);
-
   const phase = derivePhase(phaseInput(lock, session));
+  usePaymentLinks(phase.kind === 'wallet' && !stage.state.busy && !stage.state.overlay &&
+    !session.selecting && !session.switching && !session.closing, onLink);
   return (
     <StageProvider value={stage}>
       <BrowserShell session={session} phase={phase}>

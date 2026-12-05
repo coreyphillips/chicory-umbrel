@@ -1,4 +1,5 @@
 'use strict';
+const { browserOrigin } = require('./browser-origin');
 
 const path = require('node:path');
 const { PhonePairing, fail } = require('./phone-pairing');
@@ -49,24 +50,7 @@ function mountPhoneControl(app, { manager, dataDir, origin, strictGuard }) {
   const timer = setInterval(() => { void resume().catch(() => {}); }, 60_000);
   timer.unref();
   const base = '/api/wallets/:id/phones';
-  app.use(base, strictGuard, (req, res, next) => {
-    res.set('Cache-Control', 'no-store');
-    const source = req.get('origin');
-    let sameOrigin = !source;
-    if (source) {
-      try { sameOrigin = new URL(source).host === req.get('host'); }
-      catch { sameOrigin = false; }
-    }
-    // app_proxy can rewrite Host. Sec-Fetch-Site is browser-controlled and
-    // preserves the browser's view of the origin in that case.
-    const site = req.get('sec-fetch-site');
-    if (site && site !== 'same-origin') sameOrigin = false;
-    else if (site === 'same-origin') sameOrigin = true;
-    if (!sameOrigin || req.get('x-chicory-pairing') !== '1'
-      || (req.method !== 'GET' && !req.is('application/json')))
-      return res.status(403).json({ ok: false, error: { code: 'FORBIDDEN', message: 'Open paired phones in Chicory settings.' } });
-    return next();
-  });
+  app.use(base, strictGuard, browserOrigin('x-chicory-pairing', 'Open paired phones in Chicory settings.'));
   function handle(fn) {
     return async (req, res) => {
       try { res.json({ ok: true, result: await fn(req) }); }

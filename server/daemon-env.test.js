@@ -409,3 +409,69 @@ test('Iroh is isolated per wallet, independent of network mode and never enabled
 	manager.irohSupported = false;
 	assert.equal(manager._daemonEnv(rec({ iroh: { enabled: true } }), PATHS, 'seed words', 'token').BEIGNET_IROH, undefined);
 });
+
+test('a lightning-first wallet whose primary is an Iroh link gets the endpoint it dials by, as the phone runs it', () => {
+	const manager = bareManager();
+	manager.irohSupported = true;
+	const pk = '02' + '33'.repeat(32);
+	const lf = (primaryUri) => ({ enabled: true, mode: 'external', primaryWalletId: null, primaryUri, primaryPubkey: pk });
+	const iroh = rec({ lfbw: lf(`${pk}@iroh:${'8e'.repeat(32)}?relay=${encodeURIComponent('https://use1-1.relay.n0.iroh.link./')}`) });
+	const env = manager._daemonEnv(iroh, PATHS, 'seed words', 'token');
+	assert.equal(env.BEIGNET_IROH, 'true');
+	assert.equal(env.BEIGNET_IROH_DISCOVERY, 'false', 'nothing about the wallet is published');
+	assert.equal(env.BEIGNET_IROH_RELAYS, undefined, 'the default relays, as on the phone');
+	// The opt-in listener keeps its own settings when both apply.
+	const both = manager._daemonEnv({ ...iroh, iroh: { enabled: true, relays: ['https://relay.example/'] } }, PATHS, 'seed words', 'token');
+	assert.equal(both.BEIGNET_IROH_RELAYS, 'https://relay.example/');
+	assert.equal(manager._daemonEnv(rec({ lfbw: lf(`${pk}@lsp.example:9735`) }), PATHS, 'seed words', 'token').BEIGNET_IROH, undefined, 'a TCP primary needs no Iroh');
+	assert.equal(manager._daemonEnv({ ...iroh, lfbw: { ...iroh.lfbw, enabled: false } }, PATHS, 'seed words', 'token').BEIGNET_IROH, undefined);
+	assert.equal(manager._daemonEnv({ ...iroh, onchainOnly: true }, PATHS, 'seed words', 'token').BEIGNET_IROH, undefined);
+	// With no native module for this platform (issue #80) the engine still
+	// needs Iroh on to dial the link: it then takes the onion fallback.
+	manager.irohModuleSupported = false;
+	assert.equal(manager._daemonEnv(iroh, PATHS, 'seed words', 'token').BEIGNET_IROH, 'true');
+	manager.irohSupported = false;
+	assert.equal(manager._daemonEnv(iroh, PATHS, 'seed words', 'token').BEIGNET_IROH, undefined);
+});
+
+test('a wallet whose primary is a Porch link is routed by its network mode alone (coreyphillips/beignet#1980)', () => {
+	const pk = '02' + '33'.repeat(32);
+	const porch = `${pk}@wss://relay.example/v1/p/${'a'.repeat(32)}`;
+	const lf = { enabled: true, mode: 'external', primaryWalletId: null, primaryUri: porch, primaryPubkey: pk, primaries: [{ pubkey: pk, walletId: null, uri: porch, fallbackUri: null }] };
+	withTor((m) => {
+		m.irohSupported = true;
+		// Tor mode: the proxy with no onion-only scope, so the engine sends
+		// the relay dial through Tor as it sends every other peer.
+		const tor = m._daemonEnv(rec({ networkMode: 'tor', lfbw: lf }), PATHS, 's', 't');
+		assert.equal(tor.BEIGNET_TOR_PROXY, 'chicory-wallet_tor_1:9050');
+		assert.equal(tor.BEIGNET_TOR_PROXY_ONION_ONLY, undefined);
+		// Hybrid: the relay is a clearnet host, dialed directly.
+		const hybrid = m._daemonEnv(rec({ networkMode: 'hybrid', lfbw: lf }), PATHS, 's', 't');
+		assert.equal(hybrid.BEIGNET_TOR_PROXY_ONION_ONLY, 'true');
+		// A Porch link is a WebSocket peer: no Iroh endpoint is started for it,
+		// and the wallet hosts no Porch link of its own.
+		for (const env of [tor, hybrid]) {
+			assert.equal(env.BEIGNET_IROH, undefined);
+			assert.deepEqual(Object.keys(env).filter((key) => /PORCH/.test(key)), []);
+		}
+	});
+});
+
+test('the shipped primary enforces a local relay-only endpoint even when ranked behind another node', () => {
+	const manager = bareManager();
+	manager.irohSupported = true;
+	manager.irohRelayOnlySupported = true;
+	const { uri } = require('./default-primary.json');
+	const relay = new URLSearchParams(uri.split('?')[1]).get('relay');
+	const wallet = rec({ network: 'mainnet', lfbw: { enabled: true, mode: 'external', primaryUri: uri } });
+	for (const candidate of [
+		wallet,
+		{ ...wallet, lfbw: { ...wallet.lfbw, primaryUri: '', primaries: [{ uri }] } },
+		{ ...wallet, iroh: { enabled: true } },
+	]) {
+		const env = manager._daemonEnv(candidate, PATHS, 's', 't');
+		assert.equal(env.BEIGNET_IROH_RELAY_ONLY, 'true');
+		assert.equal(env.BEIGNET_IROH_DISCOVERY, 'false');
+		assert.equal(env.BEIGNET_IROH_RELAYS, relay);
+	}
+});

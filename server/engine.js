@@ -118,6 +118,53 @@ function lfbwAvailable(bin = process.env.BEIGNET_BIN) {
 	return probe(bin, 'openapi.js', LFBW_ROUTE_MARKERS);
 }
 
+// What the wallet drain drives (issue #29): a cooperative close quote and
+// close to an address, and a prepared, durable sweep of chosen coins.
+const DRAIN_ROUTE_MARKERS = [
+	"'POST /channel/close-quote'",
+	"'POST /channel/close'",
+	"'POST /onchain/sweep/prepare'",
+	"'POST /onchain/sweep/submit'",
+	"'POST /onchain/sweep/cancel'",
+	"'GET /onchain/sweep'"
+];
+
+/** True when the engine behind `bin` serves every route the wallet drain drives. */
+function drainAvailable(bin = process.env.BEIGNET_BIN) {
+	return probe(bin, 'daemon.js', DRAIN_ROUTE_MARKERS);
+}
+
+// Ranked primaries (coreyphillips/beignet#1922, engine 0.37.0): the list of
+// liquidity nodes a wallet keeps in rank order, with the fill threshold that
+// steers a receive down it. The routes are literals in the daemon module.
+const PRIMARIES_ROUTE_MARKERS = [
+	"'GET /primaries'",
+	"'POST /primaries/add'",
+	"'POST /primaries/remove'",
+	"'POST /primaries/reorder'",
+	"'POST /primaries/threshold'"
+];
+// An address send paid out of one channel, or several in one transaction,
+// from the same engine; the wallet client prefers it to a splice-out of the
+// home channel when it is there.
+const CHANNEL_SEND_ROUTE_MARKERS = [
+	"'POST /channel-send/quote'",
+	"'POST /channel-send/execute'",
+	"'GET /channel-send/status'",
+	"'GET /channel-send/list'",
+	"'POST /channel-send/abort'"
+];
+
+/** True when the engine behind `bin` keeps a ranked list of primaries (coreyphillips/beignet#1924). */
+function primariesAvailable(bin = process.env.BEIGNET_BIN) {
+	return probe(bin, 'daemon.js', PRIMARIES_ROUTE_MARKERS);
+}
+
+/** True when the engine behind `bin` pays an address out of one or several channels. */
+function channelSendAvailable(bin = process.env.BEIGNET_BIN) {
+	return probe(bin, 'daemon.js', CHANNEL_SEND_ROUTE_MARKERS);
+}
+
 /** True when the engine behind `bin` quotes a JIT receive without an intent. */
 function jitQuoteAvailable(bin = process.env.BEIGNET_BIN) {
 	return probe(bin, 'openapi.js', JIT_QUOTE_MARKERS);
@@ -160,6 +207,19 @@ function torProxyScopeAvailable(bin = process.env.BEIGNET_BIN) {
 	return probe(bin, 'config.js', TOR_PROXY_SCOPE_MARKERS);
 }
 
+// A Porch link (coreyphillips/beignet#1980) names a node that waits at a
+// relay, reached as a WebSocket peer. Engine 0.39.0 dials a WebSocket peer
+// through the SOCKS proxy the way it dials a TCP peer (beignet #1995); the
+// engines before it dialed one directly whatever the proxy said, which a
+// wallet that sends everything through Tor must never do. The marker is the
+// proxied client's name in the module that picks the route.
+const PORCH_DIAL_MARKERS = ['nodeWebSocketVia'];
+
+/** True when the engine behind `bin` dials a Porch link by the route the wallet's network mode gives it. */
+function porchDialAvailable(bin = process.env.BEIGNET_BIN) {
+	return probe(bin, '../lightning/transport/peer-manager.js', PORCH_DIAL_MARKERS);
+}
+
 /** True when the engine behind `bin` verifies Electrum TLS certificates on request. */
 function electrumTlsVerifyAvailable(bin = process.env.BEIGNET_BIN) {
 	return probe(bin, 'electrum-tls-config.js', ELECTRUM_TLS_VERIFY_MARKERS) && probe(bin, 'daemon-options.js', ['electrumTlsVerify', 'electrumTlsFingerprints']);
@@ -171,19 +231,97 @@ function offlineReceiveAvailable(bin = process.env.BEIGNET_BIN) {
 		probe(bin, 'config.js', ['BEIGNET_FFOR_RECEIVE_FUNDING'])
 	);
 }
-/** Require the configuration, listener and connection-string surface together. */
-function irohAvailable(bin = process.env.BEIGNET_BIN) {
+/**
+ * True when the engine behind `bin` knows Iroh: the configuration, listener
+ * and connection-string surface are required together. This is the engine's
+ * JavaScript only. Whether it can open an Iroh connection on this computer
+ * is irohModuleAvailable's question.
+ */
+function irohEngineAvailable(bin = process.env.BEIGNET_BIN) {
 	return probe(bin, 'config.js', ['BEIGNET_IROH'])
 		&& probe(bin, 'iroh-config.js', ['BEIGNET_IROH_RELAYS'])
 		&& probe(bin, 'beignet-node.js', ['listenIroh(', 'irohUri']);
 }
 
+function irohRelayOnlyAvailable(bin = process.env.BEIGNET_BIN) {
+	return probe(bin, 'config.js', ['BEIGNET_IROH_RELAY_ONLY']) &&
+		probe(bin, 'daemon-options.js', ['irohRelayOnly: config.irohRelayOnly']) &&
+		probe(bin, '../lightning/transport/iroh-node.js', ['bindRelayOnly(', 'irohRelayOnlyDialRefusal']);
+}
+
+// How @number0/iroh names its native addons after the platform and
+// architecture: bare on macOS and Android arm64, with the C library or the
+// toolchain elsewhere. The loader asks for exactly one of them, so any
+// that is installed for this platform and architecture is that one.
+const IROH_ADDON_SUFFIXES = ['', '-msvc', '-gnu', '-musl', '-gnueabihf', '-musleabihf', '-eabi'];
+
+function irohAddonTargets({ platform, arch }) {
+	const targets = IROH_ADDON_SUFFIXES.map((suffix) => `${platform}-${arch}${suffix}`);
+	return platform === 'darwin' ? ['darwin-universal', ...targets] : targets;
+}
+
+/**
+ * True when the native module the engine loads for Iroh is installed for
+ * this platform and architecture. @number0/iroh publishes one package per
+ * target and none for macOS on x64 (as of 1.1.0), so an Intel Mac build
+ * carries an engine that knows Iroh and cannot open an Iroh connection: it
+ * would only say so at its first dial (issue #80).
+ *
+ * Nothing is loaded. The files are found the way the engine's own
+ * `require('@number0/iroh/index.js')` and that loader's require of the
+ * addon would find them: a file beside the loader (a local build) or the
+ * `@number0/iroh-<target>` package.
+ */
+function irohModuleAvailable(bin = process.env.BEIGNET_BIN, host = process) {
+	if (!bin) return false;
+	let loader;
+	try {
+		loader = require.resolve('@number0/iroh/index.js', { paths: [path.dirname(path.resolve(bin))] });
+	} catch (_) {
+		return false;
+	}
+	const dir = path.dirname(loader);
+	return irohAddonTargets(host).some((target) => {
+		if (fs.existsSync(path.join(dir, `iroh.${target}.node`))) return true;
+		try {
+			require.resolve(`@number0/iroh-${target}`, { paths: [dir] });
+			return true;
+		} catch (_) {
+			return false;
+		}
+	});
+}
+
+/** True when a wallet on the engine behind `bin` can open an Iroh connection on this computer. */
+function irohAvailable(bin = process.env.BEIGNET_BIN, host = process) {
+	return irohEngineAvailable(bin) && irohModuleAvailable(bin, host);
+}
+
+const PLATFORM_NAMES = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' };
+
+/** The start of a refusal's sentence when the engine knows Iroh and its native module is not here. */
+function irohModuleMissing(host = process) {
+	return `This app has no Iroh module for this computer (${PLATFORM_NAMES[host.platform] || host.platform} on ${host.arch})`;
+}
+
 module.exports = {
+	drainAvailable,
+	DRAIN_ROUTE_MARKERS,
+	primariesAvailable,
+	PRIMARIES_ROUTE_MARKERS,
+	channelSendAvailable,
+	CHANNEL_SEND_ROUTE_MARKERS,
 	irohAvailable,
+	irohEngineAvailable,
+	irohRelayOnlyAvailable,
+	irohModuleAvailable,
+	irohModuleMissing,
 	concurrentOfflineReceiveAvailable,
 
 	offlineReceiveAvailable,
 	torProxyScopeAvailable,
+	porchDialAvailable,
+	PORCH_DIAL_MARKERS,
 	electrumTlsVerifyAvailable,
 	engineVersion,
 	fforAvailable,

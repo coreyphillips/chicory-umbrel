@@ -15,7 +15,7 @@ import Reanimated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import { DEFAULT_PRIMARY_URI, validatePrimaryUri } from '@beignet/wallet-core';
+import { validatePrimaryUri } from '@beignet/wallet-core';
 import type { Network, WalletSnapshot } from '@beignet/wallet-core';
 import { RecoveryPhraseBody } from '../components/RecoveryPhrase';
 import type { PhraseLanding } from '../components/RecoveryPhrase';
@@ -37,6 +37,11 @@ import { durations, springs } from '../motion/tokens';
 import { useMotionPrefs } from '../motion/useMotionPrefs';
 import { unlockGlyph } from '../scenes/phases/visual';
 import { EmptyWallet } from '../scenes/settings/EmptyWallet';
+import { PrimariesPanel } from '../scenes/settings/PrimariesPanel';
+import {
+  DEFAULT_FILL_TARGET_SATS,
+  looksLikePorchLink,
+} from '../scenes/settings/primariesModel';
 import { DiagnosticsPanel } from '../scenes/settings/Diagnostics';
 import { useFieldScan } from '../scenes/settings/fieldScan';
 import {
@@ -68,6 +73,7 @@ import {
   useDip,
   useRevealOnOpen,
 } from '../scenes/settings/hub';
+import { anyPrimaryConnected } from '../scenes/home/visual';
 import {
   answering,
   cardBloom,
@@ -78,6 +84,7 @@ import {
   hubItems,
   networkWords,
   nextOpen,
+  primariesWords,
   primaryWords,
 } from '../scenes/settings/hubModel';
 import type {
@@ -115,7 +122,7 @@ import {
   useAutoPay,
 } from '../services/autoPayPreference';
 import type { WalletAdapter } from '../services/wallet';
-import { NETWORKS, loadNetworkPreferences } from '../services/networks';
+import { NETWORKS, defaultProfile, loadNetworkPreferences } from '../services/networks';
 import type { NetworkProfile } from '../services/networks';
 import { NetworkSettings } from './NetworkSettings';
 import { useSettingsOutcome } from '../services/settingsOutcome';
@@ -217,6 +224,8 @@ function NetworkPanel({
   // the editor.
   const [target, setTarget] = useState<Network>(current);
   const [switching, setSwitching] = useState(false);
+  // The network the editor opens on, when a switch sent it there.
+  const [shown, setShown] = useState<Network | undefined>(undefined);
   useEffect(() => {
     setTarget(current);
   }, [current]);
@@ -225,7 +234,17 @@ function NetworkPanel({
     setSwitching(true);
     try {
       const preferences = await loadNetworkPreferences();
-      await onNetwork(preferences.profiles[network]);
+      const profile = preferences.profiles[network];
+      // A network nobody has given a server (testnet and regtest ship
+      // without one) cannot be switched to. Its servers open instead, where
+      // the server goes and the editor says what is missing.
+      if (!profile.electrum.host.trim()) {
+        setTarget(current);
+        setShown(network);
+        setEditing(true);
+        return;
+      }
+      await onNetwork(profile);
     } catch {
       // The reason is held by the session, which outlives this screen: a
       // switch replaces it with a full-page wait, so anything set here would
@@ -267,12 +286,16 @@ function NetworkPanel({
         glyph="cog"
         label={words.wallet.editServers}
         expanded={editing}
-        onPress={() => setEditing(!editing)}
+        onPress={() => {
+          setShown(undefined);
+          setEditing(!editing);
+        }}
       />
       {editing ? (
         <Reanimated.View entering={riseIn()} exiting={dropOut(8)}>
           <NetworkSettings
             initialNetwork={current}
+            showNetwork={shown}
             busy={busy}
             defaultPrimary={false}
             onApply={onNetwork}
@@ -335,15 +358,15 @@ function PrimaryPanel({
     setClosed(true);
   };
   const [primary, setPrimary] = useState(
-    snapshot.primary.uri || DEFAULT_PRIMARY_URI,
+    snapshot.primary.uri || defaultProfile(snapshot.wallet.network).primaryUri,
   );
   // The node field follows the wallet it describes: a wallet whose primary is
   // filled in once setup completes, or a different wallet altogether, must not
   // leave the previous address one tap from being saved.
   useEffect(() => {
-    setPrimary(snapshot.primary.uri || DEFAULT_PRIMARY_URI);
+    setPrimary(snapshot.primary.uri || defaultProfile(snapshot.wallet.network).primaryUri);
     setFallback(snapshot.primary.fallbackUri || '');
-  }, [snapshot.primary.uri, snapshot.primary.fallbackUri]);
+  }, [snapshot.primary.uri, snapshot.primary.fallbackUri, snapshot.wallet.network]);
   const p = words.primary;
   const scan = useFieldScan({
     purpose: 'primary',
@@ -403,6 +426,7 @@ function PrimaryPanel({
               <Note>{p.fallbackHint}</Note>
             </>
           ) : null}
+          {looksLikePorchLink(primary) ? <Note>{p.porch}</Note> : null}
           <Note>{p.keeps}</Note>
           <Action
             label={p.save}
@@ -1158,6 +1182,9 @@ export function SettingsScreen({
   // null while the wallet is being asked; '' when it reports no version.
   const [engineVersion, setEngineVersion] = useState<string | null>(null);
   const [drainAvailable, setDrainAvailable] = useState(false);
+  // The engine ranks several primaries (coreyphillips/beignet#1924): the
+  // Primary node row then lists them. Off, the one-primary panel is unchanged.
+  const [primariesAvailable, setPrimariesAvailable] = useState(false);
   const { outcome, run, busy } = useSettingsOutcome();
   useOutcomeFeedback(outcome);
 
@@ -1189,6 +1216,7 @@ export function SettingsScreen({
         if (active) {
           setEngineVersion(config?.engineVersion || '');
           setDrainAvailable(config?.drainAvailable === true);
+          setPrimariesAvailable(config?.primariesAvailable === true);
         }
       })
       .catch(() => {});
@@ -1252,6 +1280,72 @@ export function SettingsScreen({
     });
   }
 
+  // The ranked primaries' edits (coreyphillips/beignet#1924). Each asks the
+  // engine, then reads the wallet again, so the list on screen is the
+  // engine's; whether a new node has connected is answered by a fresh read,
+  // as a primary change's is.
+  async function addPrimaryEntry(
+    uri: string,
+    done: () => void,
+    fallbackUri?: string,
+  ) {
+    await run(words.primaries.adding, async () => {
+      const policy = await client.addPrimary(
+        fallbackUri === undefined ? { uri } : { uri, fallbackUri },
+      );
+      // A second node brings the fill target: without one every receive
+      // would still go to rank 1 while it answers. The field under the list
+      // shows it, so it is the owner's to change.
+      if (policy.primaries.length >= 2 && policy.thresholdSat == null) {
+        try { await client.setPrimariesThreshold(DEFAULT_FILL_TARGET_SATS); }
+        catch {
+          done();
+          onRefresh();
+          return { phase: 'warning' as const, message: words.primaries.targetUnconfirmed };
+        }
+      }
+      done();
+      onRefresh();
+      const added = policy.primaries.find(entry => uri.toLowerCase().startsWith(entry.pubkey.toLowerCase()));
+      return added?.connected
+        ? { phase: 'success' as const, message: words.primaries.added }
+        : {
+            phase: 'warning' as const,
+            message: words.primaries.addedNotConnected,
+          };
+    });
+  }
+  async function removePrimaryEntry(pubkey: string) {
+    await run(words.primaries.removing, async () => {
+      await client.removePrimary(pubkey);
+      onRefresh();
+      return { phase: 'success' as const, message: words.primaries.removed };
+    });
+  }
+  // A drop in the list asks for the whole order. The panel keeps the
+  // dropped order drawn while the engine is asked, and goes back to the
+  // engine's if it refuses, so it is told whether the engine took it.
+  async function reorderPrimaryList(order: string[]): Promise<boolean> {
+    let saved = false;
+    await run(words.primaries.reordering, async () => {
+      await client.reorderPrimaries(order);
+      saved = true;
+      onRefresh();
+      return { phase: 'success' as const, message: words.primaries.reordered };
+    });
+    return saved;
+  }
+  async function saveThreshold(sats: number) {
+    await run(words.primaries.savingThreshold, async () => {
+      await client.setPrimariesThreshold(sats);
+      onRefresh();
+      return {
+        phase: 'success' as const,
+        message: words.primaries.thresholdSaved,
+      };
+    });
+  }
+
   const lead = backupPending && !!onBackupSaved;
   const erasable = !!onErase;
   const items = useMemo(
@@ -1267,13 +1361,17 @@ export function SettingsScreen({
     backupPending,
   });
   const status = cardStatus(snapshot, live);
-  const primary = primaryWords(snapshot, live);
+  const primary = primariesAvailable
+    ? primariesWords(snapshot, live)
+    : primaryWords(snapshot, live);
   const network = networkWords(snapshot.wallet.network);
   const draining = drainWords(drain);
-  // Emptying needs the primary node, so the row waits for it, unless a
-  // drain is already shown in it or it is open to be closed.
-  const emptyHeld =
-    (busy || !snapshot.primary.connected) && !drain && open !== 'empty';
+  // Emptying needs a primary node connected, so the row waits for one,
+  // unless a drain is already shown in it or it is open to be closed.
+  const primaryUp = primariesAvailable
+    ? anyPrimaryConnected(snapshot)
+    : snapshot.primary.connected;
+  const emptyHeld = (busy || !primaryUp) && !drain && open !== 'empty';
 
   const drawRow = (item: HubEntry): ReactNode => {
     const at = { edge: item.edge, step: item.step };
@@ -1298,7 +1396,11 @@ export function SettingsScreen({
             id="primary"
             {...at}
             glyph="bolt"
-            label={words.primary.heading}
+            label={
+              primariesAvailable
+                ? words.primaries.heading
+                : words.primary.heading
+            }
             value={primary.words}
             look={primary.look}
             attention={primary.attention}
@@ -1309,13 +1411,29 @@ export function SettingsScreen({
             onToggle={toggle}
           >
             {open === 'primary' ? (
-              <PrimaryPanel
-                snapshot={snapshot}
-                outcome={outcome}
-                busy={busy}
-                onSave={savePrimary}
-                onRetry={retry}
-              />
+              primariesAvailable ? (
+                <PrimariesPanel
+                  snapshot={snapshot}
+                  feedback={<Outcome outcome={outcome} />}
+                  busy={busy}
+                  unit={unit}
+                  symbol={symbol}
+                  onAdd={addPrimaryEntry}
+                  onEdit={savePrimary}
+                  onRemove={removePrimaryEntry}
+                  onReorder={reorderPrimaryList}
+                  onThreshold={saveThreshold}
+                  onRetry={retry}
+                />
+              ) : (
+                <PrimaryPanel
+                  snapshot={snapshot}
+                  outcome={outcome}
+                  busy={busy}
+                  onSave={savePrimary}
+                  onRetry={retry}
+                />
+              )
             ) : null}
           </DisclosureRow>
         );
@@ -1383,7 +1501,7 @@ export function SettingsScreen({
                 key={snapshot.wallet.id}
                 client={client}
                 snapshot={snapshot}
-                disabled={busy || !snapshot.primary.connected}
+                disabled={busy || !primaryUp}
                 onRead={onRead ?? onRefresh}
                 unit={unit}
                 symbol={symbol}

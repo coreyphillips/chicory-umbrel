@@ -1,6 +1,14 @@
 :root { color-scheme: dark; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #110e0c; color: #f3ecdf; }
 html, body, #root { width: 100%; height: 100%; margin: 0; }
 body { overflow: hidden; }
+/* As on the phone, a click or a drag never paints a text selection over the
+   page. Fields, and text drawn with selectable, still select. */
+body { user-select: none; -webkit-user-select: none; }
+input, textarea, [contenteditable="true"] { user-select: text; -webkit-user-select: text; }
+/* React Native paints siblings in order, so a disc comes before its glyph. A
+   browser paints positioned elements over unpositioned ones, and every View is
+   positioned, so an SVG has to be too or the disc covers it. */
+svg { position: relative; }
 #root { display: flex; flex-direction: column; align-items: center; }
 .wallet-frame { display: flex; flex: 1; width: 100%; max-width: 680px; min-height: 0; position: relative; isolation: isolate; overflow: hidden; }
 .wallet-frame > div { flex: 1; min-width: 0; }
@@ -19,7 +27,7 @@ button:focus-visible, [role="button"]:focus-visible, [data-amount-entry]:focus-v
 input:focus-visible, textarea:focus-visible { outline: 2px solid #8fa5e4; outline-offset: 2px; }
 [data-hold-confirmation] { touch-action: none; user-select: none; cursor: pointer; }
 * { scrollbar-width: thin; scrollbar-color: #4a3e36 transparent; }
-@media (min-width: 1100px) {
+@media (min-width: 900px) {
   .wallet-frame { max-width: none; }
   .browser-shell { display: grid; grid-template-columns: 192px minmax(0, 1fr); }
   .browser-sidebar { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid #3d332c; background: #15110f; padding: 26px 16px 24px; box-sizing: border-box; }
@@ -42,6 +50,8 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid #8fa5e4; outlin
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; } .browser-sidebar nav button { transition: none; } }
 
+.browser-stage:has(> .browser-last-balance) { flex-direction: column; }
+.browser-last-balance { flex: none; padding: 8px 16px; background: #2c261a; color: #f2d59c; font-size: 14px; }
 .browser-stage:has(> .host-receipt-preference, > .host-receipt-notice[data-active="true"]) { flex-direction: column; }
 .host-receipt-preference { display: flex; align-items: center; gap: 10px; padding: 10px 16px; background: #15110f; color: #b9ad9e; font-size: 14px; }
 .host-receipt-preference input { width: 18px; height: 18px; accent-color: #a9baee; }
@@ -63,3 +73,108 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid #8fa5e4; outlin
 .paired-phones-code { font-size: 28px; font-variant-numeric: tabular-nums; letter-spacing: .18em; }
 .paired-phones label { display: flex; align-items: center; gap: 8px; margin: 16px 0; }
 .paired-phones input { width: 18px; height: 18px; accent-color: #a9baee; }
+
+.hosted-backups label { align-items: stretch; flex-direction: column; }
+.hosted-backups input { box-sizing: border-box; width: 100%; height: auto; padding: 8px; color: inherit; background: #15110f; border: 1px solid #544b44; border-radius: 8px; }
+.hosted-backups button[aria-pressed="true"] { border-color: #a9baee; }
+
+/* Use the space in the payment column, which excludes the title bar and
+   Activity. The amount, presets and note can scroll together while the
+   keypad and primary action keep their own space. */
+[data-payment-column] { container: payment-column / size; }
+@container payment-column (min-width: 390px) and (max-height: 680px) {
+  [data-amount-form] {
+    display: grid;
+    grid-template:
+      "fields keys" minmax(0, 1fr)
+      "action action" auto / minmax(0, 1.1fr) minmax(0, .9fr);
+  }
+  [data-amount-form] > [data-amount-fields] {
+    grid-area: fields;
+  }
+  [data-amount-form] > [data-amount-fields] > div {
+    justify-content: safe center;
+    gap: 8px;
+  }
+  [data-amount-form] > [data-amount-keypad] {
+    grid-area: keys;
+    align-self: center;
+    height: 100%;
+    min-height: 176px;
+    max-height: 240px;
+  }
+  [data-amount-keypad] > div { flex: 1; }
+  [data-amount-keypad] > div > * { height: auto; }
+  [data-amount-form] > [data-amount-actions] { grid-area: action; }
+}
+/* On short or zoomed windows the last row of keys shares the action's
+   vertical space. Each of the four rows still has a 44px pointer target. */
+@container payment-column (min-width: 390px) and (max-height: 500px) {
+  [data-amount-form] {
+    grid-template-areas: "fields keys" "action keys";
+  }
+}
+
+/* At very high zoom, the outer scene can scroll the single-column form.
+   Give the fields a usable viewport alongside the fixed keypad and action. */
+@container payment-column (width < 390px) {
+  [data-amount-form] > [data-amount-fields] { min-height: 96px; }
+}
+
+/* Send and Receive swap in one commit under a view transition (sceneSwap),
+   run by the compositor and not by the page. Only the layers named here take
+   part: the content clears before the next arrives, since the keypads sit at
+   different heights, while the control's disc crossfades whole and the arrow
+   turns. Receive's glyph is Send's rotated half way round, so the two overlap
+   at every angle and read as one arrow. The window itself is not captured, so
+   everything else stays live and in use: with it captured, Chromium sends
+   every press to the root element, whatever pointer-events says. A layer that
+   is captured takes no press either, so the form waits out the 200ms. */
+::view-transition { pointer-events: none; }
+:root[data-swapping] { view-transition-name: none; }
+::view-transition-group(*) { animation-duration: 200ms; }
+:root[data-swapping="column"] [data-pane="home"] { view-transition-name: overview; }
+:root[data-swapping="column"] [data-pane="activity"] { view-transition-name: activity-column; }
+:root[data-swapping="scene"] [data-testid="slot-top"] { view-transition-name: scene-content; }
+:root[data-swapping="scene"] [data-desktop-heading] { view-transition-name: scene-heading; }
+:root[data-swapping="scene"] [data-big-control] { view-transition-name: big-control; }
+:root[data-swapping="scene"] [data-big-arrow] { view-transition-name: big-arrow; }
+/* A name must be unique, so what is going or out of use has none. */
+:root[data-swapping="scene"] [inert] [data-big-control], :root[data-swapping="scene"] [inert] [data-big-arrow],
+:root[data-swapping="scene"] [data-chicory-motion-exit] [data-big-control], :root[data-swapping="scene"] [data-chicory-motion-exit] [data-big-arrow] { view-transition-name: none; }
+::view-transition-old(scene-content), ::view-transition-old(scene-heading) { animation: 80ms ease-out both scene-clears; }
+::view-transition-new(scene-content), ::view-transition-new(scene-heading) { animation: 110ms ease-in 60ms both scene-arrives; }
+/* The Activity column widens by sliding open over Overview, which glides to
+   its new centre. Nothing fades: each is one image, the new one, in a box that
+   moves, Overview held at the box's middle and the column at its right edge. */
+::view-transition-group(overview), ::view-transition-group(activity-column) { animation-timing-function: cubic-bezier(.4, 0, .2, 1); }
+::view-transition-old(overview), ::view-transition-old(activity-column) { display: none; }
+::view-transition-new(overview), ::view-transition-new(activity-column) { animation: none; opacity: 1; mix-blend-mode: normal; inline-size: auto; block-size: 100%; }
+::view-transition-new(overview) { inset-inline-start: 50%; translate: -50% 0; }
+::view-transition-new(activity-column) { inset-inline-start: auto; inset-inline-end: 0; }
+::view-transition-image-pair(activity-column) { overflow: clip; }
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(overview), ::view-transition-group(activity-column) { animation: none; }
+}
+/* The titles differ in width. Drawn at their own, neither stretches. */
+::view-transition-old(scene-heading), ::view-transition-new(scene-heading) { inline-size: auto; }
+@keyframes scene-clears { to { opacity: 0; } }
+@keyframes scene-arrives { from { opacity: 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  ::view-transition-old(big-arrow), ::view-transition-new(big-arrow) { animation-timing-function: cubic-bezier(.4, 0, .2, 1); }
+  ::view-transition-old(big-arrow) { animation-name: big-arrow-leaves; }
+  ::view-transition-new(big-arrow) { animation-name: big-arrow-arrives; }
+}
+@keyframes big-arrow-leaves { from { opacity: 1; transform: rotate(0deg); } to { opacity: 0; transform: rotate(180deg); } }
+@keyframes big-arrow-arrives { from { opacity: 0; transform: rotate(-180deg); } to { opacity: 1; transform: rotate(0deg); } }
+
+.browser-stage:has(> .hosted-backups) { flex-direction: column; }
+
+@media (min-width: 900px) and (max-width: 1099px) {
+  .browser-shell { grid-template-columns: 106px minmax(0, 1fr); }
+  .browser-sidebar { padding-inline: 8px; }
+  .browser-brand, .browser-sidebar nav button { justify-content: center; }
+  .browser-brand span, .browser-sidebar nav button span { display: none; }
+  .browser-wallet-identity { padding-inline: 2px; }
+}
+::view-transition { pointer-events: none; }

@@ -6,8 +6,34 @@ const crypto = require('crypto');
 const express = require('express');
 const { address: bitcoinAddress, networks, Transaction } = require('bitcoinjs-lib');
 const { electrumRequests } = require('./electrum-probe');
+const { createOfflineCapacity } = require('./offline-capacity');
 
 const MAX_SATS = 2100000000000000;
+const walletCore = path.dirname(require.resolve('@beignet/wallet-core'));
+const { decodeFundingEnvelope } = require(path.join(walletCore, 'funding-envelope.js'));
+const { DIRECT_FUNDING_REFUSAL_CODES } = require(path.join(walletCore, 'direct-funding.js'));
+const FUNDING_STATES = {
+  CONFIRMED: 'completed', SIGNED_PENDING: 'pending', MEMPOOL_SEEN: 'pending',
+  FAILED: 'failed', ABORTED: 'failed',
+};
+
+function updateFunding(row, funding, finalReply = false) {
+  if (!funding) return;
+  // A process restart or a lost HTTP response does not stop the daemon.
+  // Its early stages only establish failure when the send itself returns.
+  const status = Object.hasOwn(FUNDING_STATES, funding.status) ? FUNDING_STATES[funding.status] :
+    finalReply && ['CREATED', 'OFFERED'].includes(funding.status) ? 'failed' : null;
+  if (status) {
+    row.status = status;
+    row.fundingStatus = funding.status;
+    row.title = status === 'completed' ? 'Bitcoin sent' :
+      status === 'failed' ? 'Direct funding failed' : 'Direct funding pending';
+  }
+  if (/^[a-f0-9]{64}$/.test(funding.fundingTxid ?? '')) {
+    row.txid = funding.fundingTxid;
+    row.reference = funding.fundingTxid;
+  }
+}
 const clone = value => JSON.parse(JSON.stringify(value));
 function refuse(code, message, statusCode = 400) {
   throw Object.assign(new Error(message), { code, statusCode });
@@ -178,6 +204,72 @@ class BrowserWallet {
     }
     return { address, transactions };
   }
+  async submitFunding(body) {
+    if (body?.requestId === undefined) return this.call('POST', '/direct-funding/send', body);
+    const submission = await this.serial(() => {
+      if (typeof body.requestId !== 'string' || !/^[A-Za-z0-9_-]{8,128}$/.test(body.requestId) ||
+          typeof body.request !== 'string' ||
+          body.request.length > 16384) refuse('INVALID_PARAMS', 'A stable payment request is required.');
+      const envelope = decodeFundingEnvelope(body.request);
+      const requestDigest = crypto.createHash('sha256').update(body.request).digest('hex');
+      if (!envelope || envelope.network !== this.record.network ||
+          (envelope.amountSats !== null && envelope.amountSats !== body.amountSats))
+        refuse('INVALID_PARAMS', 'The direct funding request does not match this payment.');
+      scriptFor(body.address, this.record.network);
+      amount(body.amountSats, true);
+      const fee = amount(body.maxTotalFeeSat ?? body.feeHeadroomSats);
+      const state = this.load();
+      const previous = state.activity.find(row => row.requestId === body.requestId ||
+        (row.fundingRequestId === envelope.requestId && row.status !== 'failed'));
+      if (previous) {
+        if (previous.requestId !== body.requestId || previous.fundingRequestId !== envelope.requestId ||
+            previous.requestDigest !== requestDigest || previous.address !== body.address ||
+            previous.amountSats !== body.amountSats || previous.feeSats !== fee)
+          refuse('REQUEST_ID_CONFLICT', 'This payment request was already submitted. Check Activity.', 409);
+        if (previous.refusal) refuse(previous.refusal.code, previous.refusal.message, 409);
+        if (!previous.fundingStatus) refuse('RESULT_UNCERTAIN', 'The payment is awaiting verification. Check Activity.', 409);
+        return { replay: { status: previous.fundingStatus, fundingTxid: previous.txid } };
+      }
+      if (state.activity.length >= 5000) refuse('WALLET_METADATA_FULL', 'The payment history is full.', 503);
+      const row = {
+        id: `submission:${body.requestId}`, requestId: body.requestId, kind: 'sent',
+        method: 'direct-funding', fundingRequestId: envelope.requestId, requestDigest, title: 'Direct funding pending',
+        reference: body.requestId, timestamp: Date.now(), status: 'uncertain', amountSats: body.amountSats,
+        feeSats: fee, feeKnown: true, feeEstimated: true, address: body.address,
+        description: String(body.description ?? '').slice(0, 300),
+      };
+      this.commit({ ...state, activity: [...state.activity, row] });
+      return { id: row.id };
+    });
+    if (submission.replay) return submission.replay;
+
+    const finish = change => this.serial(() => {
+      const state = this.load();
+      const activity = state.activity.map(row => {
+        if (row.id !== submission.id) return row;
+        const updated = { ...row };
+        change(updated);
+        return updated;
+      });
+      this.commit({ ...state, activity });
+    });
+    let result;
+    try { result = await this.call('POST', '/direct-funding/send', body); }
+    catch (error) {
+      if (DIRECT_FUNDING_REFUSAL_CODES.has(error.code) || ['INVALID_PARAMS', 'DUPLICATE_PAYMENT'].includes(error.code)) {
+        await finish(row => {
+          row.status = 'failed'; row.title = 'Direct funding declined';
+          row.refusal = { code: error.code, message: String(error.message).slice(0, 300) };
+        });
+      }
+      throw error;
+    }
+    if (!result || (!Object.hasOwn(FUNDING_STATES, result.status) && !['CREATED', 'OFFERED'].includes(result.status)))
+      refuse('RESULT_UNCERTAIN', 'The daemon did not return a funding outcome. Check Activity.', 503);
+    try { await finish(row => updateFunding(row, result, true)); }
+    catch { refuse('RESULT_UNCERTAIN', 'The payment response could not be saved. Check Activity.', 503); }
+    return result;
+  }
   submitSplice(body) {
     return this.serial(async () => {
       if (!body || !/^[A-Za-z0-9_-]{8,128}$/.test(body.requestId ?? '') || !/^[a-f0-9]{64}$/.test(body.channelId ?? '')) refuse('REQUEST_ID_REQUIRED', 'A stable payment request and channel ID are required.');
@@ -222,10 +314,18 @@ class BrowserWallet {
     return this.serial(async () => {
       const state = this.load();
       if (!state.activity.length) return [];
-      const channels = await this.call('GET', '/channels');
       const rows = clone(state.activity);
+      const channels = rows.some(row => row.method !== 'direct-funding') ? await this.call('GET', '/channels') : [];
+      const pendingFunding = rows.filter(row => row.method === 'direct-funding' && row.status !== 'failed');
+      if (pendingFunding.length) {
+        const records = await this.call('GET', '/direct-funding/sent').catch(() => null);
+        if (Array.isArray(records)) {
+          const byId = new Map(records.map(item => [item.requestId, item]));
+          for (const row of pendingFunding) updateFunding(row, byId.get(row.fundingRequestId));
+        }
+      }
       for (const row of rows) {
-        if (row.status === 'failed') continue;
+        if (row.status === 'failed' || row.method === 'direct-funding') continue;
         const channel = channels.find(item => item.channelId === row.channelId);
         const candidate = row.txid ?? [channel?.pendingSpliceTxid, channel?.fundingTxid].find(txid => txid && txid !== row.previousFundingTxid);
         if (!candidate) continue;
@@ -249,7 +349,7 @@ class BrowserWallet {
   }
 }
 
-function mountBrowserWalletApi(app, manager) {
+function mountBrowserWalletApi(app, manager, { drainActivity } = {}) {
   const stores = new Map();
   const get = id => {
     const record = manager.registry.get(id);
@@ -266,7 +366,10 @@ function mountBrowserWalletApi(app, manager) {
     return stores.get(id);
   };
   const handle = operation => (req, res, next) => Promise.resolve().then(() => operation(req)).then(result => { res.setHeader('Cache-Control', 'no-store'); res.json({ ok: true, result }); }).catch(next);
-  app.get('/api/wallets/:id/activity', handle(req => get(req.params.id).activity()));
+  app.get('/api/wallets/:id/activity', handle(async req => [
+    ...(drainActivity ? await drainActivity(req.params.id) : []),
+    ...await get(req.params.id).activity(),
+  ]));
   const router = express.Router({ mergeParams: true });
   // Beignet 0.36.1 and 0.46.2 document outgoing amountSats as the rounded total debit.
   // Name that wire meaning explicitly. A future engine must be verified
@@ -282,11 +385,15 @@ function mountBrowserWalletApi(app, manager) {
       ? { ...row, amountSemantics: 'total-debit-including-fee' } : row);
   }));
   router.get('/receive/requests', handle(req => ({ requests: get(req.params.id).requests() })));
+  const offlineReceive = createOfflineCapacity(manager);
+  router.get('/receive/offline', handle(req => offlineReceive(req.params.id)));
   router.get('/receive/onchain', handle(req => get(req.params.id).receipts(req.query.address)));
   router.post('/address/new', express.json({ limit: '64kb' }), handle(req => get(req.params.id).allocate(req.body)));
   router.post('/receive/requests', express.json({ limit: '64kb' }), handle(async req => ({ request: await get(req.params.id).register(req.body?.request) })));
+  router.post('/direct-funding/send', express.json({ limit: '64kb' }), handle(req => get(req.params.id).submitFunding(req.body)));
   router.post('/channel/splice-out', express.json({ limit: '64kb' }), handle(req => get(req.params.id).submitSplice(req.body)));
   app.use('/wallets/:id/api', router);
+  return get;
 }
 
 module.exports = { BrowserWallet, mountBrowserWalletApi, atomicSave };

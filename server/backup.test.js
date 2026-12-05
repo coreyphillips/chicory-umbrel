@@ -172,8 +172,10 @@ test('a box round-trips: export, wipe, restore, and the secrets are the same byt
 	const restored = manager();
 	for (const rec of [a, b]) {
 		const got = restored.registry.get(rec.id);
-		assert.deepEqual(got, { ...rec, running: false, lastBackupAt: out.createdAt });
+		assert.deepEqual(got, { ...rec, running: false, restoreHold: true, lastBackupAt: out.createdAt });
 		assert.equal(restored.publicRecord(rec.id).desiredRunning, false);
+		assert.equal(restored.publicRecord(rec.id).status, 'restored');
+		await assert.rejects(restored.startWallet(rec.id), { code: 'RESTORED_WALLET_STOPPED' });
 		assert.equal(restored.publicRecord(rec.id).backupStale, false);
 	}
 	// The app defaults are back too: a guardian-mode wallet cannot start

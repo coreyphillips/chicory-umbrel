@@ -12,7 +12,8 @@
  * sending to a bitcoin address is a splice-out of the home channel. The
  * primary is either a sibling wallet under this manager (internal, paired
  * both ways, zero-conf by default) or an external node given as
- * pubkey@host:port.
+ * pubkey@host:port or as the Iroh link pubkey@iroh:<endpoint-id>?relay=<url>,
+ * which the phone pairs with too (primary-uri.js).
  *
  * Numbers here are the prototype's, kept because they were exercised on a
  * live regtest pair: a channel below 20k sats trips common peer minimums, a
@@ -20,7 +21,8 @@
  * the rough funding fee margin a wallet must hold beyond the amount.
  */
 
-const NODE_URI_RE = /^([0-9a-fA-F]{66})@([^:\s]+):(\d+)$/;
+const { parsePrimaryUri, parsePrimaryFallback } = require('@beignet/wallet-core');
+const { irohModuleMissing } = require('./engine');
 
 // On-chain funds below this wait; at or above it they move into the home
 // channel once every UTXO has confirmed.
@@ -134,14 +136,231 @@ function httpError(status, code, message) {
 	return err;
 }
 
-/** `pubkey@host:port` to its parts, or throws naming what is wrong. */
-function parseNodeUri(input) {
-	const uri = String(input || '').trim();
-	const m = uri.match(NODE_URI_RE);
-	if (!m) throw new Error('External node URI must be pubkey@host:port');
-	const port = parseInt(m[3], 10);
-	if (!(port >= 1 && port <= 65535)) throw new Error('External node port must be 1..65535');
-	return { pubkey: m[1].toLowerCase(), host: m[2], port, uri: `${m[1].toLowerCase()}@${m[2]}:${port}` };
+/**
+ * A node URI to its parts, or throws naming what is wrong. An Iroh primary
+ * comes back with port 0, its endpoint id as the host, and a `transport`
+ * the daemon dials it by. A Porch link (pubkey@wss://relay/v1/p/<route id>,
+ * coreyphillips/beignet#1980) comes back with port 0, the relay's host, and
+ * a `ws` transport holding the URL. A TCP one has no `transport`.
+ */
+const parseNodeUri = parsePrimaryUri;
+
+// The most ranked primaries a wallet keeps, the engine's own cap
+// (coreyphillips/beignet#1922).
+const MAX_PRIMARIES = 32;
+
+function isIrohUri(uri) {
+	return /^[^@]+@iroh:/i.test(uri || '');
+}
+
+/** Whether a node URI is a Porch link: the node waits at a relay and is reached as a WebSocket peer. */
+function isPorchUri(uri) {
+	return /^[^@]+@wss?:\/\//i.test(String(uri || '').trim());
+}
+
+/**
+ * What to say of a Porch link on an engine that would not dial it by the
+ * wallet's own route (see porchDialAvailable in engine.js). It reads the
+ * same where a link is entered and where a stored one is not dialed.
+ */
+const PORCH_UNSUPPORTED = 'The bundled engine does not support Porch links, so it cannot reach this primary node.';
+
+/**
+ * What to say of an Iroh link with no onion fallback on a computer that has
+ * no native Iroh module (issue #80). It reads the same where a link is
+ * entered and where a stored one fails to set up, and onboarding has no
+ * fallback field, so it names the other way out first.
+ */
+function irohNeedsFallback() {
+	return `${irohModuleMissing()}, so it cannot connect through an Iroh link alone. Use another address for the node, or add its onion address as the Tor fallback.`;
+}
+
+/** Whether any of a lightning-first block's primaries is reached over Iroh. */
+function isIrohPrimary(lf) {
+	if (!lf || !lf.enabled) return false;
+	if (Array.isArray(lf.primaries) && lf.primaries.some((e) => e && isIrohUri(e.uri))) return true;
+	return lf.mode === 'external' && isIrohUri(lf.primaryUri);
+}
+
+/**
+ * The node keys of a block's ranked primaries (coreyphillips/beignet#1924),
+ * in rank order; a block from before the list has the one primary it named.
+ */
+function primaryPubkeys(lf) {
+	if (!lf || !lf.enabled) return [];
+	if (Array.isArray(lf.primaries)) {
+		const keys = lf.primaries.map((e) => e && e.pubkey).filter(Boolean);
+		if (keys.length) return keys;
+	}
+	return lf.primaryPubkey ? [lf.primaryPubkey] : [];
+}
+
+/**
+ * The one entry a block's scalar fields describe: the sibling wallet of an
+ * internal primary, or the URI of an external one, with the trust and the
+ * setup state the block holds. Null when the block names no primary.
+ */
+function entryFromScalars(lf) {
+	const state = {
+		trusted: lf.trusted !== false,
+		setup: lf.setup || 'pending',
+		setupError: lf.setupError || null,
+		setupAt: lf.setupAt || null
+	};
+	if (lf.mode === 'internal') {
+		if (!lf.primaryWalletId) return null;
+		return { pubkey: lf.primaryPubkey || null, walletId: lf.primaryWalletId, uri: null, fallbackUri: null, ...state };
+	}
+	if (!lf.primaryUri) return null;
+	const pubkey = lf.primaryPubkey || String(lf.primaryUri).split('@')[0] || null;
+	return { pubkey, walletId: null, uri: lf.primaryUri, fallbackUri: lf.primaryFallbackUri || null, ...state };
+}
+
+/**
+ * A block written before the ranked list, read as the one-entry list of the
+ * primary it named (coreyphillips/beignet#1924). Idempotent: a block that
+ * carries the list comes back as it is. Nothing is opened, closed or moved.
+ */
+function migratePrimaries(lf) {
+	if (!lf || !lf.enabled || Array.isArray(lf.primaries)) return lf;
+	const entry = entryFromScalars(lf);
+	return {
+		...lf,
+		primaries: entry ? [entry] : [],
+		primariesThresholdSat: lf.primariesThresholdSat ?? null,
+		primariesReceiveTarget: lf.primariesReceiveTarget ?? null,
+		// Null until the engine's list has been made to agree with the record.
+		primariesSyncedAt: null
+	};
+}
+
+/**
+ * The block's setup state over its ranked entries: ready when any primary is
+ * set up (a receive is steered past the others), failed only when every one
+ * failed, pending otherwise. The error is the first-ranked entry's when it
+ * failed, else the first failed entry's, so the dashboard names the node
+ * that needs attention even while the wallet works.
+ */
+function aggregateSetup(entries) {
+	const list = (entries || []).filter(Boolean);
+	if (!list.length) return { setup: 'pending', setupError: null };
+	const failed = list.filter((e) => e.setup === 'failed');
+	const setupError = (list[0].setup === 'failed' ? list[0] : failed[0] || {}).setupError || null;
+	if (list.some((e) => e.setup === 'ready')) return { setup: 'ready', setupError };
+	if (failed.length === list.length) return { setup: 'failed', setupError };
+	return { setup: 'pending', setupError };
+}
+
+/**
+ * The entry a deposit moves toward: the engine's receive target when the
+ * wallet keeps more than one primary and that node is set up, else the
+ * first-ranked one; null for a block without the list.
+ */
+function receiveTargetEntry(lf) {
+	const entries = Array.isArray(lf && lf.primaries) ? lf.primaries.filter(Boolean) : [];
+	if (entries.length > 1 && lf.primariesReceiveTarget) {
+		const hit = entries.find((e) => e.pubkey === lf.primariesReceiveTarget && e.setup === 'ready');
+		if (hit) return hit;
+	}
+	return entries[0] || null;
+}
+
+function mirrorFirstPrimary(lf, first) {
+	if (first.walletId) {
+		lf.mode = 'internal';
+		lf.primaryWalletId = first.walletId;
+		lf.primaryUri = null;
+		lf.primaryFallbackUri = null;
+	} else {
+		lf.mode = 'external';
+		lf.primaryWalletId = null;
+		lf.primaryUri = first.uri;
+		lf.primaryFallbackUri = first.fallbackUri || null;
+	}
+	lf.primaryPubkey = first.pubkey;
+	lf.trusted = first.trusted !== false;
+}
+
+function rankOrder(info) {
+	return ((info && info.primaries) || []).slice().sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0));
+}
+
+/**
+ * The engine's list as record entries, in rank order, carrying over what the
+ * record held for the same node (trust, setup state, the onion fallback of
+ * an Iroh primary, which sibling wallet an internal one is). A node the
+ * engine reaches at an address the record cannot read (a WebSocket peer that
+ * is not a Porch link, say) is kept as the engine gave it and marked failed,
+ * so the list still shows it.
+ */
+function engineToEntries(info, prior, { siblingOf = () => null } = {}) {
+	const by = new Map((prior || []).filter(Boolean).map((e) => [e.pubkey, e]));
+	return rankOrder(info).map((row) => {
+		const carry = by.get(row.pubkey) || null;
+		const walletId = carry ? carry.walletId || null : !row.uri ? siblingOf(row.pubkey) : null;
+		const raw = row.uri ?? (row.host && row.port ? `${row.pubkey}@${row.host}:${row.port}` : null);
+		let uri = walletId ? null : raw;
+		let unsupported = null;
+		if (!walletId) {
+			if (raw === null) unsupported = 'The engine holds no address for this primary node';
+			else {
+				try {
+					uri = parseNodeUri(raw).uri;
+				} catch (err) {
+					unsupported = `Unsupported primary address: ${err.message}`;
+				}
+			}
+		}
+		const sameAddress = !!carry && (walletId ? true : carry.uri === uri);
+		return {
+			pubkey: row.pubkey,
+			walletId,
+			uri,
+			fallbackUri: sameAddress ? carry.fallbackUri || null : null,
+			trusted: carry ? carry.trusted !== false : true,
+			setup: unsupported ? 'failed' : carry ? carry.setup || 'pending' : 'pending',
+			setupError: unsupported ?? (carry ? carry.setupError || null : null),
+			setupAt: carry ? carry.setupAt || null : null
+		};
+	});
+}
+
+/** Whether the engine's row reaches the node where the wanted row says. */
+function sameEngineAddress(row, want) {
+	if (want.uri !== undefined) return row.uri === want.uri;
+	if (row.host === want.host && row.port === want.port) return true;
+	return typeof row.uri === 'string' && row.uri === `${want.pubkey}@${want.host}:${want.port}`;
+}
+
+/**
+ * The engine writes, in order, that make its list equal the wanted rows
+ * (each `{pubkey, host, port}` or `{pubkey, uri}` for Iroh) at the
+ * threshold: removes first (a node whose address moved is removed and added
+ * again, since the engine changes no address in place), then adds (the
+ * engine ranks a new entry last), one reorder when the order then differs,
+ * and the threshold when it differs. Empty when the engine already agrees.
+ */
+function planPrimariesSync(info, wanted, thresholdSat) {
+	const rows = rankOrder(info);
+	const byPubkey = new Map(rows.map((row) => [row.pubkey, row]));
+	const want = (wanted || []).map((w) => w.pubkey);
+	const have = rows.map((row) => row.pubkey);
+	const moved = new Set(
+		(wanted || []).filter((w) => byPubkey.has(w.pubkey) && !sameEngineAddress(byPubkey.get(w.pubkey), w)).map((w) => w.pubkey)
+	);
+	const ops = [];
+	for (const pubkey of have) if (!want.includes(pubkey) || moved.has(pubkey)) ops.push({ op: 'remove', pubkey });
+	const added = [];
+	for (const row of wanted || [])
+		if (!have.includes(row.pubkey) || moved.has(row.pubkey)) {
+			ops.push({ op: 'add', row });
+			added.push(row.pubkey);
+		}
+	const after = [...have.filter((pubkey) => want.includes(pubkey) && !moved.has(pubkey)), ...added];
+	if (want.length > 1 && after.join(',') !== want.join(',')) ops.push({ op: 'reorder', order: want });
+	const threshold = Number.isSafeInteger(thresholdSat) && thresholdSat >= 0 ? thresholdSat : null;
+	if (((info && info.fillThresholdSat) ?? null) !== threshold) ops.push({ op: 'threshold', fillThresholdSat: threshold });
+	return ops;
 }
 
 function isLfbw(rec) {
@@ -153,8 +372,11 @@ function isLfbw(rec) {
  * is not lightning-first. `existing` is the wallet's current block, kept
  * (setup state, the one-time initial open) when the primary is unchanged so
  * an edit that only touches trust does not re-run a first open.
+ * `irohAvailable` is the engine's own Iroh support and `irohModule` whether
+ * its native module is installed on this computer. `porchAvailable` is
+ * whether the engine dials a Porch link by the wallet's own route.
  */
-function normalizeLfbw(input, { network, selfId, getRecord, available, existing } = {}) {
+function normalizeLfbw(input, { network, selfId, getRecord, available, irohAvailable, irohModule, porchAvailable, existing: existingBlock } = {}) {
 	if (!input || !input.enabled) return null;
 	if (!available) {
 		throw httpError(
@@ -163,9 +385,14 @@ function normalizeLfbw(input, { network, selfId, getRecord, available, existing 
 			'The bundled beignet predates lightning-first wallets (JIT receive and direct funding).'
 		);
 	}
+	// A block from before the ranked list is read with the one entry it named,
+	// so an edit carries that entry's state the same way as any other's.
+	const existing = existingBlock && existingBlock.enabled ? migratePrimaries(existingBlock) : existingBlock;
+	const priorEntries = existing && Array.isArray(existing.primaries) ? existing.primaries.filter(Boolean) : [];
 	const sats = parseInt(input.initialChannelSats, 10);
 	const initialChannelSats = Number.isFinite(sats) && sats > 0 ? sats : 0;
 	let block;
+	let entries;
 	if (input.primaryWalletId) {
 		const peer = getRecord ? getRecord(input.primaryWalletId) : null;
 		if (!peer) throw httpError(400, 'BAD_LFBW_PEER', 'The selected primary node does not exist');
@@ -204,18 +431,99 @@ function normalizeLfbw(input, { network, selfId, getRecord, available, existing 
 			trusted: input.trusted === undefined ? true : !!input.trusted,
 			initialChannelSats
 		};
+		const prior = priorEntries.find((e) => e.walletId === peer.id);
+		const first = {
+			pubkey: peer.nodeId || (prior && prior.pubkey) || null,
+			walletId: peer.id,
+			uri: null,
+			fallbackUri: null,
+			trusted: block.trusted,
+			...entryState(prior)
+		};
+		// The sibling takes rank 1; the other ranked entries stay as they were.
+		entries = [first, ...priorEntries.slice(1).filter((e) => e.walletId !== peer.id && (!peer.nodeId || e.pubkey !== peer.nodeId))];
 	} else {
-		let parsed;
-		try {
-			parsed = parseNodeUri(input.primaryUri);
-		} catch (err) {
-			throw httpError(400, 'BAD_LFBW_PEER', err.message);
+		// One primary by its scalar fields, or the whole ranked list
+		// (coreyphillips/beignet#1924); each entry is a node URI with, for an
+		// Iroh node, an optional onion fallback, trusted unless declined.
+		const listed = Array.isArray(input.primaries) ? input.primaries : null;
+		if (listed && listed.length === 0) {
+			throw httpError(400, 'BAD_LFBW_PEER', 'A lightning-first wallet names at least one primary node');
 		}
+		if (listed && listed.length > MAX_PRIMARIES) {
+			throw httpError(400, 'BAD_LFBW_PEER', `A wallet keeps at most ${MAX_PRIMARIES} primary nodes`);
+		}
+		const sources = listed
+			? listed.map((e) => (e && typeof e === 'object' ? e : { uri: e }))
+			: [{ uri: input.primaryUri, fallbackUri: input.primaryFallbackUri, trusted: input.trusted }];
+		entries = [];
+		for (const source of sources) {
+			let parsed;
+			let fallback;
+			const prior = priorEntries.find((e) => e.pubkey && e.uri && String(source.uri || '').startsWith(`${e.pubkey}@`));
+			try {
+				parsed = parseNodeUri(source.uri);
+				// The onion an Iroh primary falls back to, for the same node key.
+				// An edit that names the same primary without a fallback keeps the
+				// one already stored; null clears it.
+				fallback = parsePrimaryFallback(
+					parsed,
+					source.fallbackUri !== undefined
+						? source.fallbackUri
+						: prior && parsed.uri === prior.uri
+							? prior.fallbackUri
+							: undefined
+				);
+			} catch (err) {
+				throw httpError(400, 'BAD_LFBW_PEER', err.message);
+			}
+			if (parsed.transport && parsed.transport.type === 'iroh') {
+				if (!irohAvailable) {
+					throw httpError(
+						400,
+						'IROH_UNSUPPORTED',
+						'The bundled engine does not support Iroh, so it cannot reach this primary node.'
+					);
+				}
+				// An engine that knows Iroh and has no native module for it
+				// here (issue #80) reaches an Iroh node through the onion
+				// fallback alone, so a link without one could never connect.
+				// An entry the record already holds that way is left as it
+				// is: its setup says why it fails, and refusing it here would
+				// refuse every other edit of the wallet with it.
+				const held = !!prior && prior.uri === parsed.uri && !prior.fallbackUri;
+				if (irohModule !== true && !fallback && !held) throw httpError(400, 'IROH_UNSUPPORTED', irohNeedsFallback());
+			}
+			// A Porch link is refused on an engine that would dial its relay
+			// outside the wallet's route. One the record already holds is left
+			// as it is, like the Iroh entry above: it is not dialed, and its
+			// setup says why.
+			if (parsed.transport && parsed.transport.type === 'ws' && porchAvailable !== true && !(prior && prior.uri === parsed.uri)) {
+				throw httpError(400, 'PORCH_UNSUPPORTED', PORCH_UNSUPPORTED);
+			}
+			if (entries.some((e) => e.pubkey === parsed.pubkey)) {
+				throw httpError(400, 'BAD_LFBW_PEER', 'The same primary node is listed twice');
+			}
+			entries.push({
+				pubkey: parsed.pubkey,
+				walletId: null,
+				uri: parsed.uri,
+				fallbackUri: fallback ? fallback.uri : null,
+				trusted: source.trusted === undefined ? (input.trusted === undefined ? true : !!input.trusted) : !!source.trusted,
+				// The state carries over only for the same node at the same address.
+				...entryState(prior && prior.uri === parsed.uri ? prior : null)
+			});
+		}
+		// A scalar edit replaces the first-ranked entry and keeps the others.
+		if (!listed) entries.push(...priorEntries.slice(1).filter((e) => e.pubkey !== entries[0].pubkey));
+		const parsed = { uri: entries[0].uri, pubkey: entries[0].pubkey };
+		const fallback = entries[0].fallbackUri ? { uri: entries[0].fallbackUri } : null;
 		block = {
 			enabled: true,
 			mode: 'external',
 			primaryWalletId: null,
 			primaryUri: parsed.uri,
+			primaryFallbackUri: fallback ? fallback.uri : null,
 			primaryPubkey: parsed.pubkey,
 			// The wallet's trust toward its primary is what lets the primary's
 			// zero-conf channel (a JIT open) be used the moment the payment
@@ -223,7 +531,7 @@ function normalizeLfbw(input, { network, selfId, getRecord, available, existing 
 			// time (its open is refused as untrusted), only deposits and
 			// direct funding work, and they confirm first. On by default in
 			// both modes; the external node's trust toward us is its own.
-			trusted: input.trusted === undefined ? true : !!input.trusted,
+			trusted: entries[0].trusted,
 			// A starting channel is opened FROM the primary, which we cannot
 			// command on an external node.
 			initialChannelSats: 0
@@ -235,13 +543,34 @@ function normalizeLfbw(input, { network, selfId, getRecord, available, existing 
 		existing.mode === block.mode &&
 		existing.primaryWalletId === block.primaryWalletId &&
 		existing.primaryUri === block.primaryUri;
+	// The ranked list (coreyphillips/beignet#1924): the engine's copy is made
+	// to agree with the record at the next setup when the list changed.
+	const listKey = (list) => JSON.stringify(list.map((e) => [e.walletId || e.uri, e.fallbackUri || null, e.trusted !== false]));
+	const sameList = existing && existing.enabled && listKey(priorEntries) === listKey(entries);
+	const threshold = input.primariesThresholdSat;
 	return {
 		...block,
 		initialChannelOpened: samePrimary ? !!existing.initialChannelOpened : false,
 		setup: samePrimary ? existing.setup || 'pending' : 'pending',
 		setupError: samePrimary ? existing.setupError || null : null,
 		setupAt: samePrimary ? existing.setupAt || null : null,
-		previousPrimary: previousPrimaryAfterEdit(existing, block, samePrimary)
+		previousPrimary: previousPrimaryAfterEdit(existing, block, samePrimary),
+		primaries: entries,
+		primariesThresholdSat:
+			threshold === null || (Number.isSafeInteger(threshold) && threshold >= 0)
+				? threshold
+				: (existing && existing.primariesThresholdSat) ?? null,
+		primariesReceiveTarget: sameList ? (existing && existing.primariesReceiveTarget) || null : null,
+		primariesSyncedAt: sameList && threshold === undefined ? (existing && existing.primariesSyncedAt) || null : null
+	};
+}
+
+/** The carried setup state of a prior entry, or a fresh one. */
+function entryState(prior) {
+	return {
+		setup: (prior && prior.setup) || 'pending',
+		setupError: (prior && prior.setupError) || null,
+		setupAt: (prior && prior.setupAt) || null
 	};
 }
 
@@ -282,15 +611,15 @@ function previousPrimaryChannels(previousPrimary, channels) {
 	return (channels || []).filter((c) => c.peerPubkey === previousPrimary.pubkey && isLive(c));
 }
 
-/** The lightning-first wallets whose internal primary is `rec`. */
+/** The lightning-first wallets that keep `rec` as a primary, at any rank. */
 function dependentsOf(rec, records) {
 	if (!rec) return [];
 	return (records || []).filter(
 		(r) =>
 			r.id !== rec.id &&
 			isLfbw(r) &&
-			r.lfbw.mode === 'internal' &&
-			r.lfbw.primaryWalletId === rec.id
+			((r.lfbw.mode === 'internal' && r.lfbw.primaryWalletId === rec.id) ||
+				(Array.isArray(r.lfbw.primaries) && r.lfbw.primaries.some((e) => e && e.walletId === rec.id)))
 	);
 }
 
@@ -459,13 +788,18 @@ function providerRoleChanged(spawnedEnv, rec) {
 function directFundingConfig(lf, primary, { allowSpliceSupported = true } = {}) {
 	const cfg = {
 		lspPubkey: primary.pubkey,
-		lspHost: primary.relayHost,
-		lspPort: primary.relayPort,
 		// Internal pairs buy no inbound alongside (JIT covers it for free);
 		// an external primary is asked to sell the default target.
 		targetInboundSat: lf.mode === 'external' ? DEFAULT_INBOUND_SATS : 0,
 		trusted: lf.trusted === true
 	};
+	// The relay is a TCP address a payer dials. An Iroh primary has one only
+	// through its onion fallback; without it the keys are left out, since
+	// the engine reads a null host as a string and fails the whole call.
+	if (primary.relayHost && primary.relayPort > 0) {
+		cfg.lspHost = primary.relayHost;
+		cfg.lspPort = primary.relayPort;
+	}
 	if (allowSpliceSupported) {
 		cfg.allowSplice = true;
 		cfg.allowUnpairedSplice = true;
@@ -572,18 +906,25 @@ function channelizeOrder(
 		if (!amount || amount < MIN_CHANNEL_SATS) return { action: 'wait', reason: 'quote-too-small' };
 		const feeWait = feeTooHigh(amount, txQuote.feeSats, force);
 		if (feeWait) return feeWait;
-		const open = {
-			pubkey: primary.pubkey,
-			host: primary.connectHost,
-			port: primary.connectPort,
-			amountSats: amount,
-			satsPerVbyte,
-			max: true,
-			// Zero-conf is explicit opt-in per open: a paired internal primary
-			// negotiates option_zeroconf so the channel is usable at broadcast;
-			// an external primary that does not trust us would reject the type.
-			trusted: mode === 'internal' && trusted === true
-		};
+		// connect-and-open dials by host and port, which an Iroh primary or a
+		// Porch link does not have: the manager connects it by its transport
+		// first and opens on the live connection instead. Its open is never
+		// zero-conf, being external.
+		const openPath = primary.transport ? '/channel/open' : '/channel/connect-and-open';
+		const open = primary.transport
+			? { pubkey: primary.pubkey, amountSats: amount, satsPerVbyte, max: true }
+			: {
+				pubkey: primary.pubkey,
+				host: primary.connectHost,
+				port: primary.connectPort,
+				amountSats: amount,
+				satsPerVbyte,
+				max: true,
+				// Zero-conf is explicit opt-in per open: a paired internal primary
+				// negotiates option_zeroconf so the channel is usable at broadcast;
+				// an external primary that does not trust us would reject the type.
+				trusted: mode === 'internal' && trusted === true
+			};
 		if (mode === 'external') {
 			const requested = Math.min(amount, DEFAULT_INBOUND_SATS);
 			const leaseFeeCeil =
@@ -598,11 +939,11 @@ function channelizeOrder(
 						requestFunds: { requestedSats: requested, blockheight: blockHeight },
 						maxLeaseRates: { ...MAX_LEASE_RATES }
 					},
-					fallback: { action: 'open', body: open }
+					fallback: { action: 'open', path: openPath, body: open }
 				};
 			}
 		}
-		return { action: 'open', body: open };
+		return { action: 'open', path: openPath, body: open };
 	}
 	return target;
 }
@@ -621,7 +962,7 @@ function feeTooHigh(amountSats, feeSats, force) {
 }
 
 module.exports = {
-	NODE_URI_RE,
+	mirrorFirstPrimary,
 	CHANNELIZE_FLOOR_SATS,
 	CHANNELIZE_FEE_MULTIPLE,
 	MIN_CHANNEL_SATS,
@@ -641,9 +982,22 @@ module.exports = {
 	normalizeSwaps,
 	swapsEnv,
 	OPERATOR_PASSTHROUGH,
+	MAX_PRIMARIES,
 	parseNodeUri,
+	parsePrimaryFallback,
+	isIrohPrimary,
+	isIrohUri,
+	irohNeedsFallback,
+	isPorchUri,
+	PORCH_UNSUPPORTED,
 	isLfbw,
 	normalizeLfbw,
+	migratePrimaries,
+	primaryPubkeys,
+	aggregateSetup,
+	receiveTargetEntry,
+	engineToEntries,
+	planPrimariesSync,
 	previousPrimaryAfterEdit,
 	previousPrimaryDone,
 	previousPrimaryChannels,

@@ -12,12 +12,14 @@ import React, {
 import type { Dispatch, PropsWithChildren, RefObject } from 'react';
 import type { Activity } from '@beignet/wallet-core';
 import type { SafetyKind } from '../motion/speech';
+import { swapScene } from '../../../platform/sceneSwap';
 import { noteRefusedTap } from '../services/perf';
 import { initialStage, scanTarget, stageReducer } from './scene';
 import type {
   Point,
   Rect,
   ScanPurpose,
+  ScanSource,
   StageAction,
   StageState,
 } from './scene';
@@ -59,6 +61,23 @@ export interface StageActions {
   setBusy: (busy: boolean) => void;
 }
 
+/** Whether `to` takes the top slot straight from Send to Receive, or back. */
+function swapsTopScene(from: StageState, to: StageState): boolean {
+  const top = (state: StageState) =>
+    state.scene.name === 'send' || state.scene.name === 'receive';
+  return top(from) && top(to) && from.scene.key !== to.scene.key;
+}
+
+/**
+ * Whether `to` widens the desktop's Activity column beside Overview, or takes
+ * it back. A payment's detail changes its width too, but grows out of its row
+ * as it does, which a captured column would cover.
+ */
+function resizesActivity(from: StageState, to: StageState): boolean {
+  const names = [from.scene.name, to.scene.name];
+  return names.includes('home') && names.includes('activity');
+}
+
 /**
  * What the canvas tells the stage about its panes, while it is drawn.
  */
@@ -89,7 +108,7 @@ export type Responder<T> = { current: T };
  * leaves the scanner its own check of a payment request.
  */
 export interface ScanReceiver {
-  receive: (value: string) => void;
+  receive: (value: string, source: ScanSource) => void;
   validate?: (value: string) => string;
 }
 
@@ -272,7 +291,9 @@ export function useStageStore(): StageStore {
       }
       const before = latest.current;
       latest.current = stageReducer(before, action);
-      dispatch(action);
+      if (swapsTopScene(before, latest.current)) swapScene(() => dispatch(action));
+      else if (resizesActivity(before, latest.current)) swapScene(() => dispatch(action), 'column');
+      else dispatch(action);
       if (latest.current !== before) motion?.follow(latest.current, fling);
     };
     // A control's handler may be called with its press event; only a

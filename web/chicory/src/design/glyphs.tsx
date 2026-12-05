@@ -43,6 +43,12 @@ export const GLYPHS = {
       d: 'M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M4 12h16',
     },
   ],
+  photo: [
+    {
+      id: 'photo',
+      d: 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM3 16l5-5 4 4 3-3 6 6M15 8h.01',
+    },
+  ],
   search: [
     { id: 'search', d: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4' },
   ],
@@ -272,6 +278,14 @@ export const GLYPHS = {
       d: 'M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2',
     },
     { id: 'bolt', d: 'M12.4 6.6 7.6 13.2h3.6l-.6 4.2 4.8-6.6h-3.6z' },
+  ],
+  // Two columns of three dots: the handle a ranked primary node is dragged
+  // by in Settings.
+  grip: [
+    {
+      id: 'grip',
+      d: 'M9.5 7v.01M14.5 7v.01M9.5 12v.01M14.5 12v.01M9.5 17v.01M14.5 17v.01',
+    },
   ],
 } satisfies Record<string, GlyphPart[]>;
 

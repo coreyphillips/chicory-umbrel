@@ -5,10 +5,15 @@ const express = require('express');
 const { createProxyMiddleware } = require('http-proxy-middleware');
 const { config, SUPPORTED_NETWORKS, ELECTRUM_PRESETS, PUBLIC_ELECTRUM_SERVERS } = require('./config');
 const { WalletManager } = require('./wallet-manager');
+const { mountRankedPrimaries } = require('./ranked-primaries');
 const { createAccessGuard } = require('./access-control');
+const { browserOrigin } = require('./browser-origin');
 const { releaseUpstreamOnClose } = require('./proxy-release');
 const { mountPhoneControl } = require('./phone-control');
-const { mountBrowserWalletApi } = require('./browser-wallet');
+const { mountPaymentNotes } = require('./payment-notes');
+const { mountWarmBalances } = require('./warm-balance');
+const { mountBrowserWalletApi, atomicSave } = require('./browser-wallet');
+const { createWalletDrains } = require('./wallet-drain');
 const { createTransactionsRoute } = require('./dropped-transactions');
 
 // Cap on how much of a failed daemon response is buffered before logging it.
@@ -42,7 +47,9 @@ async function main() {
 	app.use(accessGuard);
 	// Public request metadata and durable browser payment identities live on
 	// the host because the stock daemon does not implement the portable routes.
-	mountBrowserWalletApi(app, manager);
+	const drains = createWalletDrains(manager, { atomicSave });
+	drains.mount(app);
+	drains.useWallets(mountBrowserWalletApi(app, manager, { drainActivity: id => drains.activity(id) }));
 
 	// --- Reverse proxy to the per-wallet beignet daemons. Mounted BEFORE the
 	// JSON body parser so request bodies (e.g. POST /send) stream through intact.
@@ -89,9 +96,9 @@ async function main() {
 				} catch (_) {
 					return; // truncated or not JSON after all
 				}
+				const route = String(req.originalUrl || '').replace(/^\/wallets\/[^/]+\/api/, '').split('?')[0];
 				if (!parsed || parsed.ok !== false) return;
 				const err = parsed.error || {};
-				const route = String(req.originalUrl || '').replace(/^\/wallets\/[^/]+\/api/, '');
 				manager.recordLog(
 					req.params.id,
 					`${req.method} ${route} failed [${err.code || proxyRes.statusCode}] ${
@@ -122,6 +129,8 @@ async function main() {
 			.catch(() => next());
 	});
 
+	mountRankedPrimaries(app, manager);
+
 	app.use('/wallets/:id/api', (req, res, next) => {
 		if (!manager.target(req.params.id)) {
 			return res
@@ -139,7 +148,16 @@ async function main() {
 	// An export hands out every seed on the box, so these routes do not get the
 	// guard's fail-open window: while app_proxy is unresolved they answer
 	// loopback and the host only, rather than any app on the shared network.
-	app.use('/api/backup', accessGuard.strict);
+	const ownerGuard = accessGuard.strict === accessGuard ? createAccessGuard({ allowTrustAll: false }).strict : accessGuard.strict;
+	const backupOrigin = browserOrigin('x-chicory-backup', 'Open wallet backups in Chicory.');
+	app.use('/api/backup', ownerGuard, (req, res, next) => {
+		// Older command-line clients have no browser origin or Fetch Metadata.
+		if (!req.get('origin') && !req.get('sec-fetch-site') && !req.get('x-chicory-backup') && req.is('application/json')) {
+			res.set('Cache-Control', 'no-store');
+			return next();
+		}
+		return backupOrigin(req, res, next);
+	});
 	// One wallet's seed, read back for its owner: the same stakes as an
 	// export, so the same guard.
 	app.use('/api/wallets/:id/recovery-phrase', accessGuard.strict);
@@ -149,13 +167,16 @@ async function main() {
 	// the general parser below leaves an already-parsed body alone.
 	app.use('/api/backup', express.json({ limit: '32mb' }));
 	app.use(express.json({ limit: '1mb' }));
+	const strictGuard = ownerGuard;
 	const phones = mountPhoneControl(app, {
 		manager, dataDir: config.dataDir, origin: () => 'http://127.0.0.1:' + server.address().port,
-		strictGuard: accessGuard.strict === accessGuard ? createAccessGuard({ allowTrustAll: false }).strict : accessGuard.strict
+		strictGuard
 	});
 
 	// --- Management API ---
 	const api = express.Router();
+	mountPaymentNotes(api, manager, strictGuard);
+	mountWarmBalances(api, manager, strictGuard);
 
 	// The manager-level faults worth reporting here are its two files on the
 	// data volume: a registry or a settings file that could not be read. See
@@ -185,6 +206,11 @@ async function main() {
 				// it the dashboard offers no verify switch.
 				electrumTlsVerifyAvailable: manager.electrumTlsVerifyAvailable(),
 				irohAvailable: manager.irohAvailable(),
+				irohUnavailable: manager.irohUnavailable(),
+				porchPrimaryAvailable: manager.porchPrimaryAvailable(),
+				primariesAvailable: manager.primariesAvailable(),
+				channelSendAvailable: manager.channelSendAvailable(),
+				drainAvailable: manager.drainAvailable(),
 				// Channel backup (the Recovery Protocol) needs an engine that
 				// carries its surface; older engines get no controls for it.
 				engineVersion: manager.engineVersion,
@@ -311,8 +337,11 @@ async function main() {
 
 	api.get('/wallets', (req, res) => res.json({ ok: true, result: manager.list() }));
 
+	const relatedOrigin = browserOrigin('x-chicory-related-wallet', 'Open the wallet creation form in Chicory.');
 	api.post(
 		'/wallets',
+		(req, res, next) => req.body?.seedFrom === undefined ? next() :
+			ownerGuard(req, res, () => relatedOrigin(req, res, next)),
 		asyncHandler(async (req, res) => {
 			const { record, mnemonic } = await manager.createWallet(req.body || {});
 			res.json({ ok: true, result: { record, mnemonic } });
@@ -394,6 +423,11 @@ async function main() {
 			res.json({ ok: true, result: await manager.fforReturn(req.params.id, { channelId }) });
 		})
 	);
+
+	api.post('/wallets/:id/resume-restored', ownerGuard, backupOrigin, asyncHandler(async (req, res) => {
+		await manager.startWallet(req.params.id, { resumeRestored: true });
+		res.json({ ok: true, result: manager.publicRecord(req.params.id) });
+	}));
 
 	api.post(
 		'/wallets/:id/start',
@@ -596,6 +630,7 @@ async function main() {
 
 	const shutdown = async () => {
 		console.log('shutting down; stopping wallet daemons...');
+		drains.close();
 		await phones.close();
 		await manager.shutdown();
 		server.close(() => process.exit(0));

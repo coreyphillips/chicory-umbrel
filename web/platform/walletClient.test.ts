@@ -270,3 +270,61 @@ test('contradictory explicit debit and fee fields fail rather than inventing a r
   ]));
   await assert.rejects(transport('http://127.0.0.1/wallets/wallet-1/api/payments'), { code: 'INVALID_RESPONSE' });
 });
+
+test('private notes use the local wallet and network, and reject old selections before and after a request', async () => {
+  const note = { text: 'Local lunch' };
+  const entries = [['activity:paid', note]];
+  let finishRead: (reply: Response) => void = () => {};
+  let delayRead = false;
+  const { client, calls } = fixture((path, init) => {
+    assert.equal(path, '/api/wallets/wallet-1/payment-notes/mainnet');
+    assert.equal(new Headers(init.headers).get('x-chicory-notes'), '1');
+    assert.equal(init.cache, 'no-store');
+    if (delayRead) return new Promise(resolve => { finishRead = resolve; });
+    if (init.method === 'PUT') assert.deepEqual(JSON.parse(String(init.body)), { key: 'activity:paid', note });
+    if (init.method === 'POST') assert.deepEqual(JSON.parse(String(init.body)), { moves: [['raw', 'matched']] });
+    return response(entries);
+  }, record.id);
+  const store = client.openPaymentNotes({ id: record.id, network: 'mainnet' });
+  assert.equal((await store.read()).get('activity:paid')?.text, 'Local lunch');
+  await store.save('activity:paid', note);
+  await store.move(new Map([['raw', 'matched']]));
+  delayRead = true;
+  const staleRead = store.read();
+  client.selectWallet('wallet-2');
+  finishRead(response(entries));
+  await assert.rejects(staleRead, { code: 'WALLET_CHANGED' });
+  await assert.rejects(store.save('activity:paid', note), { code: 'WALLET_CHANGED' });
+  assert.deepEqual(calls.map(call => call.init.method), ['GET', 'PUT', 'POST', 'GET']);
+});
+
+test('hosted restore status reaches the picker and the explicit start uses the owner route', async () => {
+  const { client, calls } = fixture((path, init) => {
+    if (path === '/api/wallets') return response([{ ...record, status: 'restored' }]);
+    assert.equal(path, '/api/wallets/wallet-1/resume-restored');
+    assert.equal(new Headers(init.headers).get('X-Chicory-Backup'), '1');
+    return response({ ...record, status: 'running' });
+  });
+  const [restored] = await client.listWallets();
+  assert.equal(restored.status, 'restored');
+  client.selectWallet(restored.id);
+  await client.resumeRestoredWallet();
+  assert.equal(calls.length, 2);
+});
+
+test('creating a related wallet sends only the named source to the host and does not return a phrase', async () => {
+  const seedFrom = { walletId: 'spending', network: 'regtest' as const };
+  const { client, calls } = fixture((path, init) => {
+    assert.equal(path, '/api/wallets');
+    assert.equal(new Headers(init.headers).get('x-chicory-related-wallet'), '1');
+    const body = JSON.parse(String(init.body));
+    assert.deepEqual(body.seedFrom, seedFrom);
+    assert.equal(Object.hasOwn(body, 'mnemonic'), false);
+    return response({ record });
+  });
+  const created = await client.createWallet({ name: 'Another network', network: 'mainnet', seedFrom });
+  assert.equal(created.mnemonic, undefined);
+  await assert.rejects(client.createWallet({ network: 'regtest', seedFrom }), { code: 'INVALID_PARAMS' });
+  await assert.rejects(client.createWallet({ mnemonic: PHRASE, seedFrom }), { code: 'INVALID_PARAMS' });
+  assert.equal(calls.length, 1);
+});

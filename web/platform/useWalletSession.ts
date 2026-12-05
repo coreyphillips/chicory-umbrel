@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { DemoWalletClient, WalletError } from '@beignet/wallet-core';
+import { WalletError, type DemoWalletClient } from '@beignet/wallet-core';
 import type {
   CreatedWallet, CreateWalletInput, Network, WalletClientInterface,
   WalletRecord, WalletSnapshot,
 } from '@beignet/wallet-core';
 import { createHostWalletClient, UmbrelWalletClient } from './walletClient.ts';
 import {
-  defaultProfile, loadNetworkPreferences, saveNetworkPreferences, validateProfile,
+  defaultProfile, loadNetworkPreferences, reachablePrimary, saveNetworkPreferences, validateProfile,
 } from '../chicory/src/services/networks.ts';
 import type { NetworkProfile } from '../chicory/src/services/networks.ts';
+import { forgetWarmBalances, warmBalanceRequest, warmSnapshot } from './warmBalance.ts';
+import { BrowserDemoWallet } from './demoWallet.ts';
 import { mergeSnapshot } from '../chicory/src/services/activityMerge.ts';
 
 export type Tab = 'Wallet' | 'Activity' | 'Settings';
@@ -26,6 +28,7 @@ export interface WalletSessionView {
 export interface SessionDependencies {
   createHostClient: () => UmbrelWalletClient;
   createDemoClient: () => DemoWalletClient;
+  warmBalance?: typeof warmBalanceRequest;
 }
 interface OpenOptions {
   restore?: boolean; existingOnly?: boolean; walletId?: string;
@@ -38,9 +41,15 @@ type Remembered = {
 type Action = { generation: number };
 const KEY = 'chicory:host-selection';
 const BACKUP = 'chicory:backup-pending:';
+const liveWalletMethods = new Set<PropertyKey>([
+  'quoteMax', 'prepareSend', 'send', 'prepareDrain', 'cancelDrain',
+  'quoteReceive', 'receive', 'importReceiveRequest', 'updatePrimary',
+  'addPrimary', 'removePrimary', 'reorderPrimaries', 'setPrimariesThreshold',
+]);
 const factories: SessionDependencies = {
   createHostClient: createHostWalletClient,
-  createDemoClient: () => new DemoWalletClient(),
+  warmBalance: warmBalanceRequest,
+  createDemoClient: () => new BrowserDemoWallet(),
 };
 function savedSelection(): { walletId?: string; locked?: boolean } {
   try {
@@ -76,8 +85,12 @@ export function useWalletSession(
   const [walletId, setWalletId] = useState('');
   const selectedId = useRef('');
   const [snapshot, setSnapshot] = useState<WalletSnapshot | null>(null);
+  const hasLive = useRef(false);
+  const [showingLastBalance, setShowingLastBalance] = useState(false);
+  const [awaitingStart, setAwaitingStart] = useState(false);
   const [activeProfile, setActiveProfile] = useState(() => defaultProfile('mainnet'));
   const profile = useRef(activeProfile);
+  const irohAvailable = useRef<boolean | undefined>(undefined);
   const [rememberedSession, setRememberedSession] = useState<Remembered | null>(null);
   const [initializing, setInitializing] = useState(true);
   const [connecting, setConnecting] = useState(false);
@@ -121,27 +134,67 @@ export function useWalletSession(
   const makeRaw = useCallback((): WalletClientInterface => demoMode.current
     ? deps.current.createDemoClient() : deps.current.createHostClient(), []);
 
+  // Save only four confirmed sums. Activity, invoices and addresses stay out of the cache.
+  const land = useCallback((read: WalletSnapshot) => {
+    if (read.wallet.id !== selectedId.current || read.wallet.network !== profile.current.network) return;
+    hasLive.current = true;
+    setAwaitingStart(false);
+    setShowingLastBalance(false);
+    setSnapshot(old => old?.wallet.id === read.wallet.id && old.wallet.network === read.wallet.network
+      ? mergeSnapshot(old, read) : read);
+    if (!demoMode.current && !read.demo) {
+      const { totalSats, availableSats, pendingSats, receivableSats } = read.balance;
+      void deps.current.warmBalance?.(read.wallet, {
+        balance: { totalSats, availableSats, pendingSats, receivableSats }, updatedAt: read.updatedAt,
+      }).catch(() => {});
+    }
+  }, []);
+
+  const clearRead = useCallback(() => {
+    hasLive.current = false;
+    setAwaitingStart(false);
+    setShowingLastBalance(false);
+    setSnapshot(null);
+  }, []);
+
   const activate = useCallback(async (
-    adapter: WalletClientInterface, wallet: WalletRecord, backup: boolean, token: Action,
+    adapter: WalletClientInterface, wallet: WalletRecord, backup: boolean, token: Action, manual = false,
   ) => {
     if (!valid(token, adapter)) return;
     // selectWallet invalidates any reviews and reads for the previous selection.
     // Independently supervised host daemons keep receiving for other clients.
     adapter.selectWallet(wallet.id);
-    selectedId.current = wallet.id; setWalletId(wallet.id); setSnapshot(null);
+    clearRead();
+    selectedId.current = wallet.id; setWalletId(wallet.id);
     setWallets(old => [...old.filter(item => item.id !== wallet.id), wallet]);
     if (profile.current.network !== wallet.network) setProfile(defaultProfile(wallet.network));
     setRememberedSession({ mode: 'host', network: wallet.network, walletId: wallet.id, locked: false, backupPending: backup });
     setDeviceHint(true);
     if (!demoMode.current) remember(wallet.id, false);
     callbacks.current.onCloseSheet(); callbacks.current.onTab('Wallet');
-    await adapter.startWallet();
-    if (!valid(token, adapter)) return;
-    const read = await adapter.snapshot();
-    if (valid(token, adapter) && selectedId.current === wallet.id && read.wallet.id === wallet.id) {
-      setSnapshot(read); setError('');
+    if (!demoMode.current && wallet.status !== 'restored') {
+      void deps.current.warmBalance?.(wallet).then(view => {
+        if (view && !hasLive.current && mounted.current && generation.current === token.generation &&
+            current.current === adapter && adapter.connection.walletId === wallet.id &&
+            selectedId.current === wallet.id && profile.current.network === wallet.network) {
+          setSnapshot(warmSnapshot(wallet, view));
+          setShowingLastBalance(true);
+        }
+      }).catch(() => {});
     }
-  }, [setProfile, valid]);
+    if (manual && wallet.status === 'restored' && adapter instanceof UmbrelWalletClient) await adapter.resumeRestoredWallet();
+    else await adapter.startWallet();
+    if (!valid(token, adapter)) return;
+    try {
+      const read = await adapter.snapshot();
+      if (valid(token, adapter) && selectedId.current === wallet.id && read.wallet.id === wallet.id) {
+        land(read); setError('');
+      }
+    } catch (cause) {
+      if (!(cause instanceof WalletError && ['NOT_RUNNING', 'PROXY_ERROR'].includes(cause.code))) throw cause;
+      if (valid(token, adapter)) setAwaitingStart(true);
+    }
+  }, [clearRead, land, setProfile, valid]);
 
   const wrapClient = useCallback((raw: WalletClientInterface): WalletClientInterface => {
     let exposed: WalletClientInterface;
@@ -155,7 +208,7 @@ export function useWalletSession(
       const creator = makeRaw();
       try {
         const created = await creator.createWallet(input);
-        if (!demoMode.current && input?.mnemonic === undefined) {
+        if (!demoMode.current && typeof created.mnemonic === 'string') {
           try { localStorage.setItem(BACKUP + created.id, 'true'); }
           catch { /* The current session still requires acknowledgement. */ }
         }
@@ -173,6 +226,13 @@ export function useWalletSession(
       get(target, property) {
         if (property === 'createWallet') return create;
         const value = Reflect.get(target, property, target);
+        if (liveWalletMethods.has(property)) {
+          return (...args: unknown[]) => {
+            if (current.current !== exposed || !hasLive.current || selectedId.current !== target.connection.walletId)
+              return Promise.reject(new WalletError('Wait for a fresh wallet balance before continuing.', 'WALLET_OPENING'));
+            return Reflect.apply(value, target, args);
+          };
+        }
         return typeof value === 'function' ? value.bind(target) : value;
       },
     });
@@ -190,7 +250,7 @@ export function useWalletSession(
     try {
       // The shared CreateSheet calls onCreated only after its backup control.
       if (created && !backup && !demoMode.current) localStorage.removeItem(BACKUP + wallet.id);
-      await activate(adapter, wallet, backup, token);
+      await activate(adapter, wallet, backup, token, true);
     } catch (cause) { if (valid(token, adapter)) setError(errorMessage(cause)); throw cause; }
     finally { finish(token); }
   }, [activate, begin, finish, valid]);
@@ -209,9 +269,10 @@ export function useWalletSession(
         adapter.getConfig(), adapter.listWallets(), loadNetworkPreferences(),
       ]);
       if (!valid(token)) return;
+      irohAvailable.current = (config as { irohAvailable?: boolean }).irohAvailable;
       const saved = demoMode.current ? {} : savedSelection();
       const requested = options.walletId ?? saved.walletId;
-      const candidates = configured ? records.filter(item => item.network === configured.network) : records;
+      const candidates = records.filter(item => item.status !== 'restored' && (!configured || item.network === configured.network));
       const selected = candidates.find(item => item.id === requested) ??
         candidates.find(item => item.network === (configured?.network ?? preferences.selectedNetwork)) ??
         (configured ? undefined : candidates[0]);
@@ -223,13 +284,13 @@ export function useWalletSession(
       setWallets(records); setDeviceHint(records.length > 0);
       setNetworkEditor(false); setDeviceVisible(false);
       if (automatic && saved.locked && selected) {
-        current.current = null; setClient(null); selectedId.current = ''; setWalletId(''); setSnapshot(null);
+        current.current = null; setClient(null); selectedId.current = ''; setWalletId(''); clearRead();
         setRememberedSession({ mode: 'host', network: selected.network, walletId: selected.id, locked: true });
         return;
       }
       current.current = adapter; setClient(adapter);
       if (restoring || !selected) {
-        selectedId.current = ''; setWalletId(''); setSnapshot(null); setRememberedSession(null);
+        selectedId.current = ''; setWalletId(''); clearRead(); setRememberedSession(null);
         callbacks.current.onCloseSheet();
         return;
       }
@@ -239,7 +300,7 @@ export function useWalletSession(
       if (!automatic) throw cause;
     }
     finally { finish(token); }
-  }, [activate, begin, finish, makeRaw, setProfile, valid, wrapClient]);
+  }, [activate, begin, clearRead, finish, makeRaw, setProfile, valid, wrapClient]);
   const openWallet = useCallback(async (
     input?: NetworkProfile | { restore?: boolean }, options?: OpenOptions,
   ) => connect(input, options), [connect]);
@@ -258,11 +319,11 @@ export function useWalletSession(
     try {
       const read = await adapter.snapshot();
       if (stillCurrent() && read.wallet.id === id) {
-        setSnapshot(old => old?.wallet.id === id ? mergeSnapshot(old, read) : read); setError('');
+        land(read); setError('');
       }
     } catch (cause) { if (stillCurrent()) setError(errorMessage(cause)); }
     finally { if (reading.current === token) reading.current = null; }
-  }, []);
+  }, [land]);
   useEffect(() => {
     if (!client || !walletId) return;
     const wake = () => { if (document.visibilityState === 'visible') void refresh(); };
@@ -270,6 +331,29 @@ export function useWalletSession(
     document.addEventListener('visibilitychange', wake);
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', wake); };
   }, [client, walletId, refresh]);
+
+  // A daemon start can acknowledge before its HTTP listener opens. Poll the light
+  // manager record until it can serve a live snapshot, then return to the normal cadence.
+  useEffect(() => {
+    if (!awaitingStart || !walletId || !(client instanceof UmbrelWalletClient)) return;
+    const expires = Date.now() + 150_000;
+    let active = true;
+    let checking = false;
+    const poll = async () => {
+      if (!active || checking || action.current || document.visibilityState !== 'visible') return;
+      checking = true;
+      try {
+        if (Date.now() >= expires) throw new Error('The wallet is still starting. Refresh to check again.');
+        const ready = await client.readyForSnapshot();
+        if (active && ready) await refresh();
+      } catch (cause) {
+        if (active) { setError(errorMessage(cause)); setAwaitingStart(false); }
+      } finally { checking = false; }
+    };
+    const timer = setInterval(poll, 1000);
+    void poll();
+    return () => { active = false; clearInterval(timer); };
+  }, [awaitingStart, client, walletId, refresh]);
 
   const manualRefresh = useCallback(async () => {
     const adapter = current.current;
@@ -284,10 +368,10 @@ export function useWalletSession(
       if (!valid(token, adapter)) return;
       const read = await adapter.snapshot();
       if (valid(token, adapter) && selectedId.current === id && read.wallet.id === id)
-        setSnapshot(old => old?.wallet.id === id ? mergeSnapshot(old, read) : read);
+        land(read);
     } catch (cause) { if (valid(token, adapter)) setError(errorMessage(cause)); }
     finally { finish(token); }
-  }, [begin, finish, valid]);
+  }, [begin, finish, land, valid]);
   const createDefaultWallet = useCallback(async () => {
     const adapter = current.current;
     if (!adapter) return;
@@ -296,7 +380,7 @@ export function useWalletSession(
       const selected = profile.current;
       const created = await adapter.createWallet({
         name: 'My wallet', network: selected.network,
-        primaryUri: selected.primaryUri, electrum: selected.electrum,
+        primaryUri: reachablePrimary(selected.primaryUri, irohAvailable.current), electrum: selected.electrum,
       });
       if (!mounted.current || generation.current !== at + 1 || current.current !== adapter) return;
       const { mnemonic: _phrase, warnings: _warnings, ...record } = created;
@@ -320,8 +404,8 @@ export function useWalletSession(
       }
       const [records, preferences] = await Promise.all([adapter.listWallets(), loadNetworkPreferences()]);
       if (!valid(token, adapter)) return;
-      const selected = records.find(item => item.id === selectedId.current && item.network === next.network) ??
-        records.find(item => item.network === next.network);
+      const eligible = records.filter(item => item.network === next.network && item.status !== 'restored');
+      const selected = eligible.find(item => item.id === selectedId.current) ?? eligible[0];
       preferences.selectedNetwork = next.network;
       preferences.profiles[next.network] = next;
       await saveNetworkPreferences(preferences);
@@ -329,13 +413,13 @@ export function useWalletSession(
       setProfile(next); setWallets(records); setNetworkEditor(false);
       if (selected) await activate(adapter, selected, !demoMode.current && pendingBackup(selected.id), token);
       else {
-        selectedId.current = ''; setWalletId(''); setSnapshot(null); setRememberedSession(null);
+        selectedId.current = ''; setWalletId(''); clearRead(); setRememberedSession(null);
         if (!demoMode.current) remember('', false);
         callbacks.current.onCloseSheet();
       }
     } catch (cause) { if (valid(token, adapter)) setSwitchError(errorMessage(cause)); throw cause; }
     finally { finish(token); }
-  }, [activate, begin, finish, setProfile, valid]);
+  }, [activate, begin, clearRead, finish, setProfile, valid]);
 
   const leave = useCallback(async (stopSelected: boolean) => {
     // A stop or local lock can overtake a slow connection, create, read or switch.
@@ -351,8 +435,11 @@ export function useWalletSession(
         await adapter.stopWallet();
       }
       if (!valid(token, adapter)) return;
-      if (stopSelected && !demoMode.current) remember(id, true);
-      current.current = null; setClient(null); selectedId.current = ''; setWalletId(''); setSnapshot(null);
+      if (!demoMode.current) {
+        forgetWarmBalances();
+        if (stopSelected) remember(id, true);
+      }
+      current.current = null; setClient(null); selectedId.current = ''; setWalletId(''); clearRead();
       setRememberedSession(old => old ? { ...old, locked: true } : null);
       callbacks.current.onCloseSheet(); setError('');
     } catch (cause) {
@@ -360,7 +447,7 @@ export function useWalletSession(
       // permits a fresh poll instead of falsely claiming successful lock.
       if (valid(token, adapter ?? undefined)) setError(errorMessage(cause));
     } finally { finish(token); }
-  }, [begin, finish, valid]);
+  }, [begin, clearRead, finish, valid]);
   const disconnect = useCallback(() => leave(true), [leave]);
   const acknowledgeBackup = useCallback(() => {
     const id = selectedId.current;
@@ -381,10 +468,10 @@ export function useWalletSession(
       if (!valid(token, adapter)) return;
       const read = await adapter.snapshot();
       if (valid(token, adapter) && read.wallet.id === selectedId.current)
-        setSnapshot(old => old?.wallet.id === read.wallet.id ? mergeSnapshot(old, read) : read);
+        land(read);
     } catch (cause) { if (valid(token, adapter)) setError(errorMessage(cause)); }
     finally { finish(token); }
-  }, [begin, finish, valid]);
+  }, [begin, finish, land, valid]);
 
   useEffect(() => {
     mounted.current = true;
@@ -401,7 +488,7 @@ export function useWalletSession(
 
   return {
     client, wallets, walletId, snapshot, activeProfile, rememberedSession, deviceHint,
-    initializing, connecting, selecting, refreshing, closing, erasing: false,
+    initializing: initializing && !showingLastBalance, showingLastBalance, connecting: connecting || awaitingStart, selecting, refreshing, closing, erasing: false,
     switching, switchTarget, switchError, networkEditor, deviceVisible, error,
     setError, setSwitchError, setNetworkEditor, setDeviceVisible, refresh, manualRefresh,
     retrySetup, selectWallet, openDevice, openWallet, createDefaultWallet,
