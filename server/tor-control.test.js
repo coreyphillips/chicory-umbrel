@@ -134,3 +134,45 @@ test('a Tor that refuses descriptor events still publishes, and is probed from t
 	assert.equal(tc.uploadedAt, tc.publishedAt);
 	assert.ok(logs.some((l) => /no descriptor events/.test(l)));
 });
+
+test('manager and outgoing wallets can start while Tor is publishing the inbound address', { skip }, async (t) => {
+	const { config } = require('./config');
+	const { WalletManager } = require('./wallet-manager');
+	const tor = await fakeTor(t, { addOnion: () => '' });
+	const previous = { ...config };
+	Object.assign(config, {
+		dataDir: path.dirname(keyPath(t)), torProxyIp: '127.0.0.1', torControlPort: tor.port, torPassword: 'test', torProxy: ''
+	});
+	t.after(() => Object.assign(config, previous));
+	const m = new WalletManager();
+	t.after(() => m.shutdown());
+	const probed = [];
+	m._probeElectrum = async (server) => { probed.push(server.host); return false; };
+	for (const id of ['client', 'announcing', 'stopped']) {
+		m.registry.upsert({
+			id, name: id, network: 'regtest', networkMode: 'hybrid', announce: id !== 'client',
+			running: true, port: 3101, electrum: { host: id, port: 50001 }
+		});
+	}
+	let ready = false;
+	const init = m.init().then(() => { ready = true; });
+	await waitFor(() => tor.commands.some(cmd => cmd.startsWith('ADD_ONION')), 'publish request');
+	assert.equal(ready, true, 'the HTTP server can start before Tor answers ADD_ONION');
+	assert.deepEqual(probed, ['client']);
+	await m.stopWallet('stopped');
+	tor.event(created());
+	await init;
+	await waitFor(() => probed.includes('announcing'), 'the wallet that advertises its onion');
+	assert.deepEqual(probed, ['client', 'announcing'], 'an explicit stop wins while publication is pending');
+	assert.equal(m.onion, SERVICE_ID + '.onion');
+});
+
+test('stopping Tor after its control socket closes cancels its scheduled reconnect', { skip }, async (t) => {
+	const tor = await fakeTor(t, { addOnion: created });
+	const { tc } = control(t, tor, keyPath(t));
+	await tc.start();
+	tor.client.destroy();
+	await waitFor(() => tc.reconnectTimer, 'Tor reconnect timer');
+	tc.stop();
+	assert.equal(tc.reconnectTimer, null);
+});

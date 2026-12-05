@@ -49,6 +49,7 @@ class TorControl {
 		this.onPublished = onPublished || (() => {});
 		this.onion = null;
 		this.socket = null;
+		this.reconnectTimer = null;
 		this.stopped = false;
 		this._resolveFirst = null;
 		this.serviceId = null;
@@ -76,6 +77,8 @@ class TorControl {
 
 	stop() {
 		this.stopped = true;
+		clearTimeout(this.reconnectTimer);
+		this.reconnectTimer = null;
 		if (this.socket) this.socket.destroy();
 	}
 
@@ -193,7 +196,12 @@ class TorControl {
 			this.onion = null;
 			this.socket = null;
 			this._firstDone(null);
-			if (!this.stopped) setTimeout(() => this._connect(), RECONNECT_MS);
+			if (!this.stopped) {
+				this.reconnectTimer = setTimeout(() => {
+					this.reconnectTimer = null;
+					this._connect();
+				}, RECONNECT_MS);
+			}
 		});
 	}
 

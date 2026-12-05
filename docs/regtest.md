@@ -64,6 +64,27 @@ node server/index.js >"$run_dir/manager.log" 2>&1 &
 manager_pid=$!
 ```
 
+## Measure wallet startup
+
+Build the app with `npm run build`. Use a dedicated regtest manager with one
+Lightning-first wallet named `Startup test wallet`, connected to an
+unfunded primary on loopback. Supply its public wallet ID. The test opens a
+new browser context, reloads in the same tab, then stops the test wallet and
+opens it again with the primary still running.
+
+```sh
+REGTEST_MANAGER_URL="http://127.0.0.1:${manager_port}" \
+REGTEST_STARTUP_WALLET_ID="${wallet_id}" REGTEST_EXPECT_NO_CAPTION=1 \
+node scripts/regtest/startup.ts
+```
+
+Each output row records milliseconds from navigation until the balance control
+appears, a live snapshot is available, and the browser displays the primary
+as connected. The default is three rounds per case. Set `REGTEST_THROTTLE=1`
+to test a Chromium network profile with 40 ms latency, 10 Mbps download and
+5 Mbps upload. Use the same wallet, machine, viewport and network profile
+when comparing builds.
+
 ## Verify first-open wallet creation
 
 Start a separate manager as above with an empty data directory, and run

@@ -154,6 +154,15 @@ export class UmbrelWalletClient extends WalletClient {
     return record.healthy === true;
   }
 
+  async hasConnectedPrimary(pubkeys: string[]): Promise<boolean> {
+    const connection = this.connection;
+    if (!connection.walletId || !pubkeys.length) return false;
+    const peers = await this._request('/wallets/' + encodeURIComponent(connection.walletId) + '/api/peers');
+    return this.connection === connection && Array.isArray(peers) && peers.some(peer =>
+      typeof peer?.pubkey === 'string' && pubkeys.includes(peer.pubkey.toLowerCase()) &&
+      (peer.state === 'connected' || peer.state === 'ready' || peer.connected === true));
+  }
+
   openPaymentNotes(wallet: Pick<WalletRecord, 'id' | 'network'>): PaymentNoteStore {
     const connection = this.connection;
     const path = `/api/wallets/${encodeURIComponent(wallet.id)}/payment-notes/${encodeURIComponent(wallet.network)}`;
