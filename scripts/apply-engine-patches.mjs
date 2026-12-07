@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { patchStartup } from './engine-startup.mjs';
 
 export const ORIGINAL_METHOD = `    async getNewAddress() {
         const result = await this.wallet.fetchNextAvailableAddress();
@@ -56,6 +57,9 @@ export function patchEngine(directory) {
   const daemon = fs.readFileSync(daemonPath, 'utf8');
   const routesPath = path.join(root, 'dist/cli/routes.js');
   const routes = fs.readFileSync(routesPath, 'utf8');
+  const backendPath = path.join(root, 'dist/lightning/chain/electrum-backend.js');
+  const backend = fs.readFileSync(backendPath, 'utf8');
+  const startup = patchStartup(node, backend);
   const replacements = [
     [nodePath, node, [[ORIGINAL_METHOD, ORIGINAL_METHOD + FRESH_METHOD]]],
     [daemonPath, daemon, [[ORIGINAL_ROUTE, FRESH_ROUTE], ...RESPONSES,
@@ -63,9 +67,9 @@ export function patchEngine(directory) {
       [FUNDING_SEND, FUNDING_SEND + '\n' + INVOICE_GUARD]]],
     [routesPath, routes, [[RECEIVED_SCOPE, RECEIVED_SCOPE + '\n' + SENT_SCOPE]]],
   ];
-  const writes = [];
+  const writes = startup.backend === backend ? [] : [[backendPath, startup.backend]];
   for (const [file, original, edits] of replacements) {
-    let patched = original;
+    let patched = file === nodePath ? startup.node : original;
     for (const [before, after] of edits) {
       if (once(patched, after)) continue;
       if (!once(patched, before) || patched.includes(after))
