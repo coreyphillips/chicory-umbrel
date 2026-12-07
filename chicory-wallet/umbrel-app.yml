@@ -4,7 +4,7 @@ name: Chicory
 tagline: Self-custodial Bitcoin and Lightning wallet
 icon: https://raw.githubusercontent.com/coreyphillips/chicory-umbrel/main/chicory-wallet/icon.png
 category: bitcoin
-version: "0.1.9"
+version: "0.1.10"
 port: 3016
 description: >-
   Send and receive Bitcoin and Lightning payments from a wallet running on
@@ -26,8 +26,7 @@ gallery:
 dependencies: []
 path: ""
 releaseNotes: >-
-  Review each paired phone and its permissions in Settings. Revoke access
-  asks for confirmation and names the phone. Expired pairing codes can be
-  renewed in the same dialog. Copy the QR code or select its text manually.
-  Compatible paired Android phones can show incoming payment details in
-  your Umbrel wallet's chosen Bitcoin amount format.
+  A stopped wallet now reconnects to your Lightning primary sooner.
+  Chicory starts syncing with your configured Electrum server while
+  Lightning starts and skips a duplicate address scan. The status
+  indicator still waits for a live connection before turning green.
