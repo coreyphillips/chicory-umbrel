@@ -13,7 +13,7 @@ async function fixture(t, version = '0.46.2') {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.mkdirSync(path.join(dir, 'dist/cli'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'beignet', version }));
-  fs.writeFileSync(path.join(dir, 'dist/cli/beignet-node.js'), patch.ORIGINAL_METHOD);
+  fs.writeFileSync(path.join(dir, 'dist/cli/beignet-node.js'), patch.ORIGINAL_METHOD + '\n' + patch.ORIGINAL_ZERO_RESERVE);
   fs.writeFileSync(path.join(dir, 'dist/cli/daemon.js'), 'const address = await node.getNewAddress();\nreturn success({ address });\nreturn success({ address, bip21: uri.value });');
   fs.appendFileSync(path.join(dir, 'dist/cli/daemon.js'), '\n' + patch.RECEIVED_ROUTE + '\n' + patch.FUNDING_SEND);
   fs.writeFileSync(path.join(dir, 'dist/cli/routes.js'), patch.RECEIVED_SCOPE);
@@ -92,4 +92,43 @@ test('the daemon guards direct funding before it starts and returns only public 
     assert.equal(admit({ paymentHash: 'invoice' }), outcome === 'gone' ? 'admitted' : 'DUPLICATE_PAYMENT');
   }
   assert.equal(admit({}), 'admitted');
+});
+
+test('an Umbrel wallet accepts its primary reserve waiver and a primary keeps its role', async t => {
+  const { dir, patch } = await fixture(t);
+  assert.equal(patch.patchEngine(dir).changed, true);
+  const node = fs.readFileSync(path.join(dir, 'dist/cli/beignet-node.js'), 'utf8');
+  assert.equal(node.includes(patch.ORIGINAL_ZERO_RESERVE), false);
+  assert.equal(node.split(patch.WALLET_ZERO_RESERVE).length, 2);
+  const policy = opts => vm.runInNewContext(`({${patch.WALLET_ZERO_RESERVE}})`, { opts }).zeroReserve;
+  assert.deepEqual({ ...policy({}) }, { role: 'wallet', advertise: true, waiveClientReserve: false });
+  assert.deepEqual({ ...policy({ waiveClientReserve: false, jitReceive: { enabled: false } }) }, { role: 'wallet', advertise: true, waiveClientReserve: false });
+  assert.deepEqual({ ...policy({ waiveClientReserve: true }) }, { role: 'primary', advertise: true, waiveClientReserve: true });
+  assert.deepEqual({ ...policy({ jitReceive: { enabled: true } }) }, { role: 'primary', advertise: false, waiveClientReserve: false });
+});
+
+test('an engine patched by the previous release gains only the wallet reserve policy', async t => {
+  const { dir, patch, file } = await fixture(t);
+  patch.patchEngine(dir);
+  const expected = fs.readFileSync(file, 'utf8');
+  fs.writeFileSync(file, expected.replace(patch.WALLET_ZERO_RESERVE, patch.ORIGINAL_ZERO_RESERVE));
+  assert.equal(patch.patchEngine(dir).changed, true);
+  assert.equal(fs.readFileSync(file, 'utf8'), expected);
+  assert.equal(patch.patchEngine(dir).changed, false);
+});
+
+test('unknown or partially patched reserve policies fail before any file is written', async t => {
+  const { dir, patch, file, backend, original } = await fixture(t);
+  const header = fs.readFileSync(backend, 'utf8');
+  for (const policy of [
+    "zeroReserve: { role: 'primary' },",
+    patch.WALLET_ZERO_RESERVE.replace("role: 'wallet'", "role: 'primary'"),
+    patch.WALLET_ZERO_RESERVE + '\n' + patch.ORIGINAL_ZERO_RESERVE,
+  ]) {
+    const changed = original.replace(patch.ORIGINAL_ZERO_RESERVE, policy);
+    fs.writeFileSync(file, changed);
+    assert.throws(() => patch.patchEngine(dir), /No files were changed/);
+    assert.equal(fs.readFileSync(file, 'utf8'), changed);
+    assert.equal(fs.readFileSync(backend, 'utf8'), header);
+  }
 });

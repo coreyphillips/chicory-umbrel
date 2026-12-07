@@ -42,6 +42,11 @@
     "electrum": "5f0ae226d8f375e4840f9a5823addfb0a639b0ca",
     "destination": "scripts/engine-startup.mjs"
   },
+  "desktopZeroReserve": {
+    "repository": "https://github.com/coreyphillips/chicory-desktop",
+    "commit": "e9f3aab6c7ecf78ee9fd529bf11f93f2527a2076",
+    "destination": "scripts/apply-engine-patches.mjs"
+  },
   "enginePatches": [
     "scripts/engine-startup.mjs",
     "scripts/apply-engine-patches.mjs"

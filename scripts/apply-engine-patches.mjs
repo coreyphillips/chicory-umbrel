@@ -43,6 +43,21 @@ const SENT_SCOPE = "    { method: 'GET', path: '/direct-funding/sent', scopes: [
 export const FUNDING_SEND = "        'POST /direct-funding/send': async (body) => {";
 export const INVOICE_GUARD = `            if (body.paymentHash !== undefined && node.paymentOutcome(body.paymentHash) !== 'gone')
                 return failure('DUPLICATE_PAYMENT', 'This invoice is paid or still on its way over Lightning.');`;
+// A client can accept the reserve waiver offered for a new home channel.
+// Nodes providing liquidity still choose whether to waive their clients' reserve.
+export const ORIGINAL_ZERO_RESERVE = `            zeroReserve: {
+                role: 'primary',
+                advertise: opts.waiveClientReserve === true,
+                waiveClientReserve: opts.waiveClientReserve === true
+            },`;
+export const WALLET_ZERO_RESERVE = `            // chicory-host-zero-reserve-v1: a wallet accepts its primary's reserve waiver.
+            zeroReserve: opts.waiveClientReserve === true || opts.jitReceive?.enabled === true
+                ? {
+                    role: 'primary',
+                    advertise: opts.waiveClientReserve === true,
+                    waiveClientReserve: opts.waiveClientReserve === true
+                }
+                : { role: 'wallet', advertise: true, waiveClientReserve: false },`;
 const once = (text, needle) => text.split(needle).length === 2;
 
 /** Patch an installed package or an isolated copy, never a source checkout. */
@@ -59,9 +74,15 @@ export function patchEngine(directory) {
   const routes = fs.readFileSync(routesPath, 'utf8');
   const backendPath = path.join(root, 'dist/lightning/chain/electrum-backend.js');
   const backend = fs.readFileSync(backendPath, 'utf8');
+  if (node.includes('chicory-host-zero-reserve-v1') &&
+      (!once(node, WALLET_ZERO_RESERVE) || node.includes(ORIGINAL_ZERO_RESERVE)))
+    throw new Error('Unexpected zero-reserve patch. No files were changed.');
   const startup = patchStartup(node, backend);
   const replacements = [
-    [nodePath, node, [[ORIGINAL_METHOD, ORIGINAL_METHOD + FRESH_METHOD]]],
+    [nodePath, node, [
+      [ORIGINAL_METHOD, ORIGINAL_METHOD + FRESH_METHOD],
+      [ORIGINAL_ZERO_RESERVE, WALLET_ZERO_RESERVE],
+    ]],
     [daemonPath, daemon, [[ORIGINAL_ROUTE, FRESH_ROUTE], ...RESPONSES,
       [RECEIVED_ROUTE, RECEIVED_ROUTE + '\n' + SENT_ROUTE],
       [FUNDING_SEND, FUNDING_SEND + '\n' + INVOICE_GUARD]]],

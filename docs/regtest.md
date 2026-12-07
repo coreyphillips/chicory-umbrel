@@ -42,6 +42,11 @@ send and provides a read-only view of signed funding records. The host keeps
 the reviewed payment ID and the request ID inside its envelope so Activity
 can recover the signed transaction after a lost reply or failed journal write.
 
+The host also applies Chicory Desktop's reserve policy. A wallet advertises
+support for a zero reserve and can accept a waiver when its primary opens a
+new private channel for a Lightning receipt. A provider keeps the primary
+role. Existing channels keep the terms negotiated when they opened.
+
 ## Start the test manager
 
 ```sh
@@ -336,6 +341,14 @@ AES-128-GCM Web Push payload and verifies a single Lightning receipt for
 exactly 1,000 sats with the BTC display format selected in the browser. The test then reconnects the receiver, checks that the payment
 appears once in Activity and revokes both grants. Set `CHICORY_TEST_CHROMIUM`
 to a Chromium executable if the browser installed for Playwright is unavailable.
+
+The Send Max check pairs the browser-created wallet with spending permission.
+The first 50,000 sat Lightning receipt opens a 70,000 sat channel with the
+primary. The test checks the negotiated waiver, requests an amountless
+invoice from the primary and sends the full balance over the phone link.
+It checks the recipient's payment record and verifies that both the phone
+balance and the open channel's local balance reach zero.
+
 After the run, remove the two test containers and then bring down the dedicated
 Compose project as described above.
 
