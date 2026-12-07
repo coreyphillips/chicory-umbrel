@@ -26,7 +26,7 @@ gallery:
 dependencies: []
 path: ""
 releaseNotes: >-
-  A stopped wallet now reconnects to your Lightning primary sooner.
-  Chicory starts syncing with your configured Electrum server while
-  Lightning starts and skips a duplicate address scan. The status
-  indicator still waits for a live connection before turning green.
+  Send Max can now bring your Lightning balance to zero when you pay an
+  invoice with no amount from a paired phone or the Umbrel app. This works
+  when your primary opens a new channel and waives its reserve. Existing
+  channels keep the reserve terms agreed when they opened.
