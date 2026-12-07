@@ -35,7 +35,7 @@ async function phoneWorker() {
 }
 
 async function run() {
-  const { manager, senderId, receiverId } = JSON.parse(fs.readFileSync(process.env.REGTEST_STATE_FILE, 'utf8'));
+  const { manager, senderId, receiverId, createdId, primaryId } = JSON.parse(fs.readFileSync(process.env.REGTEST_STATE_FILE, 'utf8'));
   const container = process.env.REGTEST_MANAGER_CONTAINER;
   assert.match(container || '', /^chicory-[a-z0-9-]+$/);
   const published = execFileSync('docker', ['port', container, '3000'], { encoding: 'utf8' }).trim();
@@ -148,6 +148,57 @@ async function run() {
     await page.close();
     return { label, rpc, wallet: (action, ...args) => rpc({ op: 'wallet', action, args }) };
   }
+  async function checkSendMax(payer) {
+    // payments.ts creates this wallet with an external primary and no channel.
+    // Its first Lightning receipt requests a private channel from that primary.
+    assert.match(records.find(r => r.id === createdId).name, /^Chicory regtest browser-created /);
+    assert.match(records.find(r => r.id === primaryId).name, /^Chicory regtest primary /);
+    async function api(id, path, body) {
+      const response = await fetch(manager + '/wallets/' + id + '/api/' + path, body === undefined ? {} : {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      });
+      const packet = await response.json();
+      assert.ok(packet.ok, packet.error?.message);
+      return packet.result;
+    }
+    const phone = await pair(createdId, true);
+    assert.equal(phone.wallet('snapshot').balance.totalSats, 0);
+    const quote = phone.wallet('quoteReceive', { amountSats: 50_000, description: 'Paired Send Max' });
+    const receive = phone.wallet('receive', quote);
+    const fundingReview = payer.wallet('prepareSend', { request: receive.bolt11 });
+    const funding = payer.wallet('send', fundingReview);
+    assert.equal(funding.status, 'completed', funding.message);
+    await expect.poll(() => phone.wallet('snapshot').balance.totalSats, { timeout: 60_000 }).toBe(50_000);
+    const [channel] = await api(createdId, 'channels');
+    assert.equal(channel.capacitySats, 70_000);
+    assert.equal(channel.isOpener, false);
+    assert.equal(channel.localReserveWaived, true);
+    assert.equal(channel.localReserveSats, 0);
+    const invoice = await api(primaryId, 'invoice/create', { description: 'Amountless Send Max' });
+    assert.match(invoice.bolt11, /^lnbcrt1/);
+    const request = invoice.bolt11;
+    const maximum = phone.wallet('quoteMax', { request });
+    assert.equal(maximum.keptSats, 0);
+    const review = phone.wallet('prepareSend', { request, max: true });
+    assert.equal(review.debitMsat, '50000000');
+    const result = phone.wallet('send', review);
+    assert.equal(result.status, 'completed', result.message);
+    assert.equal(result.paymentHash, invoice.paymentHash);
+    assert.equal(result.payAll.deliveredMsat, '50000000');
+    assert.equal(result.payAll.feeMsat, '0');
+    assert.equal(result.payAll.remainderMsat, '0');
+    const receipt = await api(primaryId, 'payment?paymentHash=' + invoice.paymentHash);
+    assert.equal(receipt.status, 'COMPLETED');
+    assert.equal(receipt.amountSats, 50_000);
+    await expect.poll(() => phone.wallet('snapshot').balance.totalSats, { timeout: 60_000 }).toBe(0);
+    const [after] = await api(createdId, 'channels');
+    assert.equal(after.channelId, channel.channelId);
+    assert.equal(after.state, 'NORMAL');
+    assert.equal(after.localBalanceSats, 0);
+    assert.deepEqual(phone.rpc({ op: 'forget' }), { revoked: true });
+    console.log('PASS paired Send Max paid a 50,000 sat balance to an amountless invoice and left zero in the open 70,000 sat channel');
+  }
+
   try {
     if (process.env.REGTEST_DISTRIBUTOR_CONTAINER) await checkAmountFormat();
     const payer = await pair(senderId, true);
@@ -245,6 +296,7 @@ async function run() {
 
     // The spending phone belongs to a different wallet. Its grant still works.
     assert.equal(payer.rpc({ op: 'status' }).state, 'approved');
+    await checkSendMax(payer);
     assert.deepEqual(payer.rpc({ op: 'forget' }), { revoked: true });
     assert.throws(() => payer.wallet('snapshot'), { code: 'DEVICE_NOT_PAIRED' });
     console.log('PASS browser QR scan, owner approval, restricted spending, 1000-sat iroh Lightning payment, receipt after reconnect and revocation');
