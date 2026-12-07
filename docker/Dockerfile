@@ -22,7 +22,7 @@ RUN npm ci --omit=dev --no-audit --no-fund
 FROM ghcr.io/coreyphillips/beignet-app:0.44.2@sha256:5f038980322dfa036a08625742f0c3f61404d4a7185551b6919320303d35d1ad AS engine
 WORKDIR /opt/beignet
 RUN node -e "const D = require(require.resolve('better-sqlite3', { paths: [require.resolve('beignet')] })); new D(':memory:').prepare('select 1').get()"
-COPY scripts/apply-engine-patches.mjs ./apply-engine-patches.mjs
+COPY scripts/apply-engine-patches.mjs scripts/engine-startup.mjs ./
 RUN node ./apply-engine-patches.mjs /opt/beignet/node_modules/beignet
 
 FROM ${NODE_IMAGE}
