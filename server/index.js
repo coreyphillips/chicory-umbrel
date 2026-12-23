@@ -221,6 +221,7 @@ async function main() {
 				recoveryAvailable: manager.recoveryAvailable(),
 				recoveryGuardians: settings.recoveryGuardians,
 				fullBackupAvailable: true,
+				cloudBackupAvailable: true,
 				// When this box last wrote a backup archive, so the wallet list
 				// can say so without a second call.
 				lastBackupAt: settings.lastBackupAt,
@@ -349,6 +350,45 @@ async function main() {
 		'/backup/full/restore',
 		asyncHandler(async (req, res) => {
 			res.json({ ok: true, result: await manager.restoreFullBackup(req.body || {}) });
+		})
+	);
+
+	// Opt-in encrypted cloud backup (WebDAV / Nextcloud). Never returns stored
+	// credentials or passphrase; only sealed CHICORYFULL1 archives leave the host.
+	api.get('/backup/cloud', (req, res) => {
+		res.setHeader('Cache-Control', 'no-store');
+		res.json({ ok: true, result: manager.getCloudBackupStatus() });
+	});
+
+	api.put(
+		'/backup/cloud',
+		asyncHandler(async (req, res) => {
+			res.setHeader('Cache-Control', 'no-store');
+			res.json({ ok: true, result: await manager.configureCloudBackup(req.body || {}) });
+		})
+	);
+
+	api.post(
+		'/backup/cloud/sync',
+		asyncHandler(async (req, res) => {
+			res.setHeader('Cache-Control', 'no-store');
+			res.json({ ok: true, result: await manager.syncCloudBackupNow() });
+		})
+	);
+
+	api.post(
+		'/backup/cloud/inspect',
+		asyncHandler(async (req, res) => {
+			res.setHeader('Cache-Control', 'no-store');
+			res.json({ ok: true, result: await manager.inspectCloudBackup(req.body || {}) });
+		})
+	);
+
+	api.post(
+		'/backup/cloud/restore',
+		asyncHandler(async (req, res) => {
+			res.setHeader('Cache-Control', 'no-store');
+			res.json({ ok: true, result: await manager.restoreCloudBackup(req.body || {}) });
 		})
 	);
 

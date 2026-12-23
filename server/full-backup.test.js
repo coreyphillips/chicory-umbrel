@@ -123,7 +123,7 @@ test('WalletManager exports live WAL SQLite databases and restores them with res
 	}
 });
 
-test('adoptCapsuleGuardians switches wallet to quorum mode and keeps auth credentials in config.json out of env', async () => {
+test('adoptCapsuleGuardians writes auth credentials to home/.beignet/config.json, preserves hasGuardianAuth on rename, and refuses pinned guardian edits', async () => {
 	const dir = tmpDir();
 	const prevDataDir = process.env.DATA_DIR;
 	process.env.DATA_DIR = dir;
@@ -153,6 +153,8 @@ test('adoptCapsuleGuardians switches wallet to quorum mode and keeps auth creden
 			{ guardianId: 'cc'.repeat(32), url: `bolt8://${'02' + '22'.repeat(32)}@g3.example:9735` }
 		];
 		manager._daemonCall = async (_rec, method, route, body) => {
+			if (method === 'GET' && route === '/channels') return [];
+			if (method === 'GET' && route === '/recovery/status') return { mode: 'quorum', state: 'restore-required' };
 			assert.equal(method, 'POST');
 			assert.equal(route, '/recovery/capsule-guardians');
 			assert.deepEqual(body, { confirm: true });
@@ -168,7 +170,8 @@ test('adoptCapsuleGuardians switches wallet to quorum mode and keeps auth creden
 		assert.equal(result.guardians.length, 3);
 		assert.ok(!JSON.stringify(result).includes('tok-1'));
 
-		const cfg = JSON.parse(fs.readFileSync(path.join(p.data, 'config.json'), 'utf8'));
+		const cfgPath = path.join(p.home, '.beignet', 'config.json');
+		const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
 		assert.equal(cfg.recoveryGuardians[0].auth.token, 'tok-1');
 
 		const env = manager._daemonEnv(manager.registry.get(id), p, {
@@ -177,9 +180,92 @@ test('adoptCapsuleGuardians switches wallet to quorum mode and keeps auth creden
 		});
 		assert.equal(env.BEIGNET_RECOVERY_MODE, 'quorum');
 		assert.equal(env.BEIGNET_RECOVERY_GUARDIANS, undefined);
+
+		// Ordinary edits preserve hasGuardianAuth and refuse swapping a pinned guardian set.
+		manager.recoveryAvailable = () => true;
+		const kept = manager._normalizeRecovery(undefined, manager.registry.get(id).recovery, undefined, undefined);
+		assert.equal(kept.hasGuardianAuth, true);
+		assert.throws(
+			() =>
+				manager._normalizeRecovery('quorum', manager.registry.get(id).recovery, undefined, [
+					`${'11'.repeat(32)}@https://new1.example`,
+					`${'22'.repeat(32)}@https://new2.example`,
+					`${'33'.repeat(32)}@https://new3.example`
+				]),
+			(err) => err.code === 'GUARDIANS_PINNED'
+		);
+
+		// Full backup carries home/.beignet/config.json and restores quorum wallets without stale channel DBs.
+		const exported = await manager.exportFullBackup({ passphrase: 'long secure passphrase' });
+		const restoreDir = tmpDir();
+		process.env.DATA_DIR = restoreDir;
+		try {
+			delete require.cache[require.resolve('./config')];
+			delete require.cache[require.resolve('./wallet-manager')];
+			const { WalletManager: RestoreManager } = require('./wallet-manager');
+			const fresh = new RestoreManager();
+			const restored = await fresh.restoreFullBackup({
+				passphrase: 'long secure passphrase',
+				archive: exported.archive.toString('base64')
+			});
+			assert.equal(restored.restored.length, 1);
+			assert.equal(restored.restored[0].databases, 0);
+			const restoredCfg = JSON.parse(
+				fs.readFileSync(path.join(fresh.paths(id).home, '.beignet', 'config.json'), 'utf8')
+			);
+			assert.equal(restoredCfg.recoveryGuardians[0].auth.token, 'tok-1');
+		} finally {
+			fs.rmSync(restoreDir, { recursive: true, force: true });
+		}
 	} finally {
 		if (prevDataDir === undefined) delete process.env.DATA_DIR;
 		else process.env.DATA_DIR = prevDataDir;
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test('CloudBackupStore uploads and downloads encrypted CHICORYFULL1 backups over WebDAV without leaking secrets', async () => {
+	const dir = tmpDir();
+	try {
+		const { CloudBackupStore } = require('./cloud-backup');
+		let storedBody = null;
+		let seenAuth = null;
+		const fakeFetch = async (_url, init) => {
+			seenAuth = init.headers?.Authorization || null;
+			if (init.method === 'PUT') {
+				storedBody = Buffer.from(init.body);
+				return new Response('', { status: 201 });
+			}
+			if (init.method === 'GET') {
+				return new Response(storedBody, { status: 200 });
+			}
+			return new Response('', { status: 405 });
+		};
+		const store = new CloudBackupStore(dir, { fetchImpl: fakeFetch });
+		const status = store.configure({
+			enabled: true,
+			url: 'https://cloud.example/remote.php/dav/files/alice/Chicory/',
+			username: 'alice',
+			password: 'app-password-secret',
+			passphrase: 'strong cloud passphrase',
+			autoSync: true
+		});
+		assert.equal(status.enabled, true);
+		assert.equal(status.url, 'https://cloud.example/remote.php/dav/files/alice/Chicory/chicory-cloud-backup.chicory');
+		assert.equal(status.hasPassword, true);
+		assert.equal(status.hasPassphrase, true);
+		assert.ok(!JSON.stringify(status).includes('app-password-secret'));
+		assert.ok(!JSON.stringify(status).includes('strong cloud passphrase'));
+
+		const payload = Buffer.from('CHICORYFULL1-dummy');
+		const synced = await store.upload(payload, 2);
+		assert.equal(synced.lastWalletCount, 2);
+		assert.ok(synced.lastSyncAt);
+		assert.equal(seenAuth, `Basic ${Buffer.from('alice:app-password-secret').toString('base64')}`);
+
+		const downloaded = await store.download();
+		assert.equal(downloaded.equals(payload), true);
+	} finally {
 		fs.rmSync(dir, { recursive: true, force: true });
 	}
 });

@@ -74,11 +74,8 @@ test('recovery adapter adopts capsule guardians, runs guardian restore, and quot
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
     calls.push({ path, method, headers, body });
 
-    if (path.endsWith('/api/address?fresh=true')) {
-      return jsonResponse({ address: 'bcrt1qreturnaddress0000000000000000000000' });
-    }
     if (path.endsWith('/api/channel/close-quote')) {
-      return jsonResponse({ localBalanceSats: 100000, feeSats: 500, payoutSats: 99500 });
+      return jsonResponse({ amountSats: 99500, feeSats: 500, networkFeeSats: 500, feeEstimated: true });
     }
     if (path.endsWith('/api/channel/close')) {
       return jsonResponse({ txid: 'ff'.repeat(32) });
@@ -90,28 +87,27 @@ test('recovery adapter adopts capsule guardians, runs guardian restore, and quot
   };
 
   const client = new UmbrelWalletClient({ walletId: 'w-1', fetch: fakeFetch });
-  await client.adoptCapsuleGuardians('quorum');
+  const restored = await client.adoptAndRestoreCapsuleGuardians('quorum');
   assert.equal(calls[0].path, '/api/wallets/w-1/recovery/adopt-capsule-guardians');
   assert.equal(calls[0].headers['x-chicory-backup'], '1');
   assert.deepEqual(calls[0].body, { mode: 'quorum' });
-
-  const restored = await client.restoreFromGuardians();
   assert.equal(restored.exact, true);
+  assert.equal(calls[1].path, '/wallets/w-1/api/recovery/restore');
   assert.deepEqual(calls[1].body, { confirm: true });
 
   const quote = await client.quoteSelfClose('ab'.repeat(32));
   assert.equal(quote.payoutSats, 99500);
-  assert.deepEqual(calls[3].body, {
+  assert.equal(quote.feeSats, 500);
+  assert.equal(quote.localSats, 100000);
+  assert.deepEqual(calls[2].body, {
     channelId: 'ab'.repeat(32),
-    address: 'bcrt1qreturnaddress0000000000000000000000',
     acceptStaleStateRisk: true,
   });
 
-  const closed = await client.executeSelfClose('ab'.repeat(32), quote.address);
+  const closed = await client.executeSelfClose('ab'.repeat(32));
   assert.equal(closed.txid, 'ff'.repeat(32));
-  assert.deepEqual(calls[4].body, {
+  assert.deepEqual(calls[3].body, {
     channelId: 'ab'.repeat(32),
-    address: quote.address,
     acceptStaleStateRisk: true,
   });
 });

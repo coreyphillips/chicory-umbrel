@@ -1214,6 +1214,9 @@ export function SettingsScreen({
   const recoveryAdapter = useMemo(() => recoveryAdapterOf(client), [client]);
   const [recoveryInfo, setRecoveryInfo] = useState<DetailedRecoveryStatus | null>(null);
   useEffect(() => {
+    setRecoveryInfo(null);
+  }, [snapshot.wallet.id]);
+  useEffect(() => {
     if (!recoveryAdapter) {
       setRecoveryInfo(null);
       return;
@@ -1231,15 +1234,19 @@ export function SettingsScreen({
   }, [recoveryAdapter, snapshot.wallet.id, snapshot.updatedAt]);
   const channelRecovery = !!recoveryAdapter;
   const recoveryAttention = recoveryNeedsAttention(recoveryInfo);
-  const recoveryValue = recoveryAttention
-    ? recoveryInfo?.importPending
-      ? 'Restoring...'
-      : 'Action needed'
-    : recoveryInfo?.mode === 'quorum'
-      ? 'Quorum 2-of-3'
-      : recoveryInfo?.mode === 'async-remote'
-        ? 'Async 2-of-3'
-        : 'Peer storage';
+  const recoveryValue = !recoveryInfo
+    ? undefined
+    : recoveryAttention
+      ? recoveryInfo.importPending
+        ? 'Restoring...'
+        : 'Action needed'
+      : recoveryInfo.mode === 'quorum'
+        ? 'Quorum 2-of-3'
+        : recoveryInfo.mode === 'async-remote'
+          ? 'Async 2-of-3'
+          : recoveryInfo.mode === 'off'
+            ? 'Off'
+            : 'Peer storage';
   const items = useMemo(
     () =>
       hubItems({
