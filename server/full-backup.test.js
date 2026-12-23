@@ -224,47 +224,73 @@ test('adoptCapsuleGuardians writes auth credentials to home/.beignet/config.json
 	}
 });
 
-test('CloudBackupStore uploads and downloads encrypted CHICORYFULL1 backups over WebDAV without leaking secrets', async () => {
+test('CloudBackupStore uploads and downloads seed-encrypted CHICORYSEED1 backups over WebDAV without extra passwords or leaking seeds', async () => {
 	const dir = tmpDir();
 	try {
 		const { CloudBackupStore } = require('./cloud-backup');
-		let storedBody = null;
+		const seedBackup = require('./seed-backup');
+		const phrase = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+		const stored = new Map();
 		let seenAuth = null;
-		const fakeFetch = async (_url, init) => {
+		const fakeFetch = async (url, init) => {
 			seenAuth = init.headers?.Authorization || null;
 			if (init.method === 'PUT') {
-				storedBody = Buffer.from(init.body);
+				stored.set(url, Buffer.from(init.body));
 				return new Response('', { status: 201 });
 			}
 			if (init.method === 'GET') {
-				return new Response(storedBody, { status: 200 });
+				const hit = stored.get(url);
+				return hit ? new Response(hit, { status: 200 }) : new Response('', { status: 404 });
 			}
 			return new Response('', { status: 405 });
 		};
 		const store = new CloudBackupStore(dir, { fetchImpl: fakeFetch });
 		const status = store.configure({
 			enabled: true,
-			url: 'https://cloud.example/remote.php/dav/files/alice/Chicory/',
+			url: 'https://cloud.example/remote.php/dav/files/alice/Chicory',
 			username: 'alice',
 			password: 'app-password-secret',
-			passphrase: 'strong cloud passphrase',
 			autoSync: true
 		});
 		assert.equal(status.enabled, true);
-		assert.equal(status.url, 'https://cloud.example/remote.php/dav/files/alice/Chicory/chicory-cloud-backup.chicory');
+		assert.equal(status.encryption, 'seed-derived');
+		assert.equal(status.url, 'https://cloud.example/remote.php/dav/files/alice/Chicory/');
 		assert.equal(status.hasPassword, true);
-		assert.equal(status.hasPassphrase, true);
 		assert.ok(!JSON.stringify(status).includes('app-password-secret'));
-		assert.ok(!JSON.stringify(status).includes('strong cloud passphrase'));
 
-		const payload = Buffer.from('CHICORYFULL1-dummy');
-		const synced = await store.upload(payload, 2);
-		assert.equal(synced.lastWalletCount, 2);
+		const filename = seedBackup.cloudFilenameForWallet(phrase, 'mainnet');
+		const sealed = seedBackup.sealSeedBackup(
+			{
+				kind: seedBackup.KIND,
+				format: seedBackup.FORMAT,
+				createdAt: '2026-12-23T12:00:00.000Z',
+				wallet: {
+					id: 'w-cloud-1',
+					name: 'Main',
+					network: 'mainnet',
+					mnemonic: phrase,
+					scb: 'beignet-scb-v1:sample'
+				}
+			},
+			phrase
+		);
+		assert.equal(seedBackup.isSeedBackupArchive(sealed), true);
+
+		const synced = await store.uploadFiles([{ filename, archive: sealed }]);
+		assert.equal(synced.lastWalletCount, 1);
 		assert.ok(synced.lastSyncAt);
 		assert.equal(seenAuth, `Basic ${Buffer.from('alice:app-password-secret').toString('base64')}`);
 
-		const downloaded = await store.download();
-		assert.equal(downloaded.equals(payload), true);
+		const downloaded = await store.downloadFile(filename);
+		const opened = seedBackup.openSeedBackup(downloaded, phrase);
+		assert.equal(opened.wallet.id, 'w-cloud-1');
+		assert.equal(opened.wallet.scb, 'beignet-scb-v1:sample');
+		assert.equal(opened.wallet.mnemonic, undefined, 'seed phrase must never be written inside cloud archive');
+
+		assert.throws(
+			() => seedBackup.openSeedBackup(downloaded, 'zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong'),
+			(err) => err.code === 'BAD_PASSPHRASE'
+		);
 	} finally {
 		fs.rmSync(dir, { recursive: true, force: true });
 	}

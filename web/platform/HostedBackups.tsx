@@ -17,7 +17,6 @@ type CloudStatus = {
   url: string;
   username: string;
   hasPassword: boolean;
-  hasPassphrase: boolean;
   autoSync: boolean;
   lastSyncAt: string | null;
   lastError: string | null;
@@ -83,12 +82,14 @@ export function HostedBackups({
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
 
-  // Opt-in encrypted cloud backup (WebDAV / Nextcloud) state.
+  // Opt-in seed-encrypted cloud backup (WebDAV / Nextcloud) state: no extra password!
   const [cloud, setCloud] = useState<CloudStatus | null>(null);
   const [cloudUrl, setCloudUrl] = useState('');
   const [cloudUser, setCloudUser] = useState('');
   const [cloudPassword, setCloudPassword] = useState('');
   const [cloudAutoSync, setCloudAutoSync] = useState(true);
+  const [cloudMnemonic, setCloudMnemonic] = useState('');
+  const [cloudNetwork, setCloudNetwork] = useState<'mainnet' | 'testnet' | 'regtest'>('mainnet');
 
   const active = useRef(false);
   const mounted = useRef(false);
@@ -117,6 +118,7 @@ export function HostedBackups({
   function clear() {
     setPassphrase('');
     setConfirmation('');
+    setCloudMnemonic('');
     setPreview(null);
     setFile(null);
     setNotice('');
@@ -197,26 +199,24 @@ export function HostedBackups({
             syncNow: true,
           };
           if (cloudPassword) payload.password = cloudPassword;
-          if (passphrase) payload.passphrase = passphrase;
           const res = (await (await backupRequest('/api/backup/cloud', 'PUT', payload)).json()) as {
             result: CloudStatus;
           };
           if (!mounted.current) return;
           setCloud(res.result);
           setCloudPassword('');
-          setPassphrase('');
-          setConfirmation('');
           setNotice(
             res.result.lastSyncAt
-              ? 'Encrypted cloud backup enabled and synced.'
-              : 'Encrypted cloud backup saved.',
+              ? 'Seed-encrypted cloud backup enabled and synced. No extra password needed.'
+              : 'Seed-encrypted cloud backup saved.',
           );
         } else if (preview) {
           const body: Record<string, unknown> = {
             url: cloudUrl.trim() || undefined,
             username: cloudUser.trim() || undefined,
             ...(cloudPassword ? { password: cloudPassword } : {}),
-            ...(passphrase ? { passphrase } : {}),
+            mnemonic: cloudMnemonic.trim(),
+            network: cloudNetwork,
           };
           const result: Restored = (
             await (await backupRequest('/api/backup/cloud/restore', 'POST', body)).json()
@@ -228,9 +228,7 @@ export function HostedBackups({
               ? ` ${result.failed.map(f => `${f.name}: ${f.message}`).join('; ')}`
               : '';
           setNotice(
-            `Restored ${result.restored.length} stopped wallet(s) from cloud backup.${
-              result.settings ? ' Host settings were restored.' : ''
-            }${failedMsg}`,
+            `Restored ${result.restored.length} stopped wallet(s) from cloud backup.${failedMsg}`,
           );
           if (result.restored.length > 0) onRestored();
         } else {
@@ -238,7 +236,8 @@ export function HostedBackups({
             url: cloudUrl.trim() || undefined,
             username: cloudUser.trim() || undefined,
             ...(cloudPassword ? { password: cloudPassword } : {}),
-            ...(passphrase ? { passphrase } : {}),
+            mnemonic: cloudMnemonic.trim(),
+            network: cloudNetwork,
           };
           const result: Preview = (
             await (await backupRequest('/api/backup/cloud/inspect', 'POST', body)).json()
@@ -311,16 +310,16 @@ export function HostedBackups({
 
   const minLength = kind === 'identity' ? 8 : 12;
   const passphraseOk = [...passphrase.normalize('NFKC')].length >= minLength;
+  const cloudWordsOk = cloudMnemonic.trim().split(/\s+/).filter(Boolean).length >= 12;
   const valid =
     kind === 'cloud'
       ? mode === 'export'
-        ? Boolean(cloudUrl.trim()) &&
-          ((!passphrase && cloud?.hasPassphrase) || (passphraseOk && confirmation === passphrase))
+        ? Boolean(cloudUrl.trim())
         : Boolean(cloudUrl.trim()) &&
-          (Boolean(passphrase) || Boolean(cloud?.hasPassphrase)) &&
+          cloudWordsOk &&
           (!preview ||
             (!preview.conflicts.length &&
-              (preview.settings || preview.wallets.some(w => w.action === 'restore'))))
+              preview.wallets.some(w => w.action === 'restore')))
       : mode === 'export'
         ? passphraseOk && confirmation === passphrase
         : !!file &&
@@ -358,7 +357,7 @@ export function HostedBackups({
             {kind === 'full'
               ? 'Save a passphrase-encrypted full backup (.chicory) containing recovery phrases, guardian credentials, settings, payment notes, and channel databases. Quorum Guardian wallets automatically sync their latest live channels from guardians on restore; other channels stay held until reopened.'
               : kind === 'cloud'
-                ? 'Optionally sync your passphrase-encrypted .chicory backup to Nextcloud or any HTTPS WebDAV folder. Encryption happens locally before upload so the cloud server never sees your seeds or channels.'
+                ? 'Optionally sync your wallet settings, Quorum Guardian credentials, and static channel backups to Nextcloud or any HTTPS WebDAV folder. Each backup is encrypted with a key derived from its own recovery phrase (no extra password needed), and your seed phrase is never stored in the cloud.'
                 : 'Save the recovery phrases, API tokens and settings (.beignet) for every wallet on this host. Live Lightning channels require separate channel recovery.'}
           </p>
           <div role="group" aria-label="Backup type">
@@ -465,7 +464,7 @@ export function HostedBackups({
                     onChange={e => setCloudPassword(e.target.value)}
                   />
                 </label>
-                {mode === 'export' && (
+                {mode === 'export' ? (
                   <label>
                     <input
                       type="checkbox"
@@ -473,8 +472,39 @@ export function HostedBackups({
                       disabled={busy}
                       onChange={e => setCloudAutoSync(e.target.checked)}
                     />{' '}
-                    Automatically upload encrypted backup when wallets or guardians change
+                    Automatically upload seed-encrypted backup when wallets or guardians change
                   </label>
+                ) : (
+                  <>
+                    <label>
+                      Network
+                      <select
+                        value={cloudNetwork}
+                        disabled={busy}
+                        onChange={e => {
+                          setCloudNetwork(e.target.value as 'mainnet' | 'testnet' | 'regtest');
+                          setPreview(null);
+                        }}
+                      >
+                        <option value="mainnet">mainnet</option>
+                        <option value="testnet">testnet</option>
+                        <option value="regtest">regtest</option>
+                      </select>
+                    </label>
+                    <label>
+                      Recovery phrase (unlocks your cloud backup automatically)
+                      <textarea
+                        rows={2}
+                        value={cloudMnemonic}
+                        disabled={busy}
+                        onChange={e => {
+                          setCloudMnemonic(e.target.value);
+                          setPreview(null);
+                          setNotice('');
+                        }}
+                      />
+                    </label>
+                  </>
                 )}
               </>
             )}
@@ -493,37 +523,37 @@ export function HostedBackups({
                 />
               </label>
             )}
-            <label>
-              {mode === 'export'
-                ? kind === 'cloud' && cloud?.hasPassphrase
-                  ? `Backup encryption passphrase (leave blank to keep saved, or ${minLength}+ chars)`
-                  : `New backup passphrase (at least ${minLength} characters)`
-                : kind === 'cloud' && cloud?.hasPassphrase
-                  ? 'Backup passphrase (leave blank to use saved)'
-                  : 'Backup passphrase'}
-              <input
-                type="password"
-                autoComplete={mode === 'export' ? 'new-password' : 'off'}
-                value={passphrase}
-                disabled={busy}
-                onChange={e => {
-                  setPassphrase(e.target.value);
-                  setPreview(null);
-                  setNotice('');
-                }}
-              />
-            </label>
-            {mode === 'export' && (kind !== 'cloud' || !cloud?.hasPassphrase || passphrase.length > 0) && (
-              <label>
-                Confirm passphrase
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  value={confirmation}
-                  disabled={busy}
-                  onChange={e => setConfirmation(e.target.value)}
-                />
-              </label>
+            {kind !== 'cloud' && (
+              <>
+                <label>
+                  {mode === 'export'
+                    ? `New backup passphrase (at least ${minLength} characters)`
+                    : 'Backup passphrase'}
+                  <input
+                    type="password"
+                    autoComplete={mode === 'export' ? 'new-password' : 'off'}
+                    value={passphrase}
+                    disabled={busy}
+                    onChange={e => {
+                      setPassphrase(e.target.value);
+                      setPreview(null);
+                      setNotice('');
+                    }}
+                  />
+                </label>
+                {mode === 'export' && (
+                  <label>
+                    Confirm passphrase
+                    <input
+                      type="password"
+                      autoComplete="new-password"
+                      value={confirmation}
+                      disabled={busy}
+                      onChange={e => setConfirmation(e.target.value)}
+                    />
+                  </label>
+                )}
+              </>
             )}
             {preview && (
               <section aria-label="Restore preview">
