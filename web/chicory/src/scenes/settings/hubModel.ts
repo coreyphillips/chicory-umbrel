@@ -30,6 +30,7 @@ export { answering };
 /** The rows of the hub: each is a setting, a way to look, or a way out. */
 export type HubRow =
   | 'recovery'
+  | 'channelRecovery'
   | 'backups'
   | 'phones'
   | 'switchWallet'
@@ -80,6 +81,8 @@ export interface HubShape {
   /** Management controls for the selected Umbrel wallet. */
   hosted?: boolean;
   multipleWallets?: boolean;
+  /** The host exposes peer-storage and guardian channel recovery controls. */
+  channelRecovery?: boolean;
   /** The recovery phrase is still to be saved, so it leads the page. */
   lead: boolean;
   /** The engine can empty the wallet to an address. */
@@ -109,6 +112,7 @@ export function rowsOf(group: HubGroup, shape: HubShape): HubRow[] {
     case 'wallet':
       return [
         ...(shape.lead ? [] : (['recovery'] as const)),
+        ...(shape.channelRecovery ? (['channelRecovery'] as const) : []),
         ...(shape.multipleWallets ? (['switchWallet'] as const) : []),
         ...(shape.hosted ? (['backups'] as const) : []),
         'primary', 'network',

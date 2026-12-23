@@ -40,6 +40,12 @@ import {
 import { durations, springs } from '../motion/tokens';
 import { useMotionPrefs } from '../motion/useMotionPrefs';
 import { EmptyWallet } from '../scenes/settings/EmptyWallet';
+import { ChannelRecoveryPanel } from '../scenes/settings/ChannelRecovery';
+import {
+  recoveryAdapterOf,
+  recoveryNeedsAttention,
+} from '../services/recovery';
+import type { DetailedRecoveryStatus } from '../services/recovery';
 import { PrimariesPanel } from '../scenes/settings/PrimariesPanel';
 import {
   DEFAULT_FILL_TARGET_SATS,
@@ -1205,9 +1211,46 @@ export function SettingsScreen({
   const host = useContext(HostedSettings);
   const hosted = !!host?.receipts;
   const multipleWallets = !!host && host.wallets.length > 1;
+  const recoveryAdapter = useMemo(() => recoveryAdapterOf(client), [client]);
+  const [recoveryInfo, setRecoveryInfo] = useState<DetailedRecoveryStatus | null>(null);
+  useEffect(() => {
+    if (!recoveryAdapter) {
+      setRecoveryInfo(null);
+      return;
+    }
+    let active = true;
+    recoveryAdapter
+      .getDetailedRecoveryStatus()
+      .then(next => {
+        if (active) setRecoveryInfo(next);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [recoveryAdapter, snapshot.wallet.id, snapshot.updatedAt]);
+  const channelRecovery = !!recoveryAdapter;
+  const recoveryAttention = recoveryNeedsAttention(recoveryInfo);
+  const recoveryValue = recoveryAttention
+    ? recoveryInfo?.importPending
+      ? 'Restoring...'
+      : 'Action needed'
+    : recoveryInfo?.mode === 'quorum'
+      ? 'Quorum 2-of-3'
+      : recoveryInfo?.mode === 'async-remote'
+        ? 'Async 2-of-3'
+        : 'Peer storage';
   const items = useMemo(
-    () => hubItems({ lead, drain: drainAvailable, erase: erasable, hosted, multipleWallets }),
-    [lead, drainAvailable, erasable, hosted, multipleWallets],
+    () =>
+      hubItems({
+        lead,
+        drain: drainAvailable,
+        erase: erasable,
+        hosted,
+        multipleWallets,
+        channelRecovery,
+      }),
+    [lead, drainAvailable, erasable, hosted, multipleWallets, channelRecovery],
   );
   const live = answering({ snapshot, connecting, stale });
   const bloom = cardBloom({
@@ -1233,6 +1276,38 @@ export function SettingsScreen({
   const drawRow = (item: HubEntry): ReactNode => {
     const at = { edge: item.edge, step: item.step };
     switch (item.row) {
+      case 'channelRecovery':
+        return recoveryAdapter ? (
+          <DisclosureRow
+            key="channelRecovery"
+            id="channelRecovery"
+            {...at}
+            glyph="shield"
+            tone={recoveryAttention ? 'honey' : undefined}
+            label="Channel recovery"
+            value={recoveryValue}
+            look={
+              recoveryAttention
+                ? recoveryInfo?.importPending
+                  ? 'working'
+                  : 'stopped'
+                : recoveryInfo?.mode === 'quorum'
+                  ? 'live'
+                  : null
+            }
+            attention={recoveryAttention}
+            open={open === 'channelRecovery'}
+            back={back === 'channelRecovery'}
+            onToggle={toggle}
+          >
+            {open === 'channelRecovery' ? (
+              <ChannelRecoveryPanel
+                adapter={recoveryAdapter}
+                onRefresh={onRead ?? onRefresh}
+              />
+            ) : null}
+          </DisclosureRow>
+        ) : null;
       case 'switchWallet':
         return host && (
           <DisclosureRow key="switchWallet" id="switchWallet" {...at} glyph="wallet" label="Switch wallet"
