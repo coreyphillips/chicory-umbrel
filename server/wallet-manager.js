@@ -233,7 +233,21 @@ class WalletManager {
 		this.lfbwSetupRunning = new Set();
 	}
 
+	/** Remove database snapshots left by a full backup that never finished. */
+	_sweepBackupStaging() {
+		try {
+			for (const name of fs.readdirSync(config.dataDir)) {
+				if (/^\.full-backup-[0-9a-f-]{36}$/.test(name)) {
+					fs.rmSync(path.join(config.dataDir, name), { recursive: true, force: true });
+				}
+			}
+		} catch (err) {
+			if (err.code !== 'ENOENT') console.error(`backup: could not clear unfinished backups: ${err.message}`);
+		}
+	}
+
 	async init() {
+		this._sweepBackupStaging();
 		this.settings.load();
 		this.registry.load();
 		// A lightning-first record from before the ranked list reads as the
@@ -2911,14 +2925,18 @@ class WalletManager {
 						content: bytes.toString('base64')
 					});
 				}
+				// Only a file that is not there may be left out. Anything else
+				// would write a backup that looks whole and is not.
 				const optional = (file) => {
+					let bytes;
 					try {
-						const bytes = fs.readFileSync(file);
-						trackBytes(bytes.length);
-						return bytes.toString('base64');
-					} catch {
-						return undefined;
+						bytes = fs.readFileSync(file);
+					} catch (err) {
+						if (err.code === 'ENOENT') return undefined;
+						throw err;
 					}
+					trackBytes(bytes.length);
+					return bytes.toString('base64');
 				};
 				const files = {};
 				const scb = optional(path.join(p.data, 'channels.scb'));
@@ -3215,17 +3233,27 @@ class WalletManager {
 		if (!this.runtimeState(id).proc) {
 			throw httpError(503, 'NOT_RUNNING', 'Start the wallet so it can retrieve its capsule from the primary node first.');
 		}
+		// A takeover fences the previous writer, so it goes ahead only once the
+		// daemon has said there are no channels here. One waiting for a restore
+		// has none by definition and refuses the question.
+		let existingChannels = [];
 		try {
-			const existingChannels = await this._daemonCall(rec, 'GET', '/channels');
-			if (Array.isArray(existingChannels) && existingChannels.length > 0) {
+			existingChannels = await this._daemonCall(rec, 'GET', '/channels');
+		} catch (err) {
+			if (err.code !== 'NODE_RESTORE_PENDING') {
 				throw httpError(
-					409,
-					'LOCAL_STATE_PRESENT',
-					'This wallet already has local channel state. Use a fresh empty wallet to adopt and restore from guardians.'
+					503,
+					'CHANNEL_CHECK_FAILED',
+					'Could not confirm that this wallet has no channels yet, so nothing was changed. Try again in a moment.'
 				);
 			}
-		} catch (err) {
-			if (err.code === 'LOCAL_STATE_PRESENT') throw err;
+		}
+		if (Array.isArray(existingChannels) && existingChannels.length > 0) {
+			throw httpError(
+				409,
+				'LOCAL_STATE_PRESENT',
+				'This wallet already has local channel state. Use a fresh empty wallet to adopt and restore from guardians.'
+			);
 		}
 		let revealed;
 		try {
