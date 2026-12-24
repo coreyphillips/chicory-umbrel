@@ -26,7 +26,7 @@ gallery:
 dependencies: []
 path: ""
 releaseNotes: >-
-  Added Channel recovery in Settings with automatic peer-storage restore
-  on 12-word seed import, guided cooperative close-to-wallet for held
-  channels, and 2-of-3 Quorum Guardians support for live channel resume.
-  Also added portable passphrase-encrypted full backups in Backups.
+  The loading screen now matches the wallet layout on phones and desktops.
+  Full backups stop with an error if any wallet file cannot be included.
+  Restoring through Quorum Guardians now stops unless Chicory can confirm
+  that the wallet has no channels. Also includes security updates.

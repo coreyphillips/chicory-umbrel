@@ -4,7 +4,7 @@ name: Chicory
 tagline: Self-custodial Bitcoin and Lightning wallet
 icon: https://raw.githubusercontent.com/coreyphillips/chicory-umbrel/main/chicory-wallet/icon.png
 category: bitcoin
-version: "0.1.12"
+version: "0.1.13"
 port: 3016
 description: >-
   Send and receive Bitcoin and Lightning payments from a wallet running on
@@ -26,7 +26,7 @@ gallery:
 dependencies: []
 path: ""
 releaseNotes: >-
-  Added Channel recovery in Settings with automatic peer-storage restore
-  on 12-word seed import, guided cooperative close-to-wallet for held
-  channels, and 2-of-3 Quorum Guardians support for live channel resume.
-  Also added portable passphrase-encrypted full backups in Backups.
+  The loading screen now matches the wallet layout on phones and desktops.
+  Full backups stop with an error if any wallet file cannot be included.
+  Restoring through Quorum Guardians now stops unless Chicory can confirm
+  that the wallet has no channels. Also includes security updates.
