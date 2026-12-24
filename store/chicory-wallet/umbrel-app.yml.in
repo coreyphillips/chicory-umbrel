@@ -26,7 +26,7 @@ gallery:
 dependencies: []
 path: ""
 releaseNotes: >-
-  Send Max can now bring your Lightning balance to zero when you pay an
-  invoice with no amount from a paired phone or the Umbrel app. This works
-  when your primary opens a new channel and waives its reserve. Existing
-  channels keep the reserve terms agreed when they opened.
+  Added Channel recovery in Settings with automatic peer-storage restore
+  on 12-word seed import, guided cooperative close-to-wallet for held
+  channels, and 2-of-3 Quorum Guardians support for live channel resume.
+  Also added portable passphrase-encrypted full backups in Backups.
