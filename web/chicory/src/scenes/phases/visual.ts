@@ -262,8 +262,19 @@ export function flightFrom(
   };
 }
 
-/** The Loading phase's wave: this many dots, each a step behind the last. */
-export const WAVE = { dots: 5, step: 140, size: 10 } as const;
+/**
+ * The Loading phase's wave: this many blocks, each about the size of one of
+ * the balance's figures at the full hero size and a step behind the last,
+ * with a wider gap where the thousands are set apart.
+ */
+export const WAVE = {
+  figures: 6,
+  step: 140,
+  width: 30,
+  height: 46,
+  gap: 8,
+  group: 16,
+} as const;
 
 /** The unplug glyph's halves drift this far apart and back. */
 export const UNPLUG_DRIFT = 1.5;

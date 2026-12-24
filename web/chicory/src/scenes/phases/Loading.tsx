@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import type { ReactNode, Ref } from 'react';
 import {
   PixelRatio,
@@ -7,7 +7,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import type { HostInstance } from 'react-native';
+import type { HostInstance, LayoutChangeEvent } from 'react-native';
 import Reanimated, {
   cancelAnimation,
   ReduceMotion,
@@ -31,13 +31,28 @@ import { palette } from '../../design/palette';
 import { Bloom } from '../../glyphs/Bloom';
 import { Whisper } from '../../glyphs/Whisper';
 import { useFocus } from '../../motion/focus';
-import { fadeOut, riseIn, stagger } from '../../motion/presets';
+import { fadeIn, fadeOut, riseIn, stagger } from '../../motion/presets';
 import { curves, durations, overlap, springs } from '../../motion/tokens';
 import { useMotionPrefs } from '../../motion/useMotionPrefs';
 import { motionReduced } from '../../services/motion';
-import { DAY_HEIGHT, ROW_GAP, ROW_HEIGHT, ROW_RING } from '../activity/model';
-import { GRIP_HEIGHT } from '../activity/sheet';
 import {
+  activityWidth,
+  useDesktopLayout,
+} from '../../../../platform/browserLayout';
+import {
+  DAY_HEIGHT,
+  FILTERS,
+  NOTE_GAP,
+  ROW_GAP,
+  ROW_HEIGHT,
+  ROW_RING,
+} from '../activity/model';
+import { BAR_HEIGHT, GRIP_HEIGHT } from '../activity/sheet';
+import { StillGround } from '../home/Backdrop';
+import { BACKUP_TILE_ROOM } from '../home/BackupTile';
+import { isTestNetwork } from '../home/visual';
+import {
+  HERO_MAX_SCALE,
   HOME,
   TIGHT_HOME,
   tightHome,
@@ -47,6 +62,11 @@ import {
   stops,
 } from '../../stage/layout';
 import { CORNER_REACH, CORNER_TARGET } from '../../stage/panes/CornerControl';
+import {
+  desktopStyles,
+  HEADING_GAP,
+  headingLeft,
+} from '../../stage/panes/desktopStyles';
 import type { Rect } from '../../stage/scene';
 import { radius, space, type as typography } from '../../theme';
 import { takeHandOff } from './handoff';
@@ -55,17 +75,22 @@ import { bloomTone, flightFrom, SIZES, WAVE } from './visual';
 
 /**
  * The wallet page before its first figures, drawn as the canvas will be and
- * where the canvas will be (REDESIGN.md 6, loading): the mark in the status
- * row, with the wallet's name, five husk dots breathing in a wave where the
- * balance will stand, the vessel's hairline under them, the actions as husk
- * outlines that cannot be used yet, and skeleton rows in the sheet. Every
- * part sits where the canvas draws its own, from the same measures
- * (`HOME`, `stops`, `STATUS_ROW`), so the live canvas that replaces it
- * builds in over it without anything jumping (R-3). The lock stands where
- * the canvas's corner control will, since a wallet that never answers must
- * still be closable, so nothing the wallet is still doing disables it. A
- * recovery phrase still to save puts its `tile` beside the mark, where the
- * canvas puts it.
+ * where the canvas will be (REDESIGN.md 6, loading): the ground, the mark in
+ * the status row, husk blocks the size of the balance's figures breathing in
+ * a wave where it will stand, the vessel's pill under them, the actions as
+ * dim discs that cannot be used yet, and the history as skeleton rows under
+ * their days. On the desktop the history is the panel at the right, under
+ * its own heading and filters; elsewhere it is the sheet at its home stop.
+ * Every part sits where the canvas draws its own, from the same measures
+ * (`HOME`, `stops`, `STATUS_ROW`, `desktopStyles`), so the live canvas that
+ * replaces it builds in over it without anything jumping (R-3).
+ *
+ * The cog stands where the canvas's will, with the lock beside it, since a
+ * wallet that never answers must still be closable, so nothing the wallet is
+ * still doing disables it. On the desktop the sidebar's Settings is the cog,
+ * and the lock takes the place of the canvas's eye. A recovery phrase still
+ * to save puts its `tile` beside the mark, where the canvas puts it. The
+ * wallet's `name` is only spoken, as the canvas leaves it to Settings.
  *
  * Like the canvas it runs edge to edge, under the system bars, and keeps its
  * content clear of them itself.
@@ -100,126 +125,232 @@ export function OpeningWallet({
   }, [landed]);
   const focus = useFocus();
   const insets = useSafeAreaInsets();
-  const { height, fontScale } = useWindowDimensions();
+  const desktop = useDesktopLayout();
+  // Measured, as the canvas is: the sidebar and any banner over the page
+  // take from the window. The window stands in until the first layout.
+  const { width: windowWidth, height: windowHeight, fontScale } =
+    useWindowDimensions();
+  const [measured, setMeasured] = useState({ width: 0, height: 0 });
+  const onLayout = useCallback((event: LayoutChangeEvent) => {
+    const { width, height } = event.nativeEvent.layout;
+    setMeasured({ width, height });
+  }, []);
+  const height = measured.height || windowHeight;
+  const sideWidth = desktop
+    ? activityWidth(measured.width || windowWidth)
+    : 0;
   const at = stops(height, insets);
   const belowStatus = insets.top + STATUS_ROW;
-  const tight = tightHome(at.home - belowStatus);
+  const homeHeight = (desktop ? height : at.home) - belowStatus;
+  const tight = tightHome(homeHeight);
+  const test = isTestNetwork(network);
   const [page] = useState(() => ({
+    ground: fadeIn(),
     entering: riseIn(overlap.rise, flying ? 0 : overlap.enterDelay),
     // It leaves as the canvas builds in over it, fading in place: a page
     // that shrank or moved as it went would not line up with what replaces
     // it.
     exiting: fadeOut(),
   }));
+  const lock = (
+    <GlyphButton
+      glyph="lock"
+      size={SIZES.cog}
+      label={copy.phase.lockDevice}
+      onPress={onDisconnect}
+    />
+  );
   return (
     <Reanimated.View
-      entering={page.entering}
+      entering={page.ground}
       exiting={page.exiting}
+      onLayout={onLayout}
       style={[
         styles.page,
         { marginLeft: insets.left, marginRight: insets.right },
       ]}
     >
-      <View
-        style={[styles.status, { paddingTop: insets.top, height: belowStatus }]}
-      >
-        <View style={styles.identity}>
-          <View style={styles.mark}>
-            <Reanimated.View
-              entering={origin && flying ? arriveFrom(origin) : undefined}
-            >
-              <Bloom
-                size={SIZES.mark}
-                tone={bloomTone(network)}
-                mode={landed ? 'still' : 'chase'}
-                accessibilityLabel={name ? undefined : copy.phase.yourWallet}
-              />
-            </Reanimated.View>
+      <StillGround test={test} />
+      <Reanimated.View entering={page.entering} style={styles.page}>
+        <View
+          style={[
+            styles.status,
+            { paddingTop: insets.top, height: belowStatus },
+          ]}
+        >
+          <View style={styles.identity}>
+            <View style={styles.mark}>
+              <Reanimated.View
+                entering={origin && flying ? arriveFrom(origin) : undefined}
+              >
+                <Bloom
+                  size={SIZES.mark}
+                  tone={bloomTone(network)}
+                  mode={landed ? 'still' : 'chase'}
+                  accessibilityLabel={name || copy.phase.yourWallet}
+                />
+              </Reanimated.View>
+            </View>
+            {test ? (
+              <Glyph name="flask" size={14} color={palette.slate} />
+            ) : null}
+            {tile}
           </View>
-          {name ? (
-            <Text numberOfLines={1} style={styles.name}>
-              {name}
-            </Text>
-          ) : null}
-          {tile}
         </View>
-      </View>
-      <View style={[styles.corner, { top: insets.top }]}>
-        <GlyphButton
-          glyph="cog"
-          size={SIZES.cog}
-          label={copy.phase.changeNetwork}
-          onPress={onNetwork}
-        />
-        <GlyphButton
-          glyph="lock"
-          size={SIZES.cog}
-          label={copy.phase.lockDevice}
-          onPress={onDisconnect}
-        />
-      </View>
-      <View
-        style={[
-          styles.home,
-          { top: belowStatus, height: at.home - belowStatus },
-        ]}
-      >
-        <View style={[styles.middle, tight && { gap: TIGHT_HOME.gap }]}>
-          <Wave
-            ref={focus}
-            label={copy.phase.opening}
-            height={heroBox(fontScale, PixelRatio.get(), tight)}
-          />
-          <View style={styles.vessel}>
-            <View style={styles.hairline} />
+        {desktop ? (
+          <View
+            style={[
+              desktopStyles.heading,
+              {
+                left: headingLeft(test, tile ? BACKUP_TILE_ROOM : 0),
+                right: sideWidth + HEADING_GAP,
+              },
+            ]}
+          >
+            <Text style={desktopStyles.title}>Overview</Text>
+            <View style={desktopStyles.control}>{lock}</View>
+          </View>
+        ) : (
+          <View style={[styles.corner, { top: insets.top }]}>
+            {lock}
+            <GlyphButton
+              glyph="cog"
+              size={SIZES.cog}
+              label={copy.phase.changeNetwork}
+              onPress={onNetwork}
+            />
+          </View>
+        )}
+        <View
+          style={[
+            styles.home,
+            { top: belowStatus, height: homeHeight, right: sideWidth },
+          ]}
+        >
+          <View style={styles.stack}>
+            <View style={[styles.middle, tight && { gap: TIGHT_HOME.gap }]}>
+              <Wave
+                ref={focus}
+                label={copy.phase.opening}
+                height={heroBox(fontScale, PixelRatio.get(), tight)}
+                scale={
+                  Math.min(fontScale, HERO_MAX_SCALE) *
+                  (tight ? TIGHT_HOME.figureSize / HERO_SIZE : 1)
+                }
+              />
+              <View style={styles.vessel} />
+            </View>
+            <View
+              style={[
+                styles.bar,
+                tight && {
+                  paddingTop: TIGHT_HOME.rowTop,
+                  paddingBottom: TIGHT_HOME.rowBottom,
+                },
+              ]}
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+            >
+              {ACTIONS.map(({ glyph, disc, size, primary }) => (
+                <View key={glyph} style={styles.slot}>
+                  <View
+                    style={[
+                      styles.action,
+                      disc,
+                      primary && {
+                        backgroundColor: test
+                          ? palette.slateSoft
+                          : palette.bloomSoft,
+                      },
+                    ]}
+                  >
+                    <Glyph name={glyph} size={size} color={palette.dust} />
+                  </View>
+                </View>
+              ))}
+            </View>
           </View>
         </View>
         <View
-          style={[styles.bar, tight && { paddingTop: TIGHT_HOME.rowTop, paddingBottom: TIGHT_HOME.rowBottom }]}
+          style={
+            desktop
+              ? [desktopStyles.activity, styles.clip, { width: sideWidth }]
+              : [styles.sheet, styles.clip, { top: at.home }]
+          }
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
         >
-          {ACTIONS.map(({ glyph, disc, size }) => (
-            <View key={glyph} style={styles.slot}>
-              <View style={[styles.action, disc]}>
-                <Glyph name={glyph} size={size} color={palette.husk} />
+          {desktop ? (
+            <>
+              <View style={desktopStyles.activityHeader}>
+                <Text style={desktopStyles.title}>Activity</Text>
+                <Text style={desktopStyles.caption}>Payments & requests</Text>
               </View>
+              <View style={styles.filters}>
+                {FILTERS.map(({ glyph }) => (
+                  <View key={glyph} style={styles.filter}>
+                    <Glyph name={glyph} size={18} color={palette.bark} />
+                  </View>
+                ))}
+                <View style={styles.spacer} />
+                <View style={styles.filter}>
+                  <Glyph name="search" size={20} color={palette.bark} />
+                </View>
+              </View>
+            </>
+          ) : (
+            <View style={styles.grip}>
+              <View style={styles.grabber} />
             </View>
-          ))}
+          )}
+          <View style={styles.rows}>
+            {HISTORY.map((entry, index) => (
+              <Reanimated.View key={index} entering={stagger(index)}>
+                {'day' in entry ? (
+                  <View style={styles.day}>
+                    <View style={[styles.small, { width: entry.day }]} />
+                  </View>
+                ) : (
+                  <SkeletonRow {...entry} />
+                )}
+              </Reanimated.View>
+            ))}
+          </View>
         </View>
-      </View>
-      <View
-        style={[styles.sheet, { top: at.home }]}
-        accessibilityElementsHidden
-        importantForAccessibility="no-hide-descendants"
-      >
-        <View style={styles.grip}>
-          <View style={styles.grabber} />
-        </View>
-        <View style={styles.rows}>
-          {SKELETON_ROWS.map((width, row) => (
-            <Reanimated.View
-              key={width}
-              entering={stagger(row)}
-              style={styles.row}
-            >
-              <View style={styles.ring} />
-              <View style={styles.lines}>
-                <View style={[styles.line, { width }]} />
-                <View style={[styles.line, styles.short]} />
-              </View>
-            </Reanimated.View>
-          ))}
-        </View>
-      </View>
+      </Reanimated.View>
     </Reanimated.View>
   );
 }
 
+/** A payment's row: its ring, its amount over its note, its time and rail. */
+function SkeletonRow({ amount, note }: { amount: number; note: number }) {
+  return (
+    <View style={styles.row}>
+      <View style={styles.ringBox}>
+        <View style={styles.ring} />
+      </View>
+      <View style={styles.lines}>
+        <View style={styles.figureLine}>
+          <View style={[styles.figure, { width: amount }]} />
+        </View>
+        <View style={styles.metaLine}>
+          <View style={[styles.small, { width: note }]} />
+        </View>
+      </View>
+      <View style={styles.side}>
+        <View style={styles.metaLine}>
+          <View style={[styles.small, styles.time]} />
+        </View>
+        <View style={styles.rail} />
+      </View>
+    </View>
+  );
+}
+
 /**
- * The action row as Home draws it, Send, Scan and Receive, in husk: there,
- * so the page reads as the wallet, and plainly not yet of use. Each disc
- * and glyph is the size Home's circle draws.
+ * The action row as Home draws it, Send, Scan and Receive, dimmed: there, so
+ * the page reads as the wallet, and plainly not yet of use. Each disc and
+ * glyph is the size Home's circle draws.
  */
 const ACTIONS = (
   [
@@ -231,6 +362,7 @@ const ACTIONS = (
   glyph,
   disc: { width: disc, height: disc, borderRadius: disc / 2 },
   size,
+  primary: glyph === 'scan',
 }));
 
 /** How much the mark lifts as it leaves the picker row. */
@@ -276,27 +408,46 @@ function arriveFrom(origin: Rect): EntryExitAnimationFunction {
   };
 }
 
-/** The skeleton rows' first lines, each a little shorter than the last. */
-const SKELETON_ROWS = ['60%', '48%', '36%'] as const;
-const DOTS = Array.from({ length: WAVE.dots }, (_, i) => i);
+/**
+ * The history as the list will draw it, days over their payments, in the
+ * widths a day, an amount and a note usually run to.
+ */
+const HISTORY: ReadonlyArray<
+  { day: number } | { amount: number; note: number }
+> = [
+  { day: 44 },
+  { amount: 86, note: 70 },
+  { day: 76 },
+  { amount: 62, note: 86 },
+  { amount: 76, note: 94 },
+  { day: 56 },
+  { amount: 72, note: 64 },
+  { amount: 84, note: 82 },
+];
+const FIGURES = Array.from({ length: WAVE.figures }, (_, i) => i);
+/** The size the balance's figures are set at when there is room. */
+const HERO_SIZE = typography.hero.fontSize;
 
-/** Where a dot rests when the wave cannot run: a still, dim row of dots. */
+/** Where a block rests when the wave cannot run: a still, dim row. */
 const STILL = 0.4;
 
 /**
- * Five husk dots breathing one after another, which is the whole of the
- * wait: a screen reader hears it as busy, and a long press whispers it. It
- * stands in the balance's own box, `height` tall. When the figures arrive
- * the dots shrink away as the digits roll in (R-3).
+ * Husk blocks in place of the balance's figures, breathing one after
+ * another, which is the whole of the wait: a screen reader hears it as busy,
+ * and a long press whispers it. It stands in the balance's own box, `height`
+ * tall, its blocks drawn at `scale` of the full hero size. When the figures
+ * arrive the blocks shrink away as the digits roll in (R-3).
  */
 function Wave({
   ref,
   label,
   height,
+  scale,
 }: {
   ref?: Ref<HostInstance>;
   label: string;
   height: number;
+  scale: number;
 }) {
   const running = useRunning(true);
   return (
@@ -310,8 +461,13 @@ function Wave({
         accessibilityState={{ busy: true }}
         style={[styles.wave, { height }]}
       >
-        {DOTS.map(index => (
-          <WaveDot key={index} index={index} running={running} />
+        {FIGURES.map(index => (
+          <WaveFigure
+            key={index}
+            index={index}
+            scale={scale}
+            running={running}
+          />
         ))}
       </Reanimated.View>
     </Whisper>
@@ -337,7 +493,15 @@ function shrinkOut(): EntryExitAnimationFunction {
   };
 }
 
-function WaveDot({ index, running }: { index: number; running: boolean }) {
+function WaveFigure({
+  index,
+  scale,
+  running,
+}: {
+  index: number;
+  scale: number;
+  running: boolean;
+}) {
   const breath = useSharedValue(STILL);
   useEffect(() => {
     if (!running) {
@@ -360,13 +524,32 @@ function WaveDot({ index, running }: { index: number; running: boolean }) {
   }, [running, index, breath]);
   const style = useAnimatedStyle(() => ({
     opacity: 0.35 + 0.65 * breath.get(),
-    transform: [{ scale: 0.7 + 0.3 * breath.get() }],
+    transform: [{ scale: 0.94 + 0.06 * breath.get() }],
   }));
-  return <Reanimated.View style={[styles.dot, style]} />;
+  const gap =
+    index === 0 ? 0 : index === WAVE.figures - 3 ? WAVE.group : WAVE.gap;
+  return (
+    <Reanimated.View
+      style={[
+        styles.block,
+        {
+          width: WAVE.width * scale,
+          height: WAVE.height * scale,
+          marginLeft: gap * scale,
+          borderRadius: radius.sm * scale,
+        },
+        style,
+      ]}
+    />
+  );
 }
 
 /** The mark's touch target in the status row, as the canvas's. */
 const MARK_TARGET = 48;
+/** How tall the bars standing in for the small text are. */
+const SMALL = 8;
+/** The circle StatusRing draws in a row, across its stroke. */
+const RING = 32.5;
 
 const styles = StyleSheet.create({
   page: { ...StyleSheet.absoluteFill },
@@ -389,7 +572,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  name: { ...typography.micro, color: palette.steam, flexShrink: 1 },
   // Where the canvas's corner control stands, its glyph on the same spot.
   corner: {
     position: 'absolute',
@@ -398,32 +580,24 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: space.xs,
   },
   // Home's pane, laid out as Home lays it out.
-  home: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
+  home: { position: 'absolute', left: 0 },
+  stack: {
+    flex: 1,
     paddingHorizontal: HOME.edge,
+    maxWidth: 640,
+    width: '100%',
+    alignSelf: 'center',
   },
   middle: { flex: 1, justifyContent: 'center', gap: HOME.gap },
   wave: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: space.sm,
   },
-  dot: {
-    width: WAVE.size,
-    height: WAVE.size,
-    borderRadius: WAVE.size / 2,
-    backgroundColor: palette.husk,
-  },
+  block: { backgroundColor: palette.husk },
   vessel: {
     height: HOME.vessel,
     marginHorizontal: HOME.vesselInset,
-    justifyContent: 'center',
-  },
-  hairline: {
-    height: 2,
     borderRadius: radius.round,
     backgroundColor: palette.husk,
   },
@@ -441,8 +615,9 @@ const styles = StyleSheet.create({
   action: {
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1.5,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: palette.husk,
+    backgroundColor: palette.mocha,
   },
   // The sheet at its home stop, full bleed, as the canvas's.
   sheet: {
@@ -454,6 +629,7 @@ const styles = StyleSheet.create({
     borderTopRightRadius: radius.pane,
     backgroundColor: palette.espresso,
   },
+  clip: { overflow: 'hidden' },
   grip: {
     height: GRIP_HEIGHT,
     alignItems: 'center',
@@ -465,22 +641,64 @@ const styles = StyleSheet.create({
     borderRadius: radius.round,
     backgroundColor: palette.husk,
   },
-  // The first row stands where the list's first row will, under its day.
-  rows: { paddingTop: DAY_HEIGHT, paddingHorizontal: HOME.edge },
+  // The filter bar, as the list draws it over the desktop's panel.
+  filters: {
+    height: BAR_HEIGHT,
+    paddingHorizontal: space.xl,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.xxs,
+  },
+  filter: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  spacer: { flex: 1 },
+  rows: {
+    paddingHorizontal: space.xl,
+    maxWidth: 640,
+    width: '100%',
+    alignSelf: 'center',
+  },
+  // The bar stands on the middle of the day's one line of text.
+  day: {
+    height: DAY_HEIGHT,
+    paddingTop: space.md + (typography.micro.lineHeight - SMALL) / 2,
+  },
   row: {
     height: ROW_HEIGHT,
     flexDirection: 'row',
     alignItems: 'center',
     gap: ROW_GAP,
   },
-  ring: {
+  // StatusRing draws its circle a little inside its box.
+  ringBox: {
     width: ROW_RING,
     height: ROW_RING,
-    borderRadius: ROW_RING / 2,
-    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ring: {
+    width: RING,
+    height: RING,
+    borderRadius: RING / 2,
+    borderWidth: 2.5,
     borderColor: palette.husk,
   },
-  lines: { flex: 1, gap: space.xs },
-  line: { height: 12, borderRadius: radius.sm, backgroundColor: palette.husk },
-  short: { width: '28%', height: 8 },
+  lines: { flex: 1, gap: NOTE_GAP },
+  figureLine: { height: typography.row.lineHeight, justifyContent: 'center' },
+  metaLine: { height: typography.meta.lineHeight, justifyContent: 'center' },
+  figure: { height: 12, borderRadius: radius.sm, backgroundColor: palette.husk },
+  small: { height: SMALL, borderRadius: radius.sm, backgroundColor: palette.husk },
+  side: { alignItems: 'flex-end', gap: space.xxs },
+  time: { width: 50 },
+  rail: {
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    transform: [{ scale: 0.6 }],
+    backgroundColor: palette.husk,
+  },
 });
