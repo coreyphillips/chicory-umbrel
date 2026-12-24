@@ -223,3 +223,69 @@ test('adoptCapsuleGuardians writes auth credentials to home/.beignet/config.json
 		fs.rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+function withManager(run) {
+	return async () => {
+		const dir = tmpDir();
+		const prevDataDir = process.env.DATA_DIR;
+		process.env.DATA_DIR = dir;
+		try {
+			delete require.cache[require.resolve('./config')];
+			delete require.cache[require.resolve('./wallet-manager')];
+			const { WalletManager } = require('./wallet-manager');
+			const manager = new WalletManager();
+			const id = '33333333-3333-4333-8333-333333333333';
+			const p = manager.paths(id);
+			for (const d of [p.home, p.data, p.secrets]) fs.mkdirSync(d, { recursive: true, mode: 0o700 });
+			fs.writeFileSync(p.mnemonicFile, 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about', { mode: 0o600 });
+			fs.writeFileSync(p.tokenFile, 'd'.repeat(64), { mode: 0o600 });
+			manager.registry.upsert({ id, name: 'Wallet', network: 'regtest', port: 4102, running: false, recovery: { mode: 'peer-storage', guardians: [] } });
+			await run({ manager, id, p, dir });
+		} finally {
+			if (prevDataDir === undefined) delete process.env.DATA_DIR;
+			else process.env.DATA_DIR = prevDataDir;
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	};
+}
+
+test('a full backup fails rather than leaving out a file it could not read or fit', withManager(async ({ manager, p, dir }) => {
+	const passphrase = 'long secure passphrase';
+	const scb = path.join(p.data, 'channels.scb');
+	fs.mkdirSync(scb);
+	await assert.rejects(manager.exportFullBackup({ passphrase }), (err) => err.code === 'EISDIR');
+	fs.rmSync(scb, { recursive: true });
+	// A sparse file reaches the limit without writing it to disk.
+	fs.writeFileSync(scb, '');
+	fs.truncateSync(scb, fullBackup.MAX_RAW_SNAPSHOT_BYTES + 1);
+	await assert.rejects(manager.exportFullBackup({ passphrase }), (err) => err.code === 'BACKUP_TOO_LARGE');
+	assert.deepEqual(fs.readdirSync(dir).filter((name) => name.startsWith('.full-backup-')), []);
+}));
+
+test('guardian takeover stops unless the wallet is known to have no channels', withManager(async ({ manager, id }) => {
+	manager.runtimeState(id).proc = { pid: 1234 };
+	const asked = [];
+	let channels = async () => { throw new Error('timed out'); };
+	manager._daemonCall = async (_rec, _method, route) => {
+		asked.push(route);
+		if (route === '/channels') return channels();
+		return { entries: [] };
+	};
+	await assert.rejects(manager.adoptCapsuleGuardians(id), (err) => err.code === 'CHANNEL_CHECK_FAILED');
+	channels = async () => [{ channelId: 'ch1' }];
+	await assert.rejects(manager.adoptCapsuleGuardians(id), (err) => err.code === 'LOCAL_STATE_PRESENT');
+	assert.deepEqual(asked, ['/channels', '/channels']);
+	channels = async () => { throw Object.assign(new Error('restore first'), { code: 'NODE_RESTORE_PENDING' }); };
+	await assert.rejects(manager.adoptCapsuleGuardians(id), (err) => err.code === 'NO_CAPSULE_GUARDIANS');
+}));
+
+test('startup clears snapshots left by an unfinished full backup and nothing else', withManager(async ({ manager, dir }) => {
+	const left = path.join(dir, '.full-backup-44444444-4444-4444-8444-444444444444');
+	fs.mkdirSync(left);
+	fs.writeFileSync(path.join(left, 'wallet-0.db'), 'snapshot');
+	const other = path.join(dir, '.full-backup-notes');
+	fs.writeFileSync(other, 'keep');
+	manager._sweepBackupStaging();
+	assert.equal(fs.existsSync(left), false);
+	assert.equal(fs.existsSync(other), true);
+}));

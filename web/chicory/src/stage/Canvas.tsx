@@ -77,6 +77,7 @@ import {
   CORNER_ROOM,
   CornerControl,
 } from './panes/CornerControl';
+import { desktopStyles, HEADING_GAP, headingLeft } from './panes/desktopStyles';
 import { EdgeBack } from './panes/EdgeBack';
 import { LandingAreaProvider, LaunchProvider } from './panes/Launch';
 import type { Launch } from './panes/Launch';
@@ -586,13 +587,13 @@ export function Canvas({
               <Backdrop {...region} />
               <StatusRow {...region} shown={shown} />
               {desktop ? (
-                <View style={[styles.browserHeading, {
-                  right: sideWidth + 24,
-                  left: 82 + (isTestNetwork(snapshot.wallet.network) ? 24 : 0) + (backup?.pending && home ? BACKUP_TILE_ROOM : 0),
+                <View style={[desktopStyles.heading, {
+                  right: sideWidth + HEADING_GAP,
+                  left: headingLeft(isTestNetwork(snapshot.wallet.network), backup?.pending && home ? BACKUP_TILE_ROOM : 0),
                 }]}>
-                  <Text {...{ dataSet: { desktopHeading: 'true' } }} style={styles.browserTitle}>{overview ? 'Overview' : shown === 'detail' ? 'Payment details' : shown.charAt(0).toUpperCase() + shown.slice(1)}</Text>
+                  <Text {...{ dataSet: { desktopHeading: 'true' } }} style={desktopStyles.title}>{overview ? 'Overview' : shown === 'detail' ? 'Payment details' : shown.charAt(0).toUpperCase() + shown.slice(1)}</Text>
                   <Pressable accessibilityRole="button" accessibilityLabel={view.hidden ? 'Show balances' : 'Hide balances'}
-                    onPress={() => view.setHidden(value => !value)} style={styles.privacy}>
+                    onPress={() => view.setHidden(value => !value)} style={desktopStyles.control}>
                     <Glyph name={view.hidden ? 'eyeOff' : 'eye'} size={19} color={colors.muted} />
                   </Pressable>
                 </View>
@@ -654,8 +655,8 @@ export function Canvas({
               </View>
               {desktop ? (
                 <Pane key="browser-activity" name="activity" active={!state.busy && !overlay && (overview || shown === 'detail')}
-                  style={[styles.browserActivity, { width: sideWidth }]}>
-                  <View style={styles.browserActivityHeader}><Text style={styles.browserTitle}>Activity</Text><Text style={styles.historyCaption}>Payments & requests</Text></View>
+                  style={[desktopStyles.activity, { width: sideWidth }]}>
+                  <View style={desktopStyles.activityHeader}><Text style={desktopStyles.title}>Activity</Text><Text style={desktopStyles.caption}>Payments & requests</Text></View>
                   <PrimaryFor primaries={primaries} scene="activity">
                     <ActivityScreen snapshot={snapshot} onDetail={actions.openDetail}
                       filter={view.filter} onFilter={view.setFilter} query={view.query} onQuery={view.setQuery}
@@ -991,14 +992,8 @@ export function SettingsSlide({
 
 const styles = StyleSheet.create({
   clipped: { overflow: 'hidden' },
-  browserHeading: { position: 'absolute', top: 0, left: 82, height: STATUS_ROW, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  browserTitle: { fontSize: 17, fontWeight: '500', color: colors.text, letterSpacing: 0.1 },
-  privacy: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 12 },
   browserForm: { width: '100%', maxWidth: 600, alignSelf: 'center' },
   browserSettings: { width: '100%', maxWidth: 720, alignSelf: 'center' },
-  browserActivity: { position: 'absolute', top: 0, right: 0, bottom: 0, backgroundColor: colors.surface, borderLeftWidth: 1, borderColor: '#302822', paddingTop: 12 },
-  browserActivityHeader: { height: 76, paddingHorizontal: 24, justifyContent: 'center', gap: 6 },
-  historyCaption: { color: colors.muted, fontSize: 12 },
   canvas: { flex: 1, overflow: 'hidden' },
   fill: StyleSheet.absoluteFill,
   flex: { flex: 1 },

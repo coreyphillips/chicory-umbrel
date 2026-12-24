@@ -282,6 +282,47 @@ export function Backdrop({
 }
 
 /**
+ * The ground before there is a wallet to read: the wash and both glows, held
+ * where the backdrop's swings rest until they first run, so the backdrop
+ * that takes over starts from the same picture.
+ */
+export function StillGround({ test }: { test: boolean }) {
+  const { width, height } = useWindowDimensions();
+  const bleed = glowBleed(width, height);
+  const spill = { top: -bleed, left: -bleed, right: -bleed, bottom: -bleed };
+  const turned = { transform: [{ rotate: `${G1.drift.rotate / 2}deg` }] };
+  const box = { width: width + 2 * bleed, height: height + 2 * bleed };
+  return (
+    <View
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={styles.ground}
+    >
+      <Wash width={width} height={height} />
+      <View style={[styles.layer, spill, turned]}>
+        <Glow
+          {...box}
+          cx={bleed + G1.cx * width}
+          cy={bleed + G1.cy * height}
+          radius={G1.r * width}
+          stops={test ? G1.test : G1.stops}
+        />
+      </View>
+      <View style={[styles.layer, spill]}>
+        <Glow
+          {...box}
+          cx={bleed + G2.cx * width}
+          cy={bleed + G2.cy * height}
+          radius={G2.r * width}
+          stops={G2.stops}
+        />
+      </View>
+    </View>
+  );
+}
+
+/**
  * Where a swing stands, from 0 to 1, when its clock reads `clock`: the clock
  * counts one way across a unit, so the swing is at an end on each whole
  * number, still there, and halfway at each half, at its fastest.
