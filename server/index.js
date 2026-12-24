@@ -166,6 +166,7 @@ async function main() {
 	// A restore carries the whole archive in its body (base64), which on a box
 	// with many wallets is larger than any other request here. Mounted first so
 	// the general parser below leaves an already-parsed body alone.
+	app.use('/api/backup/full', express.json({ limit: '360mb' }));
 	app.use('/api/backup', express.json({ limit: '32mb' }));
 	app.use(express.json({ limit: '1mb' }));
 	const strictGuard = ownerGuard;
@@ -219,6 +220,7 @@ async function main() {
 				engineVersion: manager.engineVersion,
 				recoveryAvailable: manager.recoveryAvailable(),
 				recoveryGuardians: settings.recoveryGuardians,
+				fullBackupAvailable: true,
 				// When this box last wrote a backup archive, so the wallet list
 				// can say so without a second call.
 				lastBackupAt: settings.lastBackupAt,
@@ -319,6 +321,34 @@ async function main() {
 		'/backup/restore',
 		asyncHandler(async (req, res) => {
 			res.json({ ok: true, result: manager.restoreBackup(req.body || {}) });
+		})
+	);
+
+	// Portable passphrase-encrypted full-wallet backup (CHICORYFULL1) including
+	// channel databases, recovery phrases, tokens and settings.
+	api.post(
+		'/backup/full/export',
+		asyncHandler(async (req, res) => {
+			const { archive, filename } = await manager.exportFullBackup(req.body || {});
+			res.setHeader('Content-Type', 'application/octet-stream');
+			res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+			res.setHeader('Content-Length', String(archive.length));
+			res.setHeader('Cache-Control', 'no-store');
+			res.end(archive);
+		})
+	);
+
+	api.post(
+		'/backup/full/inspect',
+		asyncHandler(async (req, res) => {
+			res.json({ ok: true, result: manager.inspectFullBackup(req.body || {}) });
+		})
+	);
+
+	api.post(
+		'/backup/full/restore',
+		asyncHandler(async (req, res) => {
+			res.json({ ok: true, result: await manager.restoreFullBackup(req.body || {}) });
 		})
 	);
 
@@ -518,6 +548,21 @@ async function main() {
 		asyncHandler(async (req, res) => {
 			const { guardians } = req.body || {};
 			res.json({ ok: true, result: await manager.rotateGuardians(req.params.id, guardians) });
+		})
+	);
+
+	// Adopt guardian locators (and recoverable transport credentials) from the
+	// best retrieved peer-storage capsule and restart into guardian mode.
+	api.post(
+		'/wallets/:id/recovery/adopt-capsule-guardians',
+		ownerGuard,
+		backupOrigin,
+		asyncHandler(async (req, res) => {
+			const { mode } = req.body || {};
+			res.json({
+				ok: true,
+				result: await manager.adoptCapsuleGuardians(req.params.id, { mode: mode || 'quorum' })
+			});
 		})
 	);
 

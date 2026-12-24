@@ -45,6 +45,7 @@ const {
 	tokenPath,
 	backupFilename
 } = require('./backup');
+const fullBackup = require('./full-backup');
 const {
 	engineVersion,
 	drainAvailable,
@@ -958,7 +959,7 @@ class WalletManager {
 		return next;
 	}
 
-	_normalizeRecovery(mode, existing, autoApply) {
+	_normalizeRecovery(mode, existing, autoApply, explicitGuardians) {
 		const current = existing || { mode: 'off', guardians: [] };
 		const resolvedMode = mode === undefined ? current.mode || 'off' : mode;
 		if (!isRecoveryMode(resolvedMode)) {
@@ -979,6 +980,42 @@ class WalletManager {
 			);
 		}
 		let guardians = current.guardians || [];
+		if (explicitGuardians !== undefined) {
+			let normalized;
+			try {
+				normalized = validateGuardianSet(
+					Array.isArray(explicitGuardians)
+						? explicitGuardians.map((item) =>
+								item && typeof item === 'object' && typeof item.guardianId === 'string' && typeof item.url === 'string'
+									? `${item.guardianId}@${item.url}`
+									: item
+						  )
+						: explicitGuardians
+				);
+			} catch (err) {
+				throw httpError(400, 'BAD_GUARDIANS', err.message);
+			}
+			if (isGuardianMode(resolvedMode)) {
+				if (normalized.length !== GUARDIAN_SET_SIZE) {
+					throw httpError(400, 'NO_GUARDIANS', `Guardian modes need ${GUARDIAN_SET_SIZE} distinct guardians.`);
+				}
+				if (
+					isGuardianMode(current.mode) &&
+					Array.isArray(current.guardians) &&
+					current.guardians.length === GUARDIAN_SET_SIZE &&
+					!sameGuardianSet(normalized, current.guardians)
+				) {
+					throw httpError(
+						409,
+						'GUARDIANS_PINNED',
+						'This wallet already has a pinned guardian set. Use guardian rotation to move to new guardians.'
+					);
+				}
+				guardians = normalized;
+			} else if (normalized.length > 0) {
+				throw httpError(400, 'BAD_GUARDIANS', `Guardians cannot be configured in "${resolvedMode}" mode.`);
+			}
+		}
 		if (isGuardianMode(resolvedMode) && guardians.length === 0) {
 			guardians = this.recoveryGuardians();
 			if (guardians.length !== GUARDIAN_SET_SIZE) {
@@ -1006,6 +1043,14 @@ class WalletManager {
 		}
 		const result = { mode: resolvedMode, guardians };
 		if (resolvedMode === 'peer-storage' && wanted) result.autoApply = true;
+		if (
+			current.hasGuardianAuth === true &&
+			isGuardianMode(resolvedMode) &&
+			Array.isArray(current.guardians) &&
+			sameGuardianSet(guardians, current.guardians)
+		) {
+			result.hasGuardianAuth = true;
+		}
 		return result;
 	}
 
@@ -1072,6 +1117,7 @@ class WalletManager {
 		announce,
 		onchainOnly,
 		recoveryMode,
+		recoveryGuardians,
 		recoveryAutoApply,
 		guardianServe,
 		lfbw: lfbwInput,
@@ -1089,7 +1135,7 @@ class WalletManager {
 			const created = await this._provision({
 				name, network: source.network, imported: true, familyId: source.familyId, electrum, allowChainMismatch,
 				mnemonic: source.mnemonic, tor, networkMode, iroh, publicHost, announce, onchainOnly, recoveryMode,
-				recoveryAutoApply, guardianServe, lfbw: lfbwInput, ffor: fforInput
+				recoveryGuardians, recoveryAutoApply, guardianServe, lfbw: lfbwInput, ffor: fforInput
 			});
 			return { record: created.record, seedFrom: source.from };
 		}
@@ -1107,6 +1153,7 @@ class WalletManager {
 			announce,
 			onchainOnly,
 			recoveryMode,
+			recoveryGuardians,
 			recoveryAutoApply,
 			guardianServe,
 			lfbw: lfbwInput,
@@ -1244,6 +1291,7 @@ class WalletManager {
 		announce,
 		onchainOnly,
 		recoveryMode,
+		recoveryGuardians,
 		recoveryAutoApply,
 		guardianServe,
 		lfbw: lfbwInput,
@@ -1272,6 +1320,7 @@ class WalletManager {
 			announce,
 			onchainOnly,
 			recoveryMode,
+			recoveryGuardians,
 			recoveryAutoApply,
 			guardianServe,
 			lfbw: lfbwInput,
@@ -1294,6 +1343,7 @@ class WalletManager {
 		announce,
 		onchainOnly,
 		recoveryMode,
+		recoveryGuardians,
 		recoveryAutoApply,
 		guardianServe,
 		lfbw: lfbwInput,
@@ -1326,7 +1376,12 @@ class WalletManager {
 		} else if (imported) this._assertImportIdentityAvailable(net, mnemonic);
 		// Channel backup is a Lightning concern; an on-chain only wallet is
 		// created without it (the dashboard does not offer the choice there).
-		const recovery = this._normalizeRecovery(onchainOnly ? 'off' : recoveryMode, null, recoveryAutoApply);
+		const recovery = this._normalizeRecovery(
+			onchainOnly ? 'off' : recoveryMode,
+			null,
+			recoveryAutoApply,
+			onchainOnly ? undefined : recoveryGuardians
+		);
 		const id = crypto.randomUUID();
 		// Lightning-first is Lightning too: an on-chain only wallet has no
 		// home channel to keep, so the flag wins over the block.
@@ -1440,6 +1495,7 @@ class WalletManager {
 			announce,
 			onchainOnly,
 			recoveryMode,
+			recoveryGuardians,
 			recoveryAutoApply,
 			guardianServe,
 			lfbw: lfbwInput,
@@ -1464,7 +1520,7 @@ class WalletManager {
 		}
 		// Validate before touching the record, so a refused mode leaves the
 		// wallet exactly as it was.
-		const recovery = this._normalizeRecovery(recoveryMode, rec.recovery, recoveryAutoApply);
+		const recovery = this._normalizeRecovery(recoveryMode, rec.recovery, recoveryAutoApply, recoveryGuardians);
 		// A wallet other wallets depend on for their home channel cannot stop
 		// serving them by a flag flip: they would lose inbound, direct
 		// funding and their channelize path at once.
@@ -1687,7 +1743,11 @@ class WalletManager {
 		// rides along even for an on-chain only wallet: the parked node still
 		// watches its channels, and a journal that promised quorum refuses to
 		// run without its barrier.
-		Object.assign(env, recoveryEnv(rec.recovery));
+		const recEnv = recoveryEnv(rec.recovery);
+		if (rec.recovery && rec.recovery.hasGuardianAuth) {
+			delete recEnv.BEIGNET_RECOVERY_GUARDIANS;
+		}
+		Object.assign(env, recEnv);
 		// Serve the reference guardian to other beignet nodes at this wallet's
 		// Lightning address (beignet #699). Open, no token: the pool only works
 		// if strangers can register, and BOLT 8 already encrypts the session;
@@ -2560,7 +2620,7 @@ class WalletManager {
 			} catch (_) {
 				/* a record whose seed is gone cannot be matched by it */
 			}
-			return { id: rec.id, name: rec.name, nodeId: rec.nodeId || null, seedHash };
+			return { id: rec.id, name: rec.name, network: rec.network, nodeId: rec.nodeId || null, seedHash };
 		});
 	}
 
@@ -2745,6 +2805,505 @@ class WalletManager {
 		fs.chmodSync(file, 0o600);
 	}
 
+	/** Engine config file ($HOME/.beignet/config.json) read by the beignet daemon. */
+	_guardianConfigPath(p) {
+		return path.join(p.home, '.beignet', 'config.json');
+	}
+
+	/** Wait for a started daemon's /recovery/status route to respond (running or restore-required). */
+	async _waitForRecoveryApi(rec, timeoutMs = 15_000) {
+		const deadline = Date.now() + timeoutMs;
+		while (Date.now() < deadline) {
+			const rt = this.runtimeState(rec.id);
+			if (!rt.proc) {
+				throw httpError(
+					502,
+					'START_FAILED',
+					rt.lastStartError?.message || 'The wallet daemon stopped before recovery was ready.'
+				);
+			}
+			try {
+				const status = await this._daemonCall(rec, 'GET', '/recovery/status');
+				if (status && typeof status === 'object') return status;
+			} catch {
+				// Still binding its HTTP port; retry until deadline.
+			}
+			await sleep(250);
+		}
+		throw httpError(504, 'RECOVERY_START_TIMEOUT', 'The wallet did not become ready for recovery in time.');
+	}
+
+	/** The wallet's own channel database(s). Hosted guardian stores are excluded (Recovery Protocol 5.5). */
+	_walletDatabases(id) {
+		const data = this.paths(id).data;
+		const names = [];
+		const list = (dir) => {
+			try {
+				return fs.readdirSync(dir, { withFileTypes: true });
+			} catch {
+				return [];
+			}
+		};
+		for (const entry of list(data)) {
+			if (entry.isFile() && fullBackup.DATABASE_NAME.test(entry.name)) names.push(entry.name);
+		}
+		return names.sort();
+	}
+
+	/** Snapshot a SQLite database safely (including live WAL files) into destPath. */
+	_snapshotDatabase(srcPath, destPath) {
+		const { DatabaseSync } = require('node:sqlite');
+		const db = new DatabaseSync(srcPath, { readOnly: true });
+		try {
+			db.exec(`VACUUM INTO '${destPath.replace(/'/g, "''")}'`);
+		} finally {
+			db.close();
+		}
+	}
+
+	/**
+	 * Portable passphrase-encrypted full-wallet backup (CHICORYFULL1) containing
+	 * recovery phrases, API tokens, settings, guardian credentials, SCB files,
+	 * payment journals, private notes, and consistent SQLite snapshots.
+	 */
+	async exportFullBackup({ passphrase, walletIds } = {}) {
+		fullBackup.assertPassphrase(passphrase);
+		if (this.registry.loadError || this.settings.loadError) {
+			throw httpError(
+				409,
+				'REGISTRY_UNREADABLE',
+				'The wallet list or app settings here could not be read, so a full backup of them would be incomplete.'
+			);
+		}
+		const allRecords = this.registry.list();
+		const selectedSet = Array.isArray(walletIds) && walletIds.length ? new Set(walletIds) : null;
+		const records = selectedSet ? allRecords.filter((rec) => selectedSet.has(rec.id)) : allRecords;
+		if (!records.length) throw httpError(409, 'NO_WALLETS', 'There are no wallets to back up.');
+		const createdAt = nowIso();
+		const exportKey = fullBackup.createExportKey();
+		const staging = path.join(config.dataDir, `.full-backup-${crypto.randomUUID()}`);
+		fs.mkdirSync(staging, { mode: 0o700 });
+		let rawBytes = 0;
+		const trackBytes = (size) => {
+			rawBytes += size;
+			if (rawBytes > fullBackup.MAX_RAW_SNAPSHOT_BYTES) {
+				throw httpError(
+					413,
+					'BACKUP_TOO_LARGE',
+					'These wallets are too large for one full backup. Export individual wallets separately.'
+				);
+			}
+		};
+		try {
+			const wallets = [];
+			for (const record of records) {
+				const p = this.paths(record.id);
+				const databases = [];
+				for (const name of this._walletDatabases(record.id)) {
+					const staged = path.join(staging, `${record.id}-${databases.length}.db`);
+					this._snapshotDatabase(path.join(p.data, name), staged);
+					const bytes = fs.readFileSync(staged);
+					fs.rmSync(staged, { force: true });
+					trackBytes(bytes.length);
+					databases.push({
+						name,
+						encoding: 'sqlite',
+						content: bytes.toString('base64')
+					});
+				}
+				const optional = (file) => {
+					try {
+						const bytes = fs.readFileSync(file);
+						trackBytes(bytes.length);
+						return bytes.toString('base64');
+					} catch {
+						return undefined;
+					}
+				};
+				const files = {};
+				const scb = optional(path.join(p.data, 'channels.scb'));
+				if (scb !== undefined) files['channels.scb'] = scb;
+				const guardianCfg = optional(this._guardianConfigPath(p));
+				if (guardianCfg !== undefined) files['beignet-config.json'] = guardianCfg;
+				const history = {};
+				for (const name of fullBackup.HISTORY_FILES) {
+					const content = optional(path.join(p.base, name));
+					if (content !== undefined) history[name] = content;
+				}
+				wallets.push({
+					id: record.id,
+					record: { ...record, running: false },
+					mnemonic: fs.readFileSync(p.mnemonicFile, 'utf8').trim(),
+					apiToken: fs.readFileSync(p.tokenFile, 'utf8').trim(),
+					databases,
+					files,
+					history
+				});
+			}
+			const current = this.settings.get();
+			const archive = fullBackup.seal(
+				{
+					kind: fullBackup.KIND,
+					format: fullBackup.FORMAT,
+					databaseEncoding: 'sqlite',
+					createdAt,
+					app: config.appVersion,
+					engine: this.engineVersion,
+					settings: {
+						defaultNetwork: current.defaultNetwork,
+						defaultElectrum: current.defaultElectrum,
+						recoveryGuardians: current.recoveryGuardians
+					},
+					wallets
+				},
+				passphrase,
+				exportKey
+			);
+			for (const rec of records) rec.lastFullBackupAt = createdAt;
+			this.registry.save();
+			console.log(`backup: exported a full backup of ${wallets.length} wallet(s) at ${createdAt}`);
+			return {
+				archive,
+				filename: `chicory-full-backup-${createdAt.replace(/[:.]/g, '-')}.chicory`,
+				createdAt,
+				walletCount: wallets.length
+			};
+		} finally {
+			exportKey.fill(0);
+			fs.rmSync(staging, { recursive: true, force: true });
+		}
+	}
+
+	_openFullBackup({ passphrase, archive }) {
+		const bytes = Buffer.isBuffer(archive) ? archive : Buffer.from(String(archive || ''), 'base64');
+		const opened = fullBackup.open(bytes, passphrase);
+		const existing = this._identities();
+		const seenInArchive = [];
+		const plan = opened.payload.wallets.map((wallet) => {
+			const here = existing.find((w) => w.id === wallet.id);
+			const seedHash = seedDigest(wallet.mnemonic);
+			const net = wallet.record.network;
+			const sameIdentity = (w) =>
+				w.id !== wallet.id &&
+				w.network === net &&
+				((w.nodeId && wallet.record.nodeId && w.nodeId === wallet.record.nodeId) ||
+					(w.seedHash && w.seedHash === seedHash));
+			const twin = existing.find(sameIdentity) || seenInArchive.find(sameIdentity);
+			seenInArchive.push({
+				id: wallet.id,
+				name: wallet.record.name || wallet.id,
+				network: net,
+				nodeId: wallet.record.nodeId || null,
+				seedHash
+			});
+			const databases = Array.isArray(wallet.databases) ? wallet.databases : [];
+			return {
+				id: wallet.id,
+				name: wallet.record.name || wallet.id,
+				network: net,
+				action: here ? 'present' : twin ? 'duplicate' : 'restore',
+				duplicateOf: twin ? { id: twin.id, name: twin.name } : null,
+				databases: databases.map((d) => d.name)
+			};
+		});
+		return { ...opened, plan };
+	}
+
+	inspectFullBackup({ passphrase, archive } = {}) {
+		const { payload, exportKey, plan } = this._openFullBackup({ passphrase, archive });
+		exportKey.fill(0);
+		return {
+			kind: payload.kind,
+			createdAt: payload.createdAt,
+			app: payload.app,
+			engine: payload.engine,
+			databaseEncoding: payload.databaseEncoding || 'sqlcipher',
+			wallets: plan,
+			conflicts: plan.filter((w) => w.action === 'duplicate'),
+			settings: !!payload.settings
+		};
+	}
+
+	async restoreFullBackup({ passphrase, archive } = {}) {
+		if (this.registry.loadError) {
+			throw httpError(
+				409,
+				'REGISTRY_UNREADABLE',
+				'The wallet list here could not be read, and it will not be written over. Repair or remove it first.'
+			);
+		}
+		const { payload, exportKey, plan } = this._openFullBackup({ passphrase, archive });
+		try {
+			const duplicates = plan.filter((w) => w.action === 'duplicate');
+			if (duplicates.length) {
+				const err = httpError(
+					409,
+					'DUPLICATE_NODE_ID',
+					`This host already holds ${duplicates.map((w) => `"${w.name}" (as "${w.duplicateOf.name}")`).join(', ')}. ` +
+						'Restoring a second copy of a node\'s channel state can lose its funds, so nothing was restored.'
+				);
+				err.details = { duplicates };
+				throw err;
+			}
+			const sqliteHeader = Buffer.from('SQLite format 3\0', 'utf8');
+			const networks = new Map(
+				plan.filter((w) => w.action === 'restore').map((w) => [w.id, this._validateNetwork(w.network)])
+			);
+			const restored = [];
+			const failed = [];
+			for (const wallet of payload.wallets) {
+				if (!networks.has(wallet.id)) continue;
+				const p = this.paths(wallet.id);
+				if (fs.existsSync(p.base) && fs.readdirSync(p.base).length > 0) {
+					failed.push({
+						id: wallet.id,
+						name: wallet.record.name || wallet.id,
+						code: 'WALLET_DATA_PRESENT',
+						message: 'Existing wallet data is present on disk for this wallet id.'
+					});
+					continue;
+				}
+				const port = this._allocatePort();
+				try {
+					for (const dir of [p.home, p.data, p.secrets]) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+					const token = wallet.apiToken || crypto.randomBytes(32).toString('hex');
+					this._writeSecret(p.mnemonicFile, { data: Buffer.from(wallet.mnemonic) });
+					this._writeSecret(p.tokenFile, { data: Buffer.from(token) });
+					const isQuorum = wallet.record?.recovery?.mode === 'quorum';
+					const databases = Array.isArray(wallet.databases) ? wallet.databases : [];
+					let restoredDbCount = 0;
+					// For quorum wallets, skip stale local channel databases so the
+					// daemon boots into restore-required and replays the exact latest
+					// journal state from its 2-of-3 guardians instead of running with
+					// a stale lease that guardians refuse to advance.
+					if (!isQuorum) {
+						for (const database of databases) {
+							const encoding = database.encoding || payload.databaseEncoding || 'sqlcipher';
+							const raw = Buffer.from(database.content, 'base64');
+							if (encoding !== 'sqlite' || raw.length < sqliteHeader.length || !raw.subarray(0, sqliteHeader.length).equals(sqliteHeader)) {
+								throw httpError(
+									400,
+									'UNSUPPORTED_DATABASE_ENCODING',
+									'This full backup contains SQLCipher-encrypted desktop databases. Restore it on Chicory Desktop, or use seed + Quorum Guardians to restore live channels across devices.'
+								);
+							}
+							const target = path.join(p.data, database.name);
+							fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+							fs.writeFileSync(target, raw, { mode: 0o600 });
+							restoredDbCount++;
+							if (!database.name.includes('/')) {
+								fs.writeFileSync(
+									`${target}.restored`,
+									JSON.stringify({
+										restoredAt: Date.now(),
+										source: 'chicory-full-backup',
+										backupCreatedAt: payload.createdAt
+									}),
+									{ mode: 0o600 }
+								);
+							}
+						}
+					}
+					for (const [name, content] of Object.entries(wallet.files ?? {})) {
+						const rawFile = Buffer.from(content, 'base64');
+						if (name === 'beignet-config.json') {
+							const cfgPath = this._guardianConfigPath(p);
+							fs.mkdirSync(path.dirname(cfgPath), { recursive: true, mode: 0o700 });
+							fs.writeFileSync(cfgPath, rawFile, { mode: 0o600 });
+						} else {
+							fs.writeFileSync(path.join(p.data, name), rawFile, { mode: 0o600 });
+						}
+					}
+					if (typeof wallet.scb === 'string' && wallet.scb.trim()) {
+						fs.writeFileSync(path.join(p.data, 'channels.scb'), wallet.scb.trim(), { mode: 0o600 });
+					}
+					// If a mobile-bundle carried structured guardian credentials, write
+					// them to $HOME/.beignet/config.json and mark hasGuardianAuth.
+					let normalizedRecovery = wallet.record.recovery ? { ...wallet.record.recovery } : undefined;
+					if (Array.isArray(wallet.recoveryGuardianEntries) && wallet.recoveryGuardianEntries.length === GUARDIAN_SET_SIZE) {
+						const hasAuth = wallet.recoveryGuardianEntries.some((g) => g && g.auth !== undefined);
+						if (hasAuth) {
+							const cfgPath = this._guardianConfigPath(p);
+							fs.mkdirSync(path.dirname(cfgPath), { recursive: true, mode: 0o700 });
+							fs.writeFileSync(
+								cfgPath,
+								JSON.stringify({ recoveryGuardians: wallet.recoveryGuardianEntries }, null, 2),
+								{ mode: 0o600 }
+							);
+							normalizedRecovery = {
+								...(normalizedRecovery || { mode: 'quorum' }),
+								guardians: wallet.recoveryGuardianEntries.map((g) => `${g.guardianId}@${g.url}`),
+								hasGuardianAuth: true
+							};
+						}
+					}
+					for (const [name, content] of Object.entries(wallet.history ?? {})) {
+						fs.writeFileSync(path.join(p.base, name), Buffer.from(content, 'base64'), { mode: 0o600 });
+					}
+					const rec = {
+						...wallet.record,
+						...(normalizedRecovery ? { recovery: normalizedRecovery } : {}),
+						network: networks.get(wallet.id),
+						port,
+						running: false,
+						restoreHold: restoredDbCount > 0,
+						lastFullBackupAt: payload.createdAt || null
+					};
+					this.registry.upsertPersisted(rec);
+					restored.push({ id: rec.id, name: rec.name, network: rec.network, databases: restoredDbCount });
+					this._log(
+						rec.id,
+						isQuorum
+							? `restored quorum wallet from backup written ${payload.createdAt}; start and confirm guardian restore to resume live channels`
+							: `restored from a full backup written ${payload.createdAt}; open channels wait for proof that their state is current`
+					);
+				} catch (error) {
+					fs.rmSync(p.base, { recursive: true, force: true });
+					failed.push({
+						id: wallet.id,
+						name: wallet.record.name || wallet.id,
+						code: error.code || 'RESTORE_FAILED',
+						message: error.code === 'ENOSPC' ? 'The disk is full.' : error.message
+					});
+				}
+			}
+			if (payload.settings && restored.length) {
+				this.settings.update({
+					defaultNetwork: payload.settings.defaultNetwork,
+					defaultElectrum: payload.settings.defaultElectrum,
+					recoveryGuardians: Array.isArray(payload.settings.recoveryGuardians)
+						? payload.settings.recoveryGuardians
+						: undefined
+				});
+			}
+			console.log(
+				`backup: restored ${restored.length} wallet(s) from a full backup written ${payload.createdAt}${
+					failed.length ? `, ${failed.length} failed` : ''
+				}`
+			);
+			return {
+				createdAt: payload.createdAt,
+				restored,
+				failed,
+				skipped: plan.filter((w) => w.action === 'present'),
+				settings: !!(payload.settings && restored.length)
+			};
+		} finally {
+			exportKey.fill(0);
+		}
+	}
+
+	/**
+	 * Adopt guardian locators (and any recoverable transport credentials) from
+	 * the best retrieved peer-storage Recovery Capsule, switch this wallet to
+	 * quorum (or async-remote) mode, and restart the daemon into restore-required
+	 * so the owner can complete live channel resumption via POST /recovery/restore.
+	 */
+	async adoptCapsuleGuardians(id, { mode = 'quorum' } = {}) {
+		const rec = this.registry.get(id);
+		if (!rec) throw httpError(404, 'NOT_FOUND', 'Wallet not found');
+		if (!isGuardianMode(mode)) {
+			throw httpError(400, 'BAD_RECOVERY_MODE', 'Capsule guardians require quorum or async-remote recovery mode.');
+		}
+		if (rec.recovery?.mode === 'quorum' && mode !== 'quorum') {
+			throw httpError(
+				409,
+				'RECOVERY_QUORUM_STICKY',
+				'A wallet that has used strict quorum cannot move to a weaker setting.'
+			);
+		}
+		if (!this.runtimeState(id).proc) {
+			throw httpError(503, 'NOT_RUNNING', 'Start the wallet so it can retrieve its capsule from the primary node first.');
+		}
+		try {
+			const existingChannels = await this._daemonCall(rec, 'GET', '/channels');
+			if (Array.isArray(existingChannels) && existingChannels.length > 0) {
+				throw httpError(
+					409,
+					'LOCAL_STATE_PRESENT',
+					'This wallet already has local channel state. Use a fresh empty wallet to adopt and restore from guardians.'
+				);
+			}
+		} catch (err) {
+			if (err.code === 'LOCAL_STATE_PRESENT') throw err;
+		}
+		let revealed;
+		try {
+			revealed = await this._daemonCall(rec, 'POST', '/recovery/capsule-guardians', { confirm: true });
+		} catch (err) {
+			throw httpError(err.code === 'CAPSULE_RESTORE_NO_CANDIDATES' ? 409 : 502, err.code || 'DAEMON_ERROR', err.message);
+		}
+		const entries = Array.isArray(revealed?.entries) ? revealed.entries : [];
+		if (entries.length !== GUARDIAN_SET_SIZE) {
+			throw httpError(
+				409,
+				'NO_CAPSULE_GUARDIANS',
+				`The retrieved capsule carries ${entries.length} guardian(s); ${GUARDIAN_SET_SIZE} are required for guardian restore.`
+			);
+		}
+		let publicEntries;
+		try {
+			publicEntries = validateGuardianSet(entries.map((entry) => `${entry.guardianId}@${entry.url}`));
+		} catch (err) {
+			throw httpError(400, 'BAD_GUARDIANS', err.message);
+		}
+		const hasAuth = entries.some((entry) => entry && entry.auth !== undefined);
+		const p = this.paths(id);
+		const configPath = this._guardianConfigPath(p);
+		const prevRecovery = rec.recovery ? { ...rec.recovery } : undefined;
+		const prevConfigExisted = fs.existsSync(configPath);
+		const prevConfigRaw = prevConfigExisted ? fs.readFileSync(configPath) : null;
+		const rollback = async () => {
+			rec.recovery = prevRecovery;
+			rec.updatedAt = nowIso();
+			try {
+				if (prevConfigExisted && prevConfigRaw !== null) {
+					fs.mkdirSync(path.dirname(configPath), { recursive: true, mode: 0o700 });
+					fs.writeFileSync(configPath, prevConfigRaw, { mode: 0o600 });
+				} else {
+					fs.rmSync(configPath, { force: true });
+				}
+				this.registry.upsertPersisted(rec);
+				await this.stopWallet(id).catch(() => {});
+				await this.startWallet(id).catch(() => {});
+			} catch {}
+		};
+		try {
+			if (hasAuth) {
+				let existingCfg = {};
+				try {
+					existingCfg = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+				} catch {
+					existingCfg = {};
+				}
+				fs.mkdirSync(path.dirname(configPath), { recursive: true, mode: 0o700 });
+				fs.writeFileSync(
+					configPath,
+					JSON.stringify({ ...existingCfg, recoveryGuardians: entries }, null, 2),
+					{ mode: 0o600 }
+				);
+			}
+			rec.recovery = {
+				mode,
+				guardians: publicEntries,
+				...(hasAuth ? { hasGuardianAuth: true } : {})
+			};
+			rec.updatedAt = nowIso();
+			this.registry.upsertPersisted(rec);
+			await this.stopWallet(id);
+			await this.startWallet(id);
+			await this._waitForRecoveryApi(rec);
+			return {
+				record: this.publicRecord(id),
+				guardians: publicEntries,
+				mode
+			};
+		} catch (err) {
+			await rollback();
+			throw err;
+		}
+	}
+
 	// ── Lightning-first wallets ──
 
 	/**
@@ -2826,10 +3385,24 @@ class WalletManager {
 		}
 		// The daemon is on the new set; the record follows so the next start
 		// names it too, and the status route's configuredSetStale clears.
-		rec.recovery = { ...rec.recovery, guardians: entries };
+		const nextRecovery = { ...rec.recovery, guardians: entries };
+		delete nextRecovery.hasGuardianAuth;
+		rec.recovery = nextRecovery;
+		const cfgPath = this._guardianConfigPath(this.paths(id));
+		try {
+			if (fs.existsSync(cfgPath)) {
+				const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+				if (parsed && typeof parsed === 'object' && 'recoveryGuardians' in parsed) {
+					delete parsed.recoveryGuardians;
+					if (Object.keys(parsed).length === 0) fs.rmSync(cfgPath, { force: true });
+					else fs.writeFileSync(cfgPath, JSON.stringify(parsed, null, 2), { mode: 0o600 });
+				}
+			}
+		} catch {}
 		// A set the old archive no longer names: the backup is now stale.
 		rec.updatedAt = nowIso();
-		this.registry.upsert(rec);
+		if (typeof this.registry.upsertPersisted === 'function') this.registry.upsertPersisted(rec);
+		else this.registry.upsert(rec);
 		this._log(id, `guardian set rotated to generation ${result && result.generation}`);
 		return { record: this.publicRecord(id), generation: result && result.generation, retired: result && result.retired };
 	}
