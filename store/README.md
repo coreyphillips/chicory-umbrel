@@ -19,6 +19,8 @@ The verifier fetches the public tag anonymously, checks the registry's digest ag
 
 Copy `umbrel-app-store.yml` and `chicory-wallet/` from the output to the repository root and commit them together on `main`. For a separate metadata-only store, pass that public repository as `--store-repo owner/name` and commit those same two entries at its root. If the store uses another default branch, pass `--store-branch master` or its branch name. All listing links and asset URLs are derived from the store destination. The included icon is Chicory mobile's official store icon. Both gallery images are of the sample wallet.
 
+Before you publish an older image again, read [Going back to Beignet 0.46.2](../docs/regtest.md#going-back-to-beignet-0462).
+
 ## Install on Umbrel
 
 In Umbrel's App Store, open the menu, select Community App Stores and add `https://github.com/coreyphillips/chicory-umbrel`. Open the Chicory store and install Chicory. Open Chicory from the Umbrel dashboard to use its authenticated gateway.

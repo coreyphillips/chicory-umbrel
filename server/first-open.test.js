@@ -26,7 +26,7 @@ function manager() {
 	const m = new WalletManager();
 	m.settings.load();
 	m.registry.load();
-	m.engineVersion = '0.46.2';
+	m.engineVersion = '0.47.11';
 	m.lfbwSupported = true;
 	m._refuseWrongChain = async () => {};
 	m.startWallet = async () => {};

@@ -80,16 +80,16 @@ connection offers retry rather than showing invented balances.
 
 ## Run the manager locally
 
-Install the pinned engine in an isolated directory and apply the reviewed
-host engine patches. The installer refuses source checkouts and other versions.
-The container image applies the same patches during its build.
+Install the pinned engine in its own directory and apply the reviewed host
+engine patches. The installer refuses source checkouts and other versions.
+The container image does both the same way during its build.
 
 ```sh
 npm --prefix server ci
-npm install --prefix .runtime/engine --include=optional --omit=dev beignet@0.46.2
-node scripts/apply-engine-patches.mjs .runtime/engine/node_modules/beignet
+npm --prefix engine ci --omit=dev
+node scripts/apply-engine-patches.mjs engine/node_modules/beignet
 DATA_DIR=/tmp/chicory-development-data \
-BEIGNET_BIN="$PWD/.runtime/engine/node_modules/beignet/dist/cli/cli.js" \
+BEIGNET_BIN="$PWD/engine/node_modules/beignet/dist/cli/cli.js" \
 npm --prefix server start
 ```
 
@@ -103,7 +103,7 @@ For a production browser build served directly by the manager:
 ```sh
 npm run build
 DATA_DIR=/tmp/chicory-development-data \
-BEIGNET_BIN="$PWD/.runtime/engine/node_modules/beignet/dist/cli/cli.js" \
+BEIGNET_BIN="$PWD/engine/node_modules/beignet/dist/cli/cli.js" \
 npm start
 ```
 
@@ -178,6 +178,7 @@ work. Funded tests are explicit and require the isolated stack described in
   browser adaptations and platform-service wrappers.
 - `web/platform/`: same-origin wallet transport, host session and browser APIs.
 - `server/`: the Beignet Umbrel manager and its tests.
+- `engine/`: the Beignet engine that runs each wallet, pinned by its lock file.
 - `docker/`: local container stack and image build.
 - `umbrel-app-store.yml` and `chicory-wallet/`: the installable community store.
 - `store/`: release templates, registry verification and package renderer.

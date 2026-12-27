@@ -1,0 +1,12 @@
+{
+  "name": "chicory-umbrel-engine",
+  "private": true,
+  "description": "The Beignet engine that runs each wallet, as the image installs it.",
+  "license": "MIT",
+  "allowScripts": {
+    "better-sqlite3": true
+  },
+  "dependencies": {
+    "beignet": "0.47.11"
+  }
+}

@@ -7,12 +7,12 @@ const os = require('node:os');
 const vm = require('node:vm');
 const { payments, networks } = require('bitcoinjs-lib');
 
-async function fixture(t, version = '0.46.2') {
+async function fixture(t, version) {
   const patch = await import('../scripts/apply-engine-patches.mjs');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chicory-engine-patch-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.mkdirSync(path.join(dir, 'dist/cli'), { recursive: true });
-  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'beignet', version }));
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'beignet', version: version ?? patch.ENGINE_VERSION }));
   fs.writeFileSync(path.join(dir, 'dist/cli/beignet-node.js'), patch.ORIGINAL_METHOD + '\n' + patch.ORIGINAL_ZERO_RESERVE);
   fs.writeFileSync(path.join(dir, 'dist/cli/daemon.js'), 'const address = await node.getNewAddress();\nreturn success({ address });\nreturn success({ address, bip21: uri.value });');
   fs.appendFileSync(path.join(dir, 'dist/cli/daemon.js'), '\n' + patch.RECEIVED_ROUTE + '\n' + patch.FUNDING_SEND);
@@ -43,8 +43,11 @@ test('the engine patch is version-checked, shape-checked and idempotent', async 
   const first = fs.readFileSync(path.join(dir, 'dist/cli/beignet-node.js'), 'utf8');
   assert.equal(patch.patchEngine(dir).changed, false);
   assert.equal(fs.readFileSync(path.join(dir, 'dist/cli/beignet-node.js'), 'utf8'), first);
-  const other = await fixture(t, '0.36.2');
-  assert.throws(() => patch.patchEngine(other.dir), /exactly Beignet/);
+  for (const version of ['0.46.2', `${patch.ENGINE_VERSION}0`, `${patch.ENGINE_VERSION}-rc.1`]) {
+    const other = await fixture(t, version);
+    assert.throws(() => patch.patchEngine(other.dir), /exactly Beignet/);
+    assert.equal(fs.readFileSync(other.file, 'utf8'), other.original);
+  }
   const changed = await fixture(t);
   fs.writeFileSync(path.join(changed.dir, 'dist/cli/daemon.js'), 'changed source');
   assert.throws(() => patch.patchEngine(changed.dir), /No files were changed/);
@@ -107,6 +110,23 @@ test('an Umbrel wallet accepts its primary reserve waiver and a primary keeps it
   assert.deepEqual({ ...policy({ jitReceive: { enabled: true } }) }, { role: 'primary', advertise: false, waiveClientReserve: false });
 });
 
+test('a wallet with asset conversion keeps the engine reserve setting', async t => {
+  const { dir, patch } = await fixture(t);
+  patch.patchEngine(dir);
+  const node = fs.readFileSync(path.join(dir, 'dist/cli/beignet-node.js'), 'utf8');
+  const start = node.indexOf(patch.WALLET_ZERO_RESERVE);
+  const read = (text, opts) => ({ ...vm.runInNewContext(`({${text}})`, { opts }).zeroReserve });
+  const patched = opts => read(node.slice(start, start + patch.WALLET_ZERO_RESERVE.length), opts);
+  const engine = opts => read(patch.ORIGINAL_ZERO_RESERVE, opts);
+  assert.deepEqual(patched({ assetConversion: true }), { role: 'primary', advertise: false, waiveClientReserve: false });
+  for (const provider of [{}, { jitReceive: { enabled: true } }, { waiveClientReserve: true }, { waiveClientReserve: true, jitReceive: { enabled: true } }]) {
+    assert.deepEqual(patched({ ...provider, assetConversion: true }), engine({ ...provider, assetConversion: true }));
+  }
+  for (const assetConversion of [undefined, false]) {
+    assert.deepEqual(patched({ assetConversion }), { role: 'wallet', advertise: true, waiveClientReserve: false });
+  }
+});
+
 test('an engine patched by the previous release gains only the wallet reserve policy', async t => {
   const { dir, patch, file } = await fixture(t);
   patch.patchEngine(dir);
@@ -131,4 +151,21 @@ test('unknown or partially patched reserve policies fail before any file is writ
     assert.equal(fs.readFileSync(file, 'utf8'), changed);
     assert.equal(fs.readFileSync(backend, 'utf8'), header);
   }
+});
+
+test('the engine is one version wherever it is named, and installs from npm on both Linux architectures', async () => {
+  const { ENGINE_VERSION } = await import('../scripts/apply-engine-patches.mjs');
+  const read = file => JSON.parse(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
+  const { '': root, ...packages } = read('engine/package-lock.json').packages;
+  for (const [file, version] of [
+    ['engine/package.json', read('engine/package.json').dependencies.beignet],
+    ['engine/package-lock.json', root.dependencies.beignet],
+    ['engine/package-lock.json, its beignet row', packages['node_modules/beignet'].version],
+    ['sources.json', read('sources.json').engineVersion],
+  ]) assert.equal(version, ENGINE_VERSION, `${file} names Beignet ${version}, scripts/apply-engine-patches.mjs ${ENGINE_VERSION}`);
+  for (const [name, { resolved, integrity }] of Object.entries(packages)) {
+    assert.match(resolved, /^https:\/\/registry\.npmjs\.org\//, name);
+    assert.match(integrity, /^sha512-/, name);
+  }
+  for (const arch of ['x64', 'arm64']) assert.ok(packages[`node_modules/@number0/iroh-linux-${arch}-gnu`], arch);
 });

@@ -108,7 +108,7 @@ const primary = '03' + '25'.repeat(32) + '@iroh:' + '13'.repeat(32) + '?relay=ht
 const regtest = { network: 'regtest', electrum: { host: 'regtest.local', port: 60401, tls: false }, primaryUri: primary };
 function switchable() {
   const manager = box();
-  manager.engineVersion = '0.46.2';
+  manager.engineVersion = '0.47.11';
   manager.lfbwSupported = true;
   manager.irohModuleSupported = true;
   manager.irohSupported = true;

@@ -3,6 +3,9 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { patchStartup } from './engine-startup.mjs';
 
+/** The one engine these edits were reviewed on, and the one engine/ installs. */
+export const ENGINE_VERSION = '0.47.11';
+
 export const ORIGINAL_METHOD = `    async getNewAddress() {
         const result = await this.wallet.fetchNextAvailableAddress();
         if (result.isErr()) {
@@ -45,13 +48,15 @@ export const INVOICE_GUARD = `            if (body.paymentHash !== undefined && 
                 return failure('DUPLICATE_PAYMENT', 'This invoice is paid or still on its way over Lightning.');`;
 // A client can accept the reserve waiver offered for a new home channel.
 // Nodes providing liquidity still choose whether to waive their clients' reserve.
+// A wallet that converts between bitcoin and an asset needs both sides at their
+// reserve for that, so with asset conversion the engine's own setting stays.
 export const ORIGINAL_ZERO_RESERVE = `            zeroReserve: {
                 role: 'primary',
                 advertise: opts.waiveClientReserve === true,
                 waiveClientReserve: opts.waiveClientReserve === true
             },`;
 export const WALLET_ZERO_RESERVE = `            // chicory-host-zero-reserve-v1: a wallet accepts its primary's reserve waiver.
-            zeroReserve: opts.waiveClientReserve === true || opts.jitReceive?.enabled === true
+            zeroReserve: opts.waiveClientReserve === true || opts.jitReceive?.enabled === true || opts.assetConversion === true
                 ? {
                     role: 'primary',
                     advertise: opts.waiveClientReserve === true,
@@ -65,7 +70,7 @@ export function patchEngine(directory) {
   const root = path.resolve(directory);
   if (fs.existsSync(path.join(root, '.git'))) throw new Error('Refusing to patch a source checkout. Install or copy the engine first.');
   const packageInfo = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  if (packageInfo.name !== 'beignet' || packageInfo.version !== '0.46.2') throw new Error('The host patch requires exactly Beignet 0.46.2.');
+  if (packageInfo.name !== 'beignet' || packageInfo.version !== ENGINE_VERSION) throw new Error(`The host patch requires exactly Beignet ${ENGINE_VERSION}.`);
   const nodePath = path.join(root, 'dist/cli/beignet-node.js');
   const daemonPath = path.join(root, 'dist/cli/daemon.js');
   const node = fs.readFileSync(nodePath, 'utf8');

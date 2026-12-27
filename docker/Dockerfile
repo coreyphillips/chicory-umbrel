@@ -17,10 +17,17 @@ WORKDIR /app/server
 COPY server/package.json server/package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
 
-# Use the released Umbrel engine and its matching native dependencies for each architecture.
-FROM ghcr.io/coreyphillips/beignet-app:0.44.2@sha256:5f038980322dfa036a08625742f0c3f61404d4a7185551b6919320303d35d1ad AS engine
+# The engine and its packages for each architecture, as engine/package-lock.json pins them.
+FROM ${NODE_IMAGE} AS engine
 WORKDIR /opt/beignet
-RUN node -e "const D = require(require.resolve('better-sqlite3', { paths: [require.resolve('beignet')] })); new D(':memory:').prepare('select 1').get()"
+COPY engine/package.json engine/package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund
+# The lock does not cover SQLite's binary, which its install script downloads from GitHub.
+# These sums change with better-sqlite3 and with Node's major version.
+RUN echo "$(node -p "({ arm64: '9205c98574900414ce2f9c74b1c3b77054c99e90eef1bd23e44a8854e347ce18', x64: '45cb92a176fb758533db6d9a343acdfc73e4de27ac4c20a0cb2a6fb5be3e84f2' })[process.arch]")  node_modules/better-sqlite3/build/Release/better_sqlite3.node" | sha256sum -c
+# Both native modules are optional packages, and npm leaves out one it cannot
+# install without failing. Load them here, not at a wallet's first start.
+RUN node -e "const load = name => require(require.resolve(name, { paths: [require.resolve('beignet')] })); new (load('better-sqlite3'))(':memory:').prepare('select 1').get(); load('@number0/iroh/index.js')"
 COPY scripts/apply-engine-patches.mjs scripts/engine-startup.mjs ./
 RUN node ./apply-engine-patches.mjs /opt/beignet/node_modules/beignet
 
