@@ -30,10 +30,9 @@
   },
   "beignet-umbrel-release": {
     "commit": "37b3156491b54957d7bce0fd2e5e4aaf8a4e7f65",
-    "image": "ghcr.io/coreyphillips/beignet-app:0.44.2@sha256:5f038980322dfa036a08625742f0c3f61404d4a7185551b6919320303d35d1ad",
-    "destination": "Docker engine stage and server/dropped-transactions.js"
+    "destination": "server/dropped-transactions.js"
   },
-  "engineVersion": "0.46.2",
+  "engineVersion": "0.47.11",
   "beignet-portable-engine": {
     "repository": "https://github.com/coreyphillips/beignet-portable-engine",
     "startup": "cf24cd9867cdf563995645f98098ecb1c5bf2d9c",

@@ -154,6 +154,7 @@ test('an unpatched host cannot silently acknowledge an ignored fresh address opt
   assert.deepEqual(f.store.load().addresses, []);
 });
 test('only the verified engine version names completed outgoing debit semantics on the wire', async t => {
+  const { ENGINE_VERSION } = await import('../scripts/apply-engine-patches.mjs');
   const express = require('express');
   const { mountBrowserWalletApi } = require('./browser-wallet');
   const f = fixture(t);
@@ -163,7 +164,7 @@ test('only the verified engine version names completed outgoing debit semantics 
   const routes = [];
   const manager = {
     registry: { get: id => id === 'wallet-one' ? f.options.record : null },
-    paths: () => ({ base: path.dirname(f.file) }), engineVersion: '0.46.2',
+    paths: () => ({ base: path.dirname(f.file) }), engineVersion: ENGINE_VERSION,
     _daemonCall: async (_record, _method, route) => { routes.push(route); return [outgoing, incoming, pending]; },
   };
   const app = express(); mountBrowserWalletApi(app, manager);

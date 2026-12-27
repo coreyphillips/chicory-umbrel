@@ -228,6 +228,6 @@ test('the drain is offered only when the bundled daemon serves every route it dr
 	assert.equal(drainAvailable(bin), true);
 	fs.writeFileSync(path.join(dir, 'daemon.js'), DRAIN_ROUTE_MARKERS.slice(1).join('\n'));
 	assert.equal(drainAvailable(bin), false);
-	const bundled = path.join(__dirname, '..', '.runtime/engine/node_modules/beignet/dist/cli/cli.js');
+	const bundled = path.join(__dirname, '..', 'engine/node_modules/beignet/dist/cli/cli.js');
 	if (fs.existsSync(bundled)) assert.equal(drainAvailable(bundled), true);
 });

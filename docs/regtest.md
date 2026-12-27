@@ -22,12 +22,15 @@ both published services free loopback ports.
 
 ## Prepare the host engine
 
-The production image uses the Beignet 0.46.2 engine from the pinned Beignet Umbrel image and applies the project-owned
-host patch during its engine stage. For local development, install
-the engine in a separate directory rather than patching a source checkout:
+The production image installs the Beignet engine that
+`engine/package-lock.json` pins and applies the project-owned host patch
+during its engine stage. For local development, install the same engine in a
+separate directory rather than patching a source checkout:
 
 ```sh
-npm install --prefix "$run_dir/engine" beignet@0.46.2
+mkdir "$run_dir/engine"
+cp engine/package.json engine/package-lock.json "$run_dir/engine/"
+npm --prefix "$run_dir/engine" ci --omit=dev
 node scripts/apply-engine-patches.mjs "$run_dir/engine/node_modules/beignet"
 ```
 
@@ -200,8 +203,8 @@ request's amount is checked against its owned invoice and URI. Receipt lookup
 sums only the exact address outputs of transactions whose IDs match their raw
 bytes.
 
-Beignet 0.46.2 reports completed outgoing payment amounts as total debit with
-fees included. The manager names that specific version's semantics explicitly.
+Beignet 0.46.2 and 0.47.11 report completed outgoing payment amounts as total
+debit with fees included. The manager names the versions this was checked on.
 The browser adapter projects a recipient amount only for those explicitly
 marked completed records with known fees, preserving the original debit and
 fee. Incoming, pending, failed, unmarked and pay-all records are unchanged.
