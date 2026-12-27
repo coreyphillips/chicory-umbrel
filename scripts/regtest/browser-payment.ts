@@ -131,11 +131,11 @@ try {
   // The host rounds route fees up and the aggregate msat balance down.
   const displayedDebit = amountSats + row.feeSats;
   assert.ok([displayedDebit - 1, displayedDebit].includes(before - after.balance.totalSats));
-  const receipts = (await receiving.snapshot()).activity.filter(item =>
+  const received = (await receiving.snapshot()).activity.filter(item =>
     item.kind === 'received' && item.paymentHash === invoice.paymentHash);
-  assert.equal(receipts.length, 1);
-  assert.equal(receipts[0].status, 'completed');
-  assert.equal(receipts[0].amountSats, amountSats);
+  assert.equal(received.length, 1);
+  assert.equal(received[0].status, 'completed');
+  assert.equal(received[0].amountSats, amountSats);
 
   await payer.bringToFront();
   await payer.reload();
