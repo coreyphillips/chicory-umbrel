@@ -7,7 +7,7 @@
   "description": "Chicory's wallet interface for a self-hosted Umbrel wallet.",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
-    "build": "vite build && node scripts/compress-assets.mjs",
+    "build": "node scripts/check-wallet-client.mjs && vite build && node scripts/compress-assets.mjs",
     "preview": "vite preview --host 127.0.0.1",
     "start": "node server/index.js",
     "typecheck": "tsc --noEmit",
@@ -16,11 +16,10 @@
     "test:browser-parity": "node scripts/browser-parity.ts",
     "test:server": "npm --prefix server test",
     "test:regtest": "node scripts/regtest/payments.ts",
-    "postinstall": "patch-package --error-on-fail",
     "test:regtest:browser": "node scripts/regtest/browser-payment.ts"
   },
   "dependencies": {
-    "@beignet/wallet-core": "github:coreyphillips/beignet-wallet-core#190854c6d894be911e2bb585d86dbaa816834bf7",
+    "@beignet/wallet-core": "github:coreyphillips/beignet-wallet-core#e7fa65401de49a6eb8e0f9edab92d36478a4a03f",
     "@coreyphillips/paykit-discovery": "https://codeload.github.com/coreyphillips/paykit-discovery/tar.gz/16ee1577ed6468b26ad8f511238da8a43d43a18a",
     "@nuintun/qrcode": "5.1.0",
     "@zxing/browser": "^0.1.5",
@@ -47,7 +46,6 @@
     "@types/react-dom": "^19.2.0",
     "@types/react-test-renderer": "^19.3.0",
     "@vitejs/plugin-react": "^5.1.1",
-    "patch-package": "8.0.1",
     "react-test-renderer": "^19.2.3",
     "typescript": "^6.0.3",
     "vite": "^7.2.2"
