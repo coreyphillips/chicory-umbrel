@@ -157,10 +157,12 @@ test('the engine is one version wherever it is named, and installs from npm on b
   const { ENGINE_VERSION } = await import('../scripts/apply-engine-patches.mjs');
   const read = file => JSON.parse(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
   const { '': root, ...packages } = read('engine/package-lock.json').packages;
-  assert.equal(read('engine/package.json').dependencies.beignet, ENGINE_VERSION);
-  assert.equal(root.dependencies.beignet, ENGINE_VERSION);
-  assert.equal(packages['node_modules/beignet'].version, ENGINE_VERSION);
-  assert.equal(read('sources.json').engineVersion, ENGINE_VERSION);
+  for (const [file, version] of [
+    ['engine/package.json', read('engine/package.json').dependencies.beignet],
+    ['engine/package-lock.json', root.dependencies.beignet],
+    ['engine/package-lock.json, its beignet row', packages['node_modules/beignet'].version],
+    ['sources.json', read('sources.json').engineVersion],
+  ]) assert.equal(version, ENGINE_VERSION, `${file} names Beignet ${version}, scripts/apply-engine-patches.mjs ${ENGINE_VERSION}`);
   for (const [name, { resolved, integrity }] of Object.entries(packages)) {
     assert.match(resolved, /^https:\/\/registry\.npmjs\.org\//, name);
     assert.match(integrity, /^sha512-/, name);
