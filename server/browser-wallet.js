@@ -53,8 +53,9 @@ function scriptFor(address, network) {
 }
 /** Public request links and splice identities live beside their wallet data. */
 class BrowserWallet {
-  constructor({ record, file, call, query, save = atomicSave }) {
+  constructor({ record, file, call, query, cancelled = () => new Set(), save = atomicSave }) {
     this.record = record; this.file = file; this.call = call; this.query = query; this.save = save;
+    this.cancelled = cancelled;
     this.queue = Promise.resolve();
   }
   load() {
@@ -314,8 +315,20 @@ class BrowserWallet {
           for (const row of pendingFunding) updateFunding(row, byId.get(row.fundingRequestId));
         }
       }
+      const cancelled = this.cancelled();
       for (const row of rows) {
-        if (row.status === 'failed' || row.method === 'direct-funding') continue;
+        if (row.method === 'direct-funding') continue;
+        // Paid out of a channel on top of a deposit that was cancelled, it can
+        // no longer confirm either.
+        if (cancelled.has(row.txid)) {
+          Object.assign(row, { status: 'failed', title: 'Bitcoin payment cancelled', cancelled: true });
+          continue;
+        }
+        if (row.cancelled) {
+          delete row.cancelled;
+          Object.assign(row, { status: 'pending', title: 'Bitcoin payment pending' });
+        }
+        if (row.status === 'failed') continue;
         const channel = channels.find(item => item.channelId === row.channelId);
         const candidate = row.txid ?? [channel?.pendingSpliceTxid, channel?.fundingTxid].find(txid => txid && txid !== row.previousFundingTxid);
         if (!candidate) continue;
@@ -352,6 +365,7 @@ function mountBrowserWalletApi(app, manager, { drainActivity } = {}) {
         if (replies[1]?.error) refuse('CHAIN_EVIDENCE_UNAVAILABLE', 'Bitcoin evidence could not be read.', 503);
         return replies[1]?.result;
       },
+      cancelled: () => manager.heldSplices(id).txids(),
     }));
     return stores.get(id);
   };

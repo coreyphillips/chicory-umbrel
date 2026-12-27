@@ -31,6 +31,7 @@ const DATA_FILES = new Set(['channels.scb', 'beignet-config.json']);
 const HISTORY_FILES = new Set([
 	'channel-events.jsonl',
 	'direct-funding-fallbacks.jsonl',
+	'held-splices.jsonl',
 	'browser-wallet.json',
 	'drains.json',
 	'drain-pause.json',

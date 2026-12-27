@@ -120,6 +120,35 @@ test('activity verifies both the original funding input and exact recipient outp
   g.store.query = async method => method === 'blockchain.transaction.get' ? wrong.toHex() : [{ tx_hash: wrong.getId(), height: 100 }];
   assert.equal((await g.store.activity())[0].status, 'pending');
 });
+test('a payment made on top of a cancelled deposit failed, and one whose hold lifts is verified again', async t => {
+  const tx = new Transaction(); tx.addInput(Buffer.from(previous, 'hex').reverse(), 0);
+  tx.addOutput(payments.p2wpkh({ hash: Buffer.alloc(20, 1), network: networks.regtest }).output, 10000);
+  const txid = tx.getId();
+  let cancelled = [], history = [];
+  const f = fixture(t, { cancelled: () => new Set(cancelled) });
+  const call = f.options.call;
+  f.store.call = async (method, route, payload) => route === '/channel/splice-out' ? { ok: true, txid } : call(method, route, payload);
+  f.store.query = async method => { if (method === 'blockchain.transaction.get') return tx.toHex(); return history; };
+  await f.store.submitSplice(body());
+  const seen = async store => { const [row] = await store.activity(); return [row.status, row.title, row.txid]; };
+  assert.deepEqual(await seen(f.store), ['pending', 'Bitcoin payment pending', txid]);
+  cancelled = [txid];
+  assert.deepEqual(await seen(f.store), ['failed', 'Bitcoin payment cancelled', txid]);
+  // It stands in the way of no other payment, and is remembered.
+  await f.store.submitSplice({ ...body(), requestId: 'request-two' });
+  assert.deepEqual(await seen(Object.assign(new BrowserWallet(f.options), { call: f.store.call, query: f.store.query })), ['failed', 'Bitcoin payment cancelled', txid]);
+  cancelled = [];
+  assert.deepEqual(await seen(f.store), ['pending', 'Bitcoin payment pending', txid]);
+  history = [{ tx_hash: txid, height: 9 }];
+  assert.deepEqual(await seen(f.store), ['completed', 'Bitcoin sent', txid]);
+});
+test('a payment whose transaction is not known is never taken for a cancelled one', async t => {
+  const f = fixture(t, { cancelled: () => new Set(['d'.repeat(64)]) });
+  await f.store.submitSplice(body());
+  f.store.call = async () => [{ channelId, fundingTxid: 'd'.repeat(64) }];
+  f.store.query = async () => { throw new Error('not found'); };
+  assert.equal((await f.store.activity())[0].status, 'pending');
+});
 test('Bitcoin receive tracking sums only the issued address outputs and validates transaction identity', async t => {
   const tx = new Transaction(); tx.addInput(Buffer.alloc(32, 3), 0);
   tx.addOutput(payments.p2wpkh({ hash: Buffer.alloc(20, 1), network: networks.regtest }).output, 5000);

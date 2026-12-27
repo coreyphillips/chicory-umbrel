@@ -15,6 +15,7 @@ const { probeSocksConnect } = require('./socks-probe');
 const { TorHealth } = require('./tor-health');
 const { EventEmitter } = require('node:events');
 const { subscribeToEvents } = require('./node-events');
+const { HeldSplices } = require('./held-splices');
 const { ChannelEventLog } = require('./channel-events');
 const { DirectFundingFallbackLog } = require('./direct-funding-fallbacks');
 const { ActionLogCursor, PrintedStepReader, DirectFundingSteps, formatStep } = require('./df-steps');
@@ -184,6 +185,7 @@ class WalletManager {
 		// separately from runtime state so it is readable while a wallet is
 		// stopped and survives runtime resets.
 		this.channelLogs = new Map();
+		this.heldSpliceLogs = new Map();
 		// Direct fundings that degraded into an ordinary payment, kept the same
 		// way and for the same reason (see direct-funding-fallbacks.js).
 		this.fallbackLogs = new Map();
@@ -2179,6 +2181,7 @@ class WalletManager {
 						rt.lfbwUnpaired = null;
 					}
 					if (name === 'splice:complete') rt.lfbwSplice = null;
+					void this._noteHeldSplice(id, name, data);
 				}
 				// A direct funding from a payer this wallet has not paired with
 				// arrives as a splice that waits for confirmations; the Overview
@@ -2642,6 +2645,7 @@ class WalletManager {
 		this.registry.remove(id);
 		this.runtime.delete(id);
 		this.channelLogs.delete(id);
+		this.heldSpliceLogs.delete(id);
 		this.fallbackLogs.delete(id);
 	}
 
@@ -5092,6 +5096,29 @@ class WalletManager {
 			);
 		}
 		return this.channelLogs.get(id);
+	}
+
+	/** The wallet's cancelled splices, see held-splices.js. */
+	heldSplices(id) {
+		if (!this.heldSpliceLogs.has(id))
+			this.heldSpliceLogs.set(id, new HeldSplices(this.paths(id).base, { warn: (m) => this._log(id, m) }));
+		return this.heldSpliceLogs.get(id);
+	}
+
+	/**
+	 * A channel that is held on a splice that can no longer confirm, or is held
+	 * no longer. Remembered here because nobody may be watching: from the event
+	 * at once, and from the channel's row for what was taken in on top of it.
+	 */
+	async _noteHeldSplice(id, name, data) {
+		const held = name === 'splice:funding-conflicted';
+		if ((!held && name !== 'splice:funding-conflict-cleared') || !data?.channelId || !data.spliceTxid) return;
+		this._log(id, `channel ${data.channelId} ${held
+			? 'is on hold: a splice it had taken in at zero confirmations can no longer confirm'
+			: 'is no longer on hold: the splice confirmed after all'}`);
+		const splices = this.heldSplices(id);
+		splices.learn([{ channelId: data.channelId, fundingTxid: data.spliceTxid, ...(held ? { fundingConflict: data } : {}) }]);
+		await this._daemonCall(this.registry.get(id), 'GET', '/channels').then((rows) => splices.learn(rows)).catch(() => {});
 	}
 
 	// Durable channel history, oldest first, optionally for one channel.
