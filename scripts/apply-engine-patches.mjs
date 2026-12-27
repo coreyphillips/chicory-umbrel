@@ -48,13 +48,15 @@ export const INVOICE_GUARD = `            if (body.paymentHash !== undefined && 
                 return failure('DUPLICATE_PAYMENT', 'This invoice is paid or still on its way over Lightning.');`;
 // A client can accept the reserve waiver offered for a new home channel.
 // Nodes providing liquidity still choose whether to waive their clients' reserve.
+// A wallet that converts between bitcoin and an asset needs both sides at their
+// reserve for that, so with asset conversion the engine's own setting stays.
 export const ORIGINAL_ZERO_RESERVE = `            zeroReserve: {
                 role: 'primary',
                 advertise: opts.waiveClientReserve === true,
                 waiveClientReserve: opts.waiveClientReserve === true
             },`;
 export const WALLET_ZERO_RESERVE = `            // chicory-host-zero-reserve-v1: a wallet accepts its primary's reserve waiver.
-            zeroReserve: opts.waiveClientReserve === true || opts.jitReceive?.enabled === true
+            zeroReserve: opts.waiveClientReserve === true || opts.jitReceive?.enabled === true || opts.assetConversion === true
                 ? {
                     role: 'primary',
                     advertise: opts.waiveClientReserve === true,

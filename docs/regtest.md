@@ -48,7 +48,9 @@ can recover the signed transaction after a lost reply or failed journal write.
 The host also applies Chicory Desktop's reserve policy. A wallet advertises
 support for a zero reserve and can accept a waiver when its primary opens a
 new private channel for a Lightning receipt. A provider keeps the primary
-role. Existing channels keep the terms negotiated when they opened.
+role. Existing channels keep the terms negotiated when they opened. A wallet
+started with asset conversion keeps the engine's own setting: its channel can
+change between bitcoin and an asset only with both sides at their reserve.
 
 ## Start the test manager
 

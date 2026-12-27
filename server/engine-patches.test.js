@@ -110,6 +110,23 @@ test('an Umbrel wallet accepts its primary reserve waiver and a primary keeps it
   assert.deepEqual({ ...policy({ jitReceive: { enabled: true } }) }, { role: 'primary', advertise: false, waiveClientReserve: false });
 });
 
+test('a wallet with asset conversion keeps the engine reserve setting', async t => {
+  const { dir, patch } = await fixture(t);
+  patch.patchEngine(dir);
+  const node = fs.readFileSync(path.join(dir, 'dist/cli/beignet-node.js'), 'utf8');
+  const start = node.indexOf(patch.WALLET_ZERO_RESERVE);
+  const read = (text, opts) => ({ ...vm.runInNewContext(`({${text}})`, { opts }).zeroReserve });
+  const patched = opts => read(node.slice(start, start + patch.WALLET_ZERO_RESERVE.length), opts);
+  const engine = opts => read(patch.ORIGINAL_ZERO_RESERVE, opts);
+  assert.deepEqual(patched({ assetConversion: true }), { role: 'primary', advertise: false, waiveClientReserve: false });
+  for (const provider of [{}, { jitReceive: { enabled: true } }, { waiveClientReserve: true }, { waiveClientReserve: true, jitReceive: { enabled: true } }]) {
+    assert.deepEqual(patched({ ...provider, assetConversion: true }), engine({ ...provider, assetConversion: true }));
+  }
+  for (const assetConversion of [undefined, false]) {
+    assert.deepEqual(patched({ assetConversion }), { role: 'wallet', advertise: true, waiveClientReserve: false });
+  }
+});
+
 test('an engine patched by the previous release gains only the wallet reserve policy', async t => {
   const { dir, patch, file } = await fixture(t);
   patch.patchEngine(dir);
