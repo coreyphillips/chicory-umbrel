@@ -2,6 +2,7 @@ import { MAX_FEE_RATE, parsePayment } from '@beignet/wallet-core';
 import type {
   Activity,
   FeeRates,
+  FundingHold,
   SendResult,
   SendReview,
   WalletSnapshot,
@@ -10,6 +11,7 @@ import { copy } from '../../design/copy';
 import { chipText } from '../../glyphs/chipText';
 import type { GlyphName } from '../../design/glyphs';
 import type { Held } from '../../stage/heldRequests';
+import { onHoldSats } from '../home/visual';
 import type { AmountTone } from '../keypad/keys';
 import { pubkyOf } from './pubky';
 
@@ -307,29 +309,58 @@ export function arrivalCovers(sats: number, balance: Balance): boolean {
 
 /**
  * How an amount sits against the balance (REDESIGN.md 5, Keypad): honey,
- * with its clock, only while what is arriving would cover it, and radish past
- * what can be sent when waiting would not help.
+ * with its clock, only while what is arriving would cover it, or with the
+ * vessel's own glyph while what a channel on hold keeps (`hold`) would, and
+ * radish past what can be sent when neither does.
  */
-export function amountTone(sats: number, balance?: Balance): AmountTone {
+export function amountTone(
+  sats: number,
+  balance?: Balance,
+  hold?: FundingHold,
+): AmountTone {
   if (!balance || !(sats > 0) || sats <= balance.availableSats) return 'plain';
-  return arrivalCovers(sats, balance) ? 'over-spendable' : 'over-total';
+  if (arrivalCovers(sats, balance)) return 'over-spendable';
+  const onHold = onHoldSats({ balance, fundingHold: hold });
+  return onHold > 0 &&
+    sats <= balance.availableSats + balance.pendingSats + onHold
+    ? heldTone(hold)
+    : 'over-total';
+}
+
+const heldTone = (hold?: FundingHold): AmountTone =>
+  hold?.state === 'checking' ? 'being-checked' : 'on-hold';
+
+/** The look a refusal of the amount puts on it. */
+export function failureTone(failure: Failure): AmountTone {
+  const [glyph] = failure.glyphs;
+  if (glyph === 'onHold') return 'on-hold';
+  if (glyph === 'checking') return 'being-checked';
+  return failure.tone === 'honey' ? 'over-spendable' : 'over-total';
 }
 
 /**
  * What a screen reader hears about an amount held against the balance, for
  * `tone`: that the rest is on its way only while it is, that the wallet holds
  * less only past its total, and otherwise how much can be sent now, which is
- * the limit the amount went past. Null while the amount is fine.
+ * the limit the amount went past, with what a channel on hold keeps back
+ * (`hold`). Null while the amount is fine.
  */
 export function amountWords(
   tone: AmountTone,
   sats: number,
   balance?: Balance,
+  hold?: FundingHold,
 ): string | null {
   if (tone === 'over-spendable') return copy.amount.overSpendable;
-  if (tone !== 'over-total') return null;
+  if (tone === 'plain' || tone === 'under') return null;
   if (!balance || sats > balance.totalSats) return copy.amount.overTotal;
-  return `${copy.home.split(balance.availableSats, balance.pendingSats)}.`;
+  return `${copy.home.split(
+    balance.availableSats,
+    balance.pendingSats,
+    0,
+    onHoldSats({ balance, fundingHold: hold }),
+    hold?.state === 'checking',
+  )}.`;
 }
 
 /**
@@ -516,7 +547,12 @@ export function reviewOpensLive(request: string, network?: string): boolean {
 
 export function sendFailure(
   error: unknown,
-  context: { message: string; amountSats: number | null; balance?: Balance },
+  context: {
+    message: string;
+    amountSats: number | null;
+    balance?: Balance;
+    hold?: FundingHold;
+  },
 ): Failure {
   const code = errorCode(error);
   const failure = (
@@ -542,6 +578,12 @@ export function sendFailure(
   }
   if (AMOUNT_REFUSED.has(code)) return failure('amount', 'radish', ['bang']);
   switch (code) {
+    // The money is the wallet's own, in a channel on hold or being checked:
+    // honey, and the glyph Home shows it with.
+    case 'FUNDS_HELD':
+      return failure('amount', 'honey', [
+        context.hold?.state === 'checking' ? 'checking' : 'onHold',
+      ]);
     case 'PRIMARY_DOWN':
       return failure('control', 'honey', ['unplug']);
     case 'NO_ROUTE':

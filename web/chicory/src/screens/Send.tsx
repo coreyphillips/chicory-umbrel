@@ -65,6 +65,7 @@ import {
   alreadySubmitted,
   amountTone,
   amountWords,
+  failureTone,
   chainStage,
   errorCode,
   feeRange,
@@ -272,6 +273,7 @@ export function SendScreen({
   onBusy,
   initialScanning = false,
   balance,
+  hold,
   activity,
   onScan,
   onDetail,
@@ -315,6 +317,8 @@ export function SendScreen({
   initialScanning?: boolean;
   /** What the amount is measured against. */
   balance?: WalletSnapshot['balance'];
+  /** Why a channel keeps part of the balance from being sent, if one does. */
+  hold?: WalletSnapshot['fundingHold'];
   /** The history, which holds a request whose payment is still open. */
   activity?: Activity[];
   onScan?: (origin: Origin | null) => void;
@@ -1205,6 +1209,7 @@ export function SendScreen({
         message: errorMessage(error),
         amountSats: fixedSats ?? (amount ? Number(amount) : null),
         balance,
+        hold,
       }),
       landing,
     );
@@ -1385,6 +1390,7 @@ export function SendScreen({
             message: errorMessage(e),
             amountSats: fixedSats ?? (amount ? Number(amount) : null),
             balance,
+            hold,
           }),
         ),
       );
@@ -2058,10 +2064,8 @@ export function SendScreen({
     const tone: AmountTone = maxSelected
       ? 'plain'
       : amountFailure
-      ? amountFailure.tone === 'honey'
-        ? 'over-spendable'
-        : 'over-total'
-      : amountTone(Number(shownAmount) || 0, balance);
+      ? failureTone(amountFailure)
+      : amountTone(Number(shownAmount) || 0, balance, hold);
     // What the review waits for, if anything: a request, one that can be
     // paid, and an amount. Until then it is drawn and told as disabled.
     const waiting = looking
@@ -2075,7 +2079,7 @@ export function SendScreen({
         );
     const hint = [
       fixedSats === null ? null : copy.amount.fixed,
-      amountWords(tone, Number(shownAmount) || 0, balance),
+      amountWords(tone, Number(shownAmount) || 0, balance, hold),
       amountFailure?.message,
     ]
       .filter(Boolean)

@@ -111,3 +111,55 @@ test('recovery adapter adopts capsule guardians, runs guardian restore, and quot
     acceptStaleStateRisk: true,
   });
 });
+
+const HELD_CHANNEL = 'cd'.repeat(32);
+const answers = (rows: unknown, close?: () => Response) => {
+  const calls: Array<{ path: string; method: string; body: unknown }> = [];
+  const fakeFetch: typeof globalThis.fetch = async (input, init) => {
+    const path = String(input);
+    calls.push({ path, method: init?.method || 'GET', body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined });
+    if (path.endsWith('/api/channels')) return jsonResponse(rows);
+    if (path.endsWith('/api/fees/estimates')) return jsonResponse({ fast: 12, normal: 5, slow: 2, minimum: 1 });
+    if (path.endsWith('/api/channel/forceclose')) return close ? close() : jsonResponse({ forceClosed: true, commitmentTxid: 'ee'.repeat(32) });
+    return jsonResponse({});
+  };
+  return { calls, client: new UmbrelWalletClient({ walletId: 'w-1', fetch: fakeFetch }) };
+};
+
+test('a force close is estimated from the channel and the rates of the network, and started without waiving a risk', async () => {
+  const channel = { channelId: HELD_CHANNEL, isOpener: true, isAnchor: true, feeratePerKw: 2_500 };
+  const { client, calls } = answers([{ channelId: 'ab'.repeat(32), isOpener: false }, channel]);
+  // The claim of its own output, about 121 vbytes, and as the one who opened
+  // the channel its closing transaction and the two small outputs in it.
+  assert.deepEqual(await client.quoteForceClose(HELD_CHANNEL), {
+    channelId: HELD_CHANNEL, feeSats: 5 * 121 + 2_810 + 660, delayBlocks: null,
+  });
+  assert.deepEqual(calls.map(c => `${c.method} ${c.path}`).sort(), [
+    'GET /wallets/w-1/api/channels', 'GET /wallets/w-1/api/fees/estimates',
+  ]);
+  calls.length = 0;
+  assert.deepEqual(await client.executeForceClose(HELD_CHANNEL), { txid: 'ee'.repeat(32) });
+  assert.deepEqual(calls, [
+    { path: '/wallets/w-1/api/channel/forceclose', method: 'POST', body: { channelId: HELD_CHANNEL } },
+  ]);
+});
+
+test('the one who did not open the channel pays for the claim only, and a delay that the engine tells is used', async () => {
+  const quote = (row: object) => answers([{ channelId: HELD_CHANNEL, ...row }]).client.quoteForceClose(HELD_CHANNEL);
+  assert.equal((await quote({ isOpener: false, isAnchor: true, feeratePerKw: 2_500 })).feeSats, 5 * 121);
+  assert.equal((await quote({ isOpener: true, isAnchor: false, feeratePerKw: 1_000 })).feeSats, 5 * 121 + 724);
+  assert.equal((await quote({ isOpener: false, toSelfDelay: 288 })).delayBlocks, 288);
+  // Who opened it, or at what rate, is not told: no figure is better than a wrong one.
+  assert.equal((await quote({})).feeSats, null);
+  assert.equal((await quote({ isOpener: true, isAnchor: true })).feeSats, null);
+  // The channel is gone meanwhile.
+  assert.deepEqual(await answers([]).client.quoteForceClose(HELD_CHANNEL), { channelId: HELD_CHANNEL, feeSats: null, delayBlocks: null });
+});
+
+test('a force close that the engine refuses is an error, however it says so', async () => {
+  const refused = () => new Response(JSON.stringify({ ok: false, error: { code: 'FORCE_CLOSE_FAILED', message: 'a later commitment was signed after the adoption' } }), { status: 400 });
+  await assert.rejects(() => answers([], refused).client.executeForceClose(HELD_CHANNEL), { code: 'FORCE_CLOSE_FAILED' });
+  await assert.rejects(() => answers([], () => jsonResponse({ forceClosed: false })).client.executeForceClose(HELD_CHANNEL), { code: 'FORCE_CLOSE_FAILED' });
+  const lost = () => { throw new TypeError('fetch failed'); };
+  await assert.rejects(() => answers([], lost).client.executeForceClose(HELD_CHANNEL), { code: 'RESULT_UNCERTAIN' });
+});

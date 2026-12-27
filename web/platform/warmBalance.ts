@@ -2,8 +2,13 @@ import type { WalletRecord, WalletSnapshot } from '@beignet/wallet-core';
 
 const SLOT = 'chicory:tab-view';
 type Wallet = Pick<WalletRecord, 'id' | 'network'>;
-type Sums = Pick<WalletSnapshot['balance'], 'totalSats' | 'availableSats' | 'pendingSats' | 'receivableSats'>;
+type Sums = Pick<WalletSnapshot['balance'], 'totalSats' | 'availableSats' | 'pendingSats' | 'receivableSats' | 'heldSats'>;
 export interface WarmBalance { balance: Sums; updatedAt: number }
+
+/** The sums worth keeping: the four, and what a channel on hold keeps while there is one. */
+export const warmSums = ({ totalSats, availableSats, pendingSats, receivableSats, heldSats }: Sums): Sums => ({
+  totalSats, availableSats, pendingSats, receivableSats, ...(heldSats ? { heldSats } : {}),
+});
 
 /** WebCrypto's random generator also works on a plain HTTP Umbrel LAN origin. */
 function tabHandle(): string | null {
@@ -35,7 +40,8 @@ export async function warmBalanceRequest(wallet: Wallet, view?: WarmBalance): Pr
   if (view || !response.ok) return null;
   const { ok, result } = await response.json();
   if (ok !== true || !Number.isSafeInteger(result?.updatedAt) || result.updatedAt <= 0 ||
-      !['totalSats', 'pendingSats', 'availableSats', 'receivableSats'].every(key =>
+      !['totalSats', 'pendingSats', 'availableSats', 'receivableSats',
+        ...(result.balance?.heldSats === undefined ? [] : ['heldSats'])].every(key =>
         Number.isSafeInteger(result.balance?.[key]) && result.balance[key] >= 0)) return null;
   return result;
 }

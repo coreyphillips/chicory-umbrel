@@ -39,6 +39,12 @@ test('last confirmed sums are tab, wallet and network scoped, bounded, ordered a
   assert.equal((await call(path, { headers: { ...headers, 'x-fixture-login': '' } })).status, 403);
   assert.equal((await call(path, { headers: { ...headers, origin: 'https://other.example' } })).status, 403);
   assert.equal((await write(7001, { ...balance, availableSats: -1 })).status, 400);
+  // What a channel on hold keeps is saved with them, and only while there is some.
+  assert.equal((await write(7002, { ...balance, heldSats: 300 })).status, 200);
+  assert.deepEqual(await read(), { updatedAt: 7002, balance: { ...balance, heldSats: 300 } });
+  for (const heldSats of [-1, 1.5, '300', null]) assert.equal((await write(7003, { ...balance, heldSats })).status, 400);
+  assert.equal((await write(7003, balance)).status, 200);
+  assert.deepEqual(await read(), { updatedAt: 7003, balance });
   one.restoreHold = true;
   assert.equal((await call()).status, 404);
   delete one.restoreHold;

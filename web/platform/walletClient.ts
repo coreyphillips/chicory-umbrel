@@ -12,6 +12,7 @@ import type {
 import type {
   ChannelRecoveryAdapter,
   DetailedRecoveryStatus,
+  ForceCloseQuote,
   GuardianCandidate,
   RecoveryChannelDetail,
   RecoveryMode,
@@ -39,6 +40,9 @@ export interface PendingCreateRecovery {
 // credential or a network destination: the injected transport consumes both.
 const TRANSPORT_ORIGIN = 'http://127.0.0.1';
 const TRANSPORT_MARKER = 'umbrel-session-cookie';
+
+/** The size of the transaction that claims a force closed channel's own output. */
+const CLAIM_VBYTES = 121;
 
 export interface HostWalletClientOptions {
   walletId?: string;
@@ -530,6 +534,51 @@ export class UmbrelWalletClient extends WalletClient implements ChannelRecoveryA
       );
     }
     return { txid: typeof res?.txid === 'string' ? res.txid : undefined };
+  }
+
+  /**
+   * The engine quotes no price for a force close, so this estimates it: the
+   * claim of the wallet's own output at the rate of the network and, for the one
+   * who opened the channel, its closing transaction with the two small outputs
+   * that an anchor channel adds to it. No figure where the engine does not say
+   * who opened it or at what rate.
+   */
+  async quoteForceClose(channelId: string): Promise<ForceCloseQuote> {
+    const api = `/wallets/${encodeURIComponent(this.requireWalletId())}/api`;
+    const [rows, rates] = (await Promise.all([
+      this._request(`${api}/channels`, 'GET', undefined, true),
+      this._request(`${api}/fees/estimates`, 'GET', undefined, true),
+    ])) as [Record<string, any>[], Record<string, any>];
+    const row = Array.isArray(rows) ? rows.find(channel => channel?.channelId === channelId) : undefined;
+    const claim = Math.ceil(Number(rates?.normal) * CLAIM_VBYTES);
+    const closing =
+      row?.isOpener === false
+        ? 0
+        : row?.isOpener === true
+          ? Math.floor((Number(row.feeratePerKw) * (row.isAnchor ? 1_124 : 724)) / 1_000) + (row.isAnchor ? 660 : 0)
+          : NaN;
+    const feeSats = claim + closing;
+    const delay = row?.toSelfDelay;
+    return {
+      channelId,
+      feeSats: claim > 0 && Number.isSafeInteger(feeSats) ? feeSats : null,
+      delayBlocks: Number.isSafeInteger(delay) && delay > 0 ? delay : null,
+    };
+  }
+
+  /**
+   * Starts the way out of a hold. It never waives a risk: the engine closes on
+   * the earlier funding only while that is provably safe, and refuses otherwise.
+   */
+  async executeForceClose(channelId: string): Promise<{ txid?: string }> {
+    const id = this.requireWalletId();
+    const res = (await this._request(`/wallets/${encodeURIComponent(id)}/api/channel/forceclose`, 'POST', {
+      channelId,
+    })) as Record<string, any>;
+    if (res?.forceClosed !== true) {
+      throw new WalletError('The wallet did not close this channel.', 'FORCE_CLOSE_FAILED');
+    }
+    return { txid: typeof res.commitmentTxid === 'string' ? res.commitmentTxid : undefined };
   }
 
   async getStaticChannelBackup(): Promise<{ encoded: string }> {

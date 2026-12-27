@@ -1,6 +1,13 @@
+import type { FundingHold } from '@beignet/wallet-core';
 import { amountIn } from '../../theme';
 import type { Unit } from '../../theme';
 import { sats } from './shared';
+
+/** What was cancelled: a deposit, a payment, or a transfer that is neither for sure. */
+type Cancelled = FundingHold['cancelled']['kind'];
+
+const cancelledSo = (kind: Cancelled) =>
+  `A ${kind} was cancelled before it confirmed, because its coins were spent elsewhere. The channel that had taken it in is on hold`;
 
 /** Home: the balance, the actions under it and the status row. */
 export const home = {
@@ -15,13 +22,23 @@ export const home = {
   hideBalance: 'Hide balance',
   switchUnit: 'Switch unit',
   /**
-   * What the vessel says: nothing about arriving when nothing is, and money
-   * out of reach only when a reserve cannot explain it.
+   * What the vessel says: nothing about arriving when nothing is, money on
+   * hold only while a channel is (or is being checked), and money out of reach
+   * only when a reserve cannot explain it.
    */
-  split: (available: number, arriving: number, unreachable = 0) =>
+  split: (
+    available: number,
+    arriving: number,
+    unreachable = 0,
+    onHold = 0,
+    checking = false,
+  ) =>
     [
       `${sats(available)} ready to send`,
       arriving > 0 ? `${sats(arriving)} arriving` : '',
+      onHold > 0
+        ? `${sats(onHold)} ${checking ? 'being checked' : 'on hold'}`
+        : '',
       unreachable > 0 ? `${sats(unreachable)} out of reach` : '',
     ]
       .filter(Boolean)
@@ -39,6 +56,42 @@ export const home = {
    */
   heldBack:
     'Part of the balance cannot be sent right now. A channel keeps some in reserve, and a channel with another node needs that node online.',
+  /**
+   * A channel that takes no payments because of a transfer it had already
+   * taken in, whose coins were spent elsewhere. `kind` is what was cancelled,
+   * as far as the wallet knows. Nobody is named as having done it, and the
+   * money is promised back only where a close returns it (`close`).
+   */
+  hold: {
+    /** Whispered by the tile, and heard after its figure. */
+    words: {
+      checking: (kind: Cancelled) => `Being checked. A ${kind} may not confirm.`,
+      close: (kind: Cancelled) =>
+        `A ${kind} was cancelled. Close the channel to get this back.`,
+      /** The channel can be closed, and nothing in it is the wallet's. */
+      empty: (kind: Cancelled) =>
+        `A ${kind} was cancelled. Close its channel to end the hold.`,
+      none: (kind: Cancelled) =>
+        `A ${kind} was cancelled. This has to wait for now.`,
+    },
+    /** The whole reason, which the vessel says and the start announces. */
+    why: {
+      checking: (kind: Cancelled) =>
+        `Part of the balance is in a channel that takes no payments while a ${kind} is checked. Its coins may have been spent elsewhere. This settles by itself, usually within the hour.`,
+      close: (kind: Cancelled) =>
+        `${cancelledSo(kind)}. Force close it in Settings, Channel recovery to get the money back.`,
+      empty: (kind: Cancelled) =>
+        `${cancelledSo(kind)}. Force close it in Settings, Channel recovery to end the hold.`,
+      none: (kind: Cancelled) =>
+        `${cancelledSo(kind)}, and the wallet cannot close it safely right now. Settings, Channel recovery says why.`,
+    },
+    /** A deposit that comes meanwhile does not move into the channel. */
+    waits: (checking: boolean) =>
+      `It stays on chain while the channel is ${
+        checking ? 'being checked' : 'on hold'
+      }.`,
+    hint: 'Opens Settings, Channel recovery.',
+  },
   send: 'Send',
   sendHint: 'Paste or scan a payment request.',
   receive: 'Receive',

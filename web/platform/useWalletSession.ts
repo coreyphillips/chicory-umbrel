@@ -10,7 +10,7 @@ import {
   defaultProfile, loadNetworkPreferences, reachablePrimary, saveNetworkPreferences, validateProfile,
 } from '../chicory/src/services/networks.ts';
 import type { NetworkProfile } from '../chicory/src/services/networks.ts';
-import { forgetWarmBalances, warmBalanceRequest, warmSnapshot } from './warmBalance.ts';
+import { forgetWarmBalances, warmBalanceRequest, warmSnapshot, warmSums } from './warmBalance.ts';
 import { BrowserDemoWallet } from './demoWallet.ts';
 import { mergeSnapshot } from '../chicory/src/services/activityMerge.ts';
 
@@ -149,7 +149,7 @@ export function useWalletSession(
   const makeRaw = useCallback((): WalletClientInterface => demoMode.current
     ? deps.current.createDemoClient() : deps.current.createHostClient(), []);
 
-  // Save only four confirmed sums. Activity, invoices and addresses stay out of the cache.
+  // Save only confirmed sums. Activity, invoices and addresses stay out of the cache.
   const land = useCallback((read: WalletSnapshot) => {
     if (read.wallet.id !== selectedId.current || read.wallet.network !== profile.current.network) return;
     hasLive.current = true;
@@ -159,9 +159,8 @@ export function useWalletSession(
     setSnapshot(old => old?.wallet.id === read.wallet.id && old.wallet.network === read.wallet.network
       ? mergeSnapshot(old, read) : read);
     if (!demoMode.current && !read.demo) {
-      const { totalSats, availableSats, pendingSats, receivableSats } = read.balance;
       void deps.current.warmBalance?.(read.wallet, {
-        balance: { totalSats, availableSats, pendingSats, receivableSats }, updatedAt: read.updatedAt,
+        balance: warmSums(read.balance), updatedAt: read.updatedAt,
       }).catch(() => {});
     }
   }, []);
