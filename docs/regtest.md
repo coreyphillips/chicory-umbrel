@@ -249,7 +249,7 @@ also under QEMU.
 
 One data volume went from the published 0.1.13 image, which runs Beignet
 0.46.2, to this image and back to 0.1.13. Its four wallets kept their
-channels, balances, payments and Activity, and two of them paid each other on
+channels, balances, payments and Activity, and one of them paid another on
 each engine.
 
 A second run opened one data folder with 0.46.2, with 0.47.11 and with 0.46.2
@@ -278,7 +278,7 @@ with two payments under way and every transaction confirmed.
 ## Going back to Beignet 0.46.2
 
 Beignet 0.46.2 opens the wallets of 0.47.11 again. It opens them in the states
-below too, without a warning, but there it counts money that cannot be spent,
+below too, without a warning, but there it can count money that cannot be spent,
 and drops a record that a later update does not bring back.
 
 Each deposit into a channel and each address payment out of one gives the
