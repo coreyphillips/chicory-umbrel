@@ -2593,13 +2593,43 @@ class WalletManager {
 		});
 	}
 
-	async deleteWallet(id, { purge = false } = {}) {
+	/**
+	 * A channel is only safe while its wallet runs and watches it, so a wallet
+	 * stays until every channel is over, and as long as its daemon does not say.
+	 * A close is over once the engine calls it resolved and stops watching it: a
+	 * mutual one 100 blocks deep, a forced one once this wallet's money from it
+	 * is claimed for good. Until then nobody else would see it dropped or replaced.
+	 */
+	async _refuseIfChannels(rec) {
+		const channels = await this._daemonCall(rec, 'GET', '/channels').catch(() => null);
+		if (!Array.isArray(channels)) {
+			throw httpError(
+				409,
+				'CHANNELS_UNKNOWN',
+				'This wallet cannot be deleted: its channels cannot be read. Start it, then try again.'
+			);
+		}
+		if (!channels.every((row) => row.state === 'CLOSED' && row.closeStatus?.resolution === 'resolved')) {
+			throw httpError(
+				409,
+				'WALLET_HAS_CHANNELS',
+				'This wallet cannot be deleted until its channels are closed for good. Move its money out first. A mutual close is final 100 blocks after it confirms, a forced one once its money is claimed for good.'
+			);
+		}
+	}
+
+	/**
+	 * Takes a wallet off the list. Its folder stays, with its phrase and its
+	 * channel records, but for its private notes, which are deleted.
+	 */
+	async deleteWallet(id) {
 		const rec = this.registry.get(id);
 		if (!rec) throw httpError(404, 'NOT_FOUND', 'Wallet not found');
 		// Deleting a primary would orphan its lightning-first wallets: no
 		// inbound, no direct funding, no channelize, and a channel whose
 		// counterparty is gone for good.
 		this._refuseIfPrimaryInUse(rec, 'This wallet cannot be deleted');
+		await this._refuseIfChannels(rec);
 		await this.stopWallet(id).catch(() => {});
 		const p = this.paths(id);
 		require('./payment-notes').removePaymentNotes(p.base);
@@ -2607,9 +2637,6 @@ class WalletManager {
 		this.runtime.delete(id);
 		this.channelLogs.delete(id);
 		this.fallbackLogs.delete(id);
-		if (purge) {
-			fs.rmSync(p.base, { recursive: true, force: true });
-		}
 	}
 
 	// ── Backup and restore of identity and settings ──

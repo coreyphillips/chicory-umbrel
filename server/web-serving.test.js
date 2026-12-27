@@ -101,6 +101,11 @@ test('the manager serves the selected browser build and keeps missing API routes
   const missing = await fetch(switchWallet, { ...switchRequest, headers: switchHeaders });
   assert.equal(missing.status, 404);
   assert.equal((await missing.json()).error.code, 'NOT_FOUND');
+  const remove = headers => fetch(origin + '/api/wallets/missing', { method: 'DELETE', headers, body: '{}' });
+  const removeHeaders = { 'Content-Type': 'application/json', 'X-Chicory-Remove-Wallet': '1' };
+  assert.equal((await remove({ 'Content-Type': 'application/json' })).status, 403);
+  assert.equal((await remove({ ...removeHeaders, Origin: 'https://other.invalid' })).status, 403);
+  assert.equal((await remove(removeHeaders)).status, 404);
   const asset = await fetch(origin + '/app.js');
   assert.equal(asset.status, 200);
   assert.match(await asset.text(), /window.chicory/);
