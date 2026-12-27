@@ -25,7 +25,7 @@
   },
   "wallet-core": {
     "repository": "https://github.com/coreyphillips/beignet-wallet-core",
-    "commit": "e7fa65401de49a6eb8e0f9edab92d36478a4a03f",
+    "commit": "301e017f655aa89b2b2c71818b0752af569b5586",
     "destination": "package.json dependency"
   },
   "beignet-umbrel-release": {
