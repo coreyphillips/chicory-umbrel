@@ -25,10 +25,8 @@
   },
   "wallet-core": {
     "repository": "https://github.com/coreyphillips/beignet-wallet-core",
-    "commit": "190854c6d894be911e2bb585d86dbaa816834bf7",
-    "destination": "package.json dependency",
-    "patch": "patches/@beignet+wallet-core+0.1.0.patch",
-    "notes": "Includes the mobile wallet-core fixes and a hosted check of prior Lightning settlement before review and dispatch."
+    "commit": "e7fa65401de49a6eb8e0f9edab92d36478a4a03f",
+    "destination": "package.json dependency"
   },
   "beignet-umbrel-release": {
     "commit": "37b3156491b54957d7bce0fd2e5e4aaf8a4e7f65",
