@@ -177,6 +177,41 @@ docker stop "$app_container"
 docker rm "$app_container"
 ```
 
+### Asset wallets
+
+An asset wallet is a second kind of wallet, whose one channel can hold an
+asset. The manager makes one on regtest only, beside a bitcoin wallet, and the
+app has no page for it yet. It runs with a module whose two packages, `ts-tap`
+and `@ts-tap/beignet`, are not on npm. Put their tarballs into `vendor/` before
+the build, which then starts the packaged engine with the module once and fails
+if it does not run. An image built without them offers no asset wallet.
+
+```sh
+docker build -f docker/Dockerfile -t "$COMPOSE_PROJECT_NAME:assets" .
+docker volume create "$COMPOSE_PROJECT_NAME-assets"
+export REGTEST_MANAGER_CONTAINER=$(docker run -d --init --network "${COMPOSE_PROJECT_NAME}_default" \
+  -p 127.0.0.1::3000 -v "$COMPOSE_PROJECT_NAME-assets:/data" --env DEFAULT_NETWORK=regtest \
+  --env DEFAULT_ELECTRUM_HOST=electrs --env DEFAULT_ELECTRUM_PORT=60401 \
+  --env DEFAULT_ELECTRUM_TLS=false "$COMPOSE_PROJECT_NAME:assets")
+REGTEST_MANAGER_URL="http://$(docker port "$REGTEST_MANAGER_CONTAINER" 3000)" \
+npm run test:regtest:asset-wallet
+docker stop "$REGTEST_MANAGER_CONTAINER"
+docker rm "$REGTEST_MANAGER_CONTAINER"
+docker volume rm "$COMPOSE_PROJECT_NAME-assets"
+```
+
+The engine binds such a wallet to the place, the inode and the birth time of
+its files. It never starts again from a copy, a backup or another folder, so
+the app leaves it out of both backup files, which name it instead, and refuses
+to make one on a disk where files do not keep these. Give `/data` a named
+volume.
+
+The check makes a wallet, reads what the owner's page may read, stops it,
+starts it, restarts the container and removes it. Without the module, or while
+the module does not run, the wallet's channels are not watched. The manager
+says so in `GET /api/asset-wallets` and does not start the wallet without it on
+Beignet 0.47.11.
+
 ### Stop the test services
 
 Wallets remain running for browser verification. In the shell that started
