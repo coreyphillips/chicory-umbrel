@@ -2596,8 +2596,9 @@ class WalletManager {
 	/**
 	 * A channel is only safe while its wallet runs and watches it, so a wallet
 	 * stays until every channel is over, and as long as its daemon does not say.
-	 * A close is over once the engine calls it resolved, 100 blocks deep. Until
-	 * then even a mutual one can be dropped or replaced, and nobody else watches.
+	 * A close is over once the engine calls it resolved and stops watching it: a
+	 * mutual one 100 blocks deep, a forced one once this wallet's money from it
+	 * is claimed for good. Until then nobody else would see it dropped or replaced.
 	 */
 	async _refuseIfChannels(rec) {
 		const channels = await this._daemonCall(rec, 'GET', '/channels').catch(() => null);
@@ -2612,7 +2613,7 @@ class WalletManager {
 			throw httpError(
 				409,
 				'WALLET_HAS_CHANNELS',
-				'This wallet cannot be deleted until its channels are closed for good. Move its money out first. A close is final 100 blocks after it confirms.'
+				'This wallet cannot be deleted until its channels are closed for good. Move its money out first. A mutual close is final 100 blocks after it confirms, a forced one once its money is claimed for good.'
 			);
 		}
 	}
