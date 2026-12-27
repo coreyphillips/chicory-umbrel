@@ -358,3 +358,36 @@ test('ranked primaries and the channel send are probed on the daemon module (cor
 	assert.equal(primariesAvailable(undefined), false);
 	assert.equal(channelSendAvailable(undefined), false);
 });
+
+test('asset wallets need an engine that makes and extends them, and the module with both its packages beside it', () => {
+	const { assetModule, assetWalletsAvailable } = require('./engine');
+	const { root, bin } = fakeInstall('0.47.11');
+	const write = (file, text = '') => {
+		fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+		fs.writeFileSync(path.join(root, file), text);
+	};
+	try {
+		for (const [cli, available] of [['', false], ['--asset-conversion', false], ['BEIGNET_EXTENSIONS', false],
+			['--asset-conversion BEIGNET_EXTENSIONS', true]]) {
+			fs.writeFileSync(bin, cli);
+			assert.equal(assetWalletsAvailable(bin), available, cli);
+		}
+		const parts = ['assets/loader.js', 'node_modules/@ts-tap/beignet/package.json', 'node_modules/ts-tap/package.json'];
+		for (const part of parts) {
+			assert.equal(assetModule(bin), null, `without ${part}`);
+			write(part);
+		}
+		assert.equal(assetModule(bin), path.join(root, 'assets/loader.js'));
+		assert.equal(assetModule(undefined), null);
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+const installedEngine = path.join(__dirname, '../engine/node_modules/beignet/dist/cli/cli.js');
+test('the installed engine is read right', { skip: !fs.existsSync(installedEngine) && !process.env.CI }, () => {
+	const { assetWalletsAvailable, refusesWithoutModule } = require('./engine');
+	assert.equal(assetWalletsAvailable(installedEngine), true);
+	assert.equal(refusesWithoutModule(installedEngine), engineVersion(installedEngine) !== '0.47.11',
+		'every engine after 0.47.11 refuses by itself (coreyphillips/beignet#2403)');
+});

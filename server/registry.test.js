@@ -105,3 +105,26 @@ test('wallets with an Electrum address previously saved in the host field reopen
 	assert.deepEqual(registry.get('w4'), entries[3]);
 	assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), entries);
 });
+
+test('an asset wallet is in the file and in no list of ordinary wallets', () => {
+	const file = tmpFile();
+	const r = new Registry(file);
+	const [ordinary, asset] = [rec('w1'), rec('w2', { assets: true })];
+	r.upsert(ordinary);
+	r.upsertPersisted(asset);
+	const again = new Registry(file);
+	again.load();
+	for (const registry of [r, again]) {
+		assert.deepEqual(registry.list(), [ordinary]);
+		assert.deepEqual(registry.assetList(), [asset]);
+		assert.deepEqual(registry.all(), [ordinary, asset]);
+		assert.deepEqual([registry.get('w1'), registry.get('w2')], [ordinary, undefined]);
+		assert.deepEqual([registry.asset('w1'), registry.asset('w2')], [undefined, asset]);
+	}
+	fs.mkdirSync(file + '.tmp');
+	assert.throws(() => r.removePersisted('w2'));
+	assert.deepEqual(r.asset('w2'), asset, 'it stays until its removal is on the disk');
+	fs.rmdirSync(file + '.tmp');
+	r.removePersisted('w2');
+	assert.deepEqual(JSON.parse(fs.readFileSync(file)), [ordinary]);
+});
