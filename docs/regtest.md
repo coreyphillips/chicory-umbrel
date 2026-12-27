@@ -238,6 +238,62 @@ a 2-sat fee, hash
 Its 10,000-sat payout confirmed at the reviewed 362-sat fee, transaction
 `758eee5a2dff80894db549045096ed3db3c59b30f7329018db29cfb89f8cbbbc`.
 
+## Engine update results on December 27, 2026
+
+The 13 checks passed against Beignet 0.47.11, installed with `npm ci` from the
+lock file in `engine/`, on the host and in a `linux/arm64` image built from
+this repository. That image also passed the browser payment, the paired phones
+with receipt push and Send Max, and the hosted Iroh primary. The engine stage
+built for `linux/amd64` as well, and both of its native modules loaded there,
+also under QEMU.
+
+One data volume went from the published 0.1.13 image, which runs Beignet
+0.46.2, to this image and back to 0.1.13. Its four wallets kept their
+channels, balances, payments and Activity, and two of them paid each other on
+each engine.
+
+A second run opened one data folder with 0.46.2, with 0.47.11 and with 0.46.2
+again. It held eight wallets at the update and thirteen at the way back, five
+of them made on 0.47.11. A second manager beside it stayed on 0.46.2
+throughout. It ran the primary of some of these wallets, a wallet that paid
+and was paid, and a wallet whose primary was in the updated folder. All of
+this was under way at the update, and only the force close had confirmed:
+
+| Under way at the update | On 0.47.11 |
+| --- | --- |
+| Two Lightning payments held by their receivers, one of them through a primary in the updated folder | Each completed once |
+| A deposit just moved into a channel | The channel kept it and went on paying |
+| A deposit still on its way | It confirmed and moved into the channel |
+| A channel just opened by a first receipt | It stayed open and paid an invoice |
+| An address payment | It confirmed, with one row in Activity |
+| A wallet being emptied to an address | Its closing confirmed, the address received the amount that Activity shows, and the wallet showed zero |
+| A force closed channel, with the wallet's own output locked for 144 blocks | The wallet swept the output once, to an address that it watches |
+
+Channels, balances, payments, transactions, invoices and Activity read the
+same before and after each change of engine. Requests made on one engine were
+paid on the other. On each engine the wallets then paid and were paid, took a
+deposit into a channel and paid an address out of one. The way back was made
+with two payments under way and every transaction confirmed.
+
+## Going back to Beignet 0.46.2
+
+Beignet 0.46.2 opens the wallets of 0.47.11 again. It opens them in the states
+below too, without a warning, but there it counts money that cannot be spent,
+and drops a record that a later update does not bring back.
+
+Each deposit into a channel and each address payment out of one gives the
+channel a new funding transaction. With a trusted primary the channel uses it
+before it confirms, and 0.47.11 keeps a record of the earlier funding in case
+the new one never does.
+
+- Wait until every deposit and address payment has confirmed, also those of
+  phones and other wallets whose primary runs on this Umbrel. Both sides of a
+  channel keep the record. The run above waited for six blocks.
+- Do not go back while a row of a wallet's `GET /channels` has
+  `fundingConflict`. That channel is on hold because its new funding can no
+  longer confirm.
+- After a force close of such a channel, wait until the close is resolved.
+
 ## Historical browser evidence from the prototype
 
 The desktop browser also selected a funded regtest wallet and sent a real
