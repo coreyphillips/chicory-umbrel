@@ -62,7 +62,10 @@ test('a wallet is not removed while one of its channels is not over', async () =
 		{ state: 'ERRORED' },
 		{ state: 'FORCE_CLOSED', closeStatus: { closer: 'local', resolution: 'pending' } },
 		{ state: 'CLOSED' },
-		{ state: 'CLOSED', closeStatus: { closer: 'cooperative', resolution: 'pending', broadcast: false } }
+		{ state: 'CLOSED', closeStatus: { closer: 'cooperative', resolution: 'pending', broadcast: false } },
+		// Sent, and then confirmed, but not final: it can still be dropped or replaced.
+		{ state: 'CLOSED', closeStatus: { closer: 'cooperative', resolution: 'pending', broadcast: true, closingTxid: TXID } },
+		{ state: 'CLOSED', closeStatus: { closer: 'cooperative', resolution: 'sweeping', broadcast: true, closingTxid: TXID } }
 	]) {
 		await stays(() => [over, channel], 'WALLET_HAS_CHANNELS');
 	}
@@ -79,7 +82,7 @@ test('a wallet without a live channel leaves the list, and its folder stays', as
 		[],
 		[
 			{ state: 'CLOSED', closeStatus: { closer: 'remote', resolution: 'resolved' } },
-			{ state: 'CLOSED', closeStatus: { closer: 'cooperative', resolution: 'pending', broadcast: true, closingTxid: TXID } }
+			{ state: 'CLOSED', closeStatus: { closer: 'cooperative', resolution: 'resolved', broadcast: true, closingTxid: TXID } }
 		]
 	]) {
 		const { m, p, calls } = box(() => channels);
