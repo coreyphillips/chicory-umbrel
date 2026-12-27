@@ -7,6 +7,9 @@ const { config, SUPPORTED_NETWORKS, ELECTRUM_PRESETS, PUBLIC_ELECTRUM_SERVERS } 
 const { WalletManager } = require('./wallet-manager');
 const { mountRankedPrimaries } = require('./ranked-primaries');
 const { createAccessGuard } = require('./access-control');
+const { AssetWallets } = require('./asset-wallets');
+const { mountAssetFence } = require('./asset-fence');
+const { mountAssetRoutes } = require('./asset-routes');
 const { browserOrigin } = require('./browser-origin');
 const { releaseUpstreamOnClose } = require('./proxy-release');
 const { mountPhoneControl } = require('./phone-control');
@@ -37,6 +40,8 @@ function swaggerAssetsPath() {
 async function main() {
 	const manager = new WalletManager();
 	await manager.init();
+	const assets = new AssetWallets(manager);
+	assets.resume();
 
 	const app = express();
 	app.disable('x-powered-by');
@@ -47,6 +52,7 @@ async function main() {
 	// Mounted first so it covers every route below.
 	const accessGuard = createAccessGuard({ log: (m) => console.log(m) });
 	app.use(accessGuard);
+	mountAssetFence(app, assets);
 	// Public request metadata and durable browser payment identities live on
 	// the host because the stock daemon does not implement the portable routes.
 	const drains = createWalletDrains(manager, { atomicSave });
@@ -181,6 +187,7 @@ async function main() {
 	const api = express.Router();
 	mountPaymentNotes(api, manager, strictGuard);
 	mountWarmBalances(api, manager, strictGuard);
+	mountAssetRoutes(api, assets, ownerGuard);
 
 	// The manager-level faults worth reporting here are its two files on the
 	// data volume: a registry or a settings file that could not be read. See
@@ -500,7 +507,8 @@ async function main() {
 		ownerGuard,
 		browserOrigin('x-chicory-remove-wallet', 'Remove the wallet in Chicory.'),
 		asyncHandler(async (req, res) => {
-			await manager.deleteWallet(req.params.id);
+			if (assets.has(req.params.id)) await assets.remove(req.params.id, req.body || {});
+			else await manager.deleteWallet(req.params.id);
 			res.json({ ok: true, result: { deleted: true } });
 		})
 	);
