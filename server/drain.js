@@ -818,4 +818,4 @@ function drainCoordinator({
 	};
 }
 
-module.exports = { drainCoordinator };
+module.exports = { drainCoordinator, isHistoricalClose };

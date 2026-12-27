@@ -495,8 +495,10 @@ async function main() {
 
 	api.delete(
 		'/wallets/:id',
+		ownerGuard,
+		browserOrigin('x-chicory-remove-wallet', 'Remove the wallet in Chicory.'),
 		asyncHandler(async (req, res) => {
-			await manager.deleteWallet(req.params.id, { purge: req.query.purge === 'true' });
+			await manager.deleteWallet(req.params.id);
 			res.json({ ok: true, result: { deleted: true } });
 		})
 	);

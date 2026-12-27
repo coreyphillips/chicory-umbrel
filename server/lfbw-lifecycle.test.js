@@ -40,6 +40,7 @@ function managerWith(records) {
 	m.torCircuitOk = null;
 	m._restartWallet = async () => {};
 	m.stopWallet = async () => {};
+	m._daemonCall = async () => [];
 	m.paths = () => ({ base: '/nonexistent' });
 	return { m, store };
 }
