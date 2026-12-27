@@ -18,7 +18,7 @@ function fixture(t) {
   const manager = Object.assign(Object.create(WalletManager.prototype), {
     registry: { get: id => records.get(id), list: () => [...records.values()], remove: id => records.delete(id) },
     paths: id => ({ base: path.join(root, 'wallets', id) }),
-    runtime: new Map(), channelLogs: new Map(), fallbackLogs: new Map(),
+    runtime: new Map(), channelLogs: new Map(), heldSpliceLogs: new Map(), fallbackLogs: new Map(),
     async stopWallet() {}, async init() {}, async shutdown() {}, async _daemonCall() { return []; },
   });
   return { root, manager };
