@@ -91,7 +91,7 @@ export const switchWords = {
     count === 1
       ? 'One request of this wallet is not paid yet. Nobody can pay it after the switch.'
       : `${count} requests of this wallet are not paid yet. Nobody can pay them after the switch.`,
-  left: (ms: number) => `This offer lasts ${Math.ceil(ms / 1000)} seconds more.`,
+  left: (ms: number) => `This offer lasts ${ms > 1000 ? `${Math.ceil(ms / 1000)} seconds` : 'one second'} more.`,
   ranOut: 'This offer has run out. Nothing was switched.',
   another: 'Ask for another offer',
   confirm: 'Switch now',
