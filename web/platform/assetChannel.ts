@@ -66,14 +66,14 @@ export const channelWords = {
   part: 'The primary node needs a part of its own in the channel before the channel can hold an asset. This payment is for that, and you do not get it back.',
   stays: 'What stays beside the channel is for later fees, and is still yours. Coins that arrive later stay there too, and the amount they add can be sent back.',
   into: 'Into the channel',
-  openFee: 'Fee of the opening',
+  openFee: 'Fee of the opening now',
   beside: 'Beside the channel',
   toPrimary: 'Then to the primary node',
   waits: {
     NOW: 'The wallet opens a channel now.',
-    BLOCK: `The wallet opens a channel by itself once enough of these coins are confirmed. ${block}`,
+    BLOCK: `The wallet opens a channel by itself once enough of these coins are confirmed. ${block} With all of them:`,
     ARRIVING: ({ blocks = 0 }) =>
-      `Some coins are still on their way. The wallet waits for them, but for no more than ${blocks === 1 ? 'one more block' : blocks + ' more blocks'}. Then it opens a channel with what is confirmed. ${block}`,
+      `Some coins are still on their way. The wallet waits for them, but for no more than ${blocks === 1 ? 'one more block' : blocks + ' more blocks'}. Then it opens a channel with what is confirmed. ${block} With all of them:`,
     AGAIN: 'The channel did not open. The wallet tries again by itself in a few minutes.',
     ENDED: 'The last channel has ended. The wallet opens another one only when you ask for it.',
     FAILED: 'The channel did not open after three tries. The wallet tries again when you ask for it.',
@@ -118,11 +118,13 @@ export const channelWords = {
 export const leavingWords = {
   title: 'Take the money out',
   how: 'The wallet closes the channel and sends everything to one address. You see first what arrives.',
+  rest: 'The wallet waits until the money of the channel has come back, and sends everything to one address. You see first what arrives.',
   see: 'See what arrives',
   cannot: 'The money in this channel cannot be taken out from here now.',
   review: ({ aboutSats, leastSats }: Arrives) =>
     `About ${sats(aboutSats)} arrive at this address. If it would be less than ${sats(leastSats)}, nothing is sent there, and this page asks you again.`,
   held: 'Here now',
+  openFee: 'Fee of the opening',
   steps: {
     wait: 'The wallet waits until the channel can be closed.',
     close: (fee: number) => `The wallet and its primary node close the channel, for a fee of about ${sats(fee)}.`,
@@ -159,7 +161,7 @@ export const leavingWords = {
   instead: ({ aboutSats }: Arrives, least: number) =>
     `About ${sats(aboutSats)} would arrive, and you agreed to ${sats(least)} or more. Nothing is sent before you agree again.`,
   accept: (least: number) => `Go on with ${sats(least)} or more`,
-  least: 'Arrives, at least',
+  least: 'You agreed to at least',
   sent: 'Arrives there',
   fee: 'Fee',
   goesOn: 'This goes on when you close this page, and when Chicory starts again.',
@@ -247,6 +249,8 @@ export function channelFace({ channel, opening, leaving, minSats, keptSats }: Co
   return { ...plain, about: text.what, says: text.before(minSats, keptSats), notes: [text.part] };
 }
 
+const ENDS = new Set<Channel['step']>(['closing', 'closed', 'forced']);
+
 /** What stays true for somebody who does not go on. */
 function stopped(step: Channel['step'] | undefined, waits: string): string {
   const { stops } = leavingWords;
@@ -262,7 +266,7 @@ export function leavingFace({ channel, leaving, sending }: Coins): LeavingFace |
   if (!leaving) {
     if (!step) return null;
     const cannot = step === 'asset' || step === 'trouble';
-    return { ...plain, form: !cannot, says: cannot ? text.cannot : text.how };
+    return { ...plain, form: !cannot, says: cannot ? text.cannot : ENDS.has(step) ? text.rest : text.how };
   }
   const { requestId, address, leastSats } = leaving;
   if (leaving.status === 'review') {
@@ -275,7 +279,7 @@ export function leavingFace({ channel, leaving, sending }: Coins): LeavingFace |
         ...(closeSats ? [steps.close(closeSats)] : step === 'forced' ? [steps.late] : step ? [steps.back] : []),
         steps.send(sendSats),
       ],
-      figures: [[text.held, sats(heldSats)], ...(openSats ? [[channelWords.openFee, sats(openSats)] as Figure] : [])],
+      figures: [[text.held, sats(heldSats)], ...(openSats ? [[text.openFee, sats(openSats)] as Figure] : [])],
       notes: [text.time],
       agree: { label: text.confirm, value: { requestId, leastSats } },
       stop: { says: null, label: text.cancel, requestId },
@@ -292,10 +296,10 @@ export function leavingFace({ channel, leaving, sending }: Coins): LeavingFace |
   return {
     ...plain, address, wrong: waits === 'LESS' || !!force,
     says: now && why ? `${text.less[why]} ${text.instead(now, leastSats)}` : say(text.waits[waits], leaving),
-    figures: [[text.least, sats(leastSats)]],
+    figures: waits === 'NOT_WORTH' ? [] : [[text.least, sats(leastSats)]],
     notes: [
       ...(waits === 'CLOSED' || waits === 'EARLIER' || (waits === 'BLOCKS' && !leaving.blocks) ? [channelWords.slow] : []),
-      text.goesOn,
+      ...(waits === 'LESS' ? [] : [text.goesOn]),
     ],
     agree: now ? { label: text.accept(now.leastSats), value: { requestId, leastSats: now.leastSats } } : null,
     stop: { says: stopped(step, waits), label: text.stop, requestId },

@@ -19,17 +19,17 @@ test('before there is a channel the page says what will happen, and with which a
     wrong: false, figures: [], notes: [text.part], press: null,
   });
   for (const [waits, over, says] of [
-    ['BLOCK', {}, `The wallet opens a channel by itself once enough of these coins are confirmed. ${BLOCK}`],
+    ['BLOCK', {}, `The wallet opens a channel by itself once enough of these coins are confirmed. ${BLOCK} With all of them:`],
     ['ARRIVING', { blocks: 4 }, 'Some coins are still on their way. The wallet waits for them, but for no more than 4 more blocks. ' +
-      `Then it opens a channel with what is confirmed. ${BLOCK}`],
+      `Then it opens a channel with what is confirmed. ${BLOCK} With all of them:`],
     ['ARRIVING', { blocks: 1 }, 'Some coins are still on their way. The wallet waits for them, but for no more than one more block. ' +
-      `Then it opens a channel with what is confirmed. ${BLOCK}`],
+      `Then it opens a channel with what is confirmed. ${BLOCK} With all of them:`],
     ['AGAIN', {}, text.waits.AGAIN],
     ['NOW', {}, text.waits.NOW],
   ] as [Opening['waits'], Partial<Opening>, string][]) {
     assert.deepEqual(channelFace(coins({ opening: opening(waits, { ...plan, ...over }) })), {
       about: text.what, says, wrong: false, press: null, notes: [text.part, text.stays],
-      figures: [['Into the channel', '274,650 sats'], ['Fee of the opening', '350 sats'], ['Beside the channel', '25,000 sats'], ['Then to the primary node', '2,797 sats']],
+      figures: [['Into the channel', '274,650 sats'], ['Fee of the opening now', '350 sats'], ['Beside the channel', '25,000 sats'], ['Then to the primary node', '2,797 sats']],
     }, waits);
   }
   assert.match(text.part, /you do not get it back/);
@@ -78,7 +78,8 @@ test('the money can be taken out of every channel that can be closed', () => {
   for (const step of STEPS) {
     const cannot = step === 'asset' || step === 'trouble';
     const face = leavingFace(beside({ channel: channel(step) }))!;
-    assert.deepEqual([face.form, face.says], cannot ? [false, out.cannot] : [true, out.how], step);
+    const over = step === 'closing' || step === 'closed' || step === 'forced';
+    assert.deepEqual([face.form, face.says], cannot ? [false, out.cannot] : [true, over ? out.rest : out.how], step);
     assert.deepEqual([face.agree, face.stop, face.force], [null, null, null]);
   }
 });
@@ -116,7 +117,8 @@ test('once it is agreed to, the page says what the wallet waits for and what sta
     ['SENDING', null, stay], ['NO_FEE', null, stay], ['EARLIER', null, stay, true], ['NOT_WORTH', null, stay],
   ] as [Extract<Leaving, { status: 'agreed' }>['waits'], Channel['step'] | null, string, boolean?][]) {
     assert.deepEqual(leavingFace(beside({ channel: step && channel(step), leaving: agreed(waits, waits === 'BLOCKS' ? { blocks: 1 } : {}) })), {
-      form: false, says: out.waits[waits], wrong: false, steps: [], figures: [['Arrives, at least', '295,373 sats']],
+      form: false, says: out.waits[waits], wrong: false, steps: [],
+      figures: waits === 'NOT_WORTH' ? [] : [['You agreed to at least', '295,373 sats']],
       notes: [...(slow ? [text.slow] : []), out.goesOn], address: TO, txid: null, agree: null, force: null,
       stop: { says: stops, label: 'Stop here', requestId: 'l1' },
     }, `${waits}, ${step}`);
@@ -142,7 +144,7 @@ test('when less would arrive the page says how much and why, and asks', () => {
     ['FORCED', 'The channel was ended by one side alone. That costs more.'],
   ]) {
     const face = leavingFace(coins({ leaving: agreed('LESS', { why, now }) }))!;
-    assert.deepEqual([face.says, face.wrong], [because + sum, true]);
+    assert.deepEqual([face.says, face.wrong, face.notes], [because + sum, true, []]);
     assert.deepEqual(face.agree, { label: 'Go on with 283,150 sats or more', value: { requestId: 'l1', leastSats: 283150 } });
     assert.equal(face.stop!.says, out.stops.coins);
   }
