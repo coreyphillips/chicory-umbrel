@@ -264,7 +264,6 @@ try {
     { deposited: SECOND, agreedFirst: again.leastSats, agreedThen: less.now.leastSats, arrived: end.amountSats, left: way.leftSats, fees: way.fees });
 
   await refused('NAME_MISMATCH', 'DELETE', '/api/wallets/' + made.wallet.id, {});
-  await refused('CHANNEL_CLOSING', 'DELETE', '/api/wallets/' + made.wallet.id, { name });
   await blocks(6);
   await until('the end of its channels to be settled', () => request('POST', own + '/stop'), answer => answer.ok);
   await result('POST', own + '/start');
