@@ -410,6 +410,7 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     const alone = { force: { aboutSats: 295009, leastSats: 294309 } };
     for (const [name, its] of [
       ['opening', beside({ ...there, freeSats: 0, channel: channel('opening'), leaving: agreed('OPENING') })],
+      ['held', coins({ ...there, leaving: agreed('HELD') })],
       ['blocks', beside({ channel: channel('confirming', { blocks: 0 }), leaving: agreed('BLOCKS', { blocks: 0 }) })],
       ['payment', beside({ channel: channel('open', { payments: 1 }), leaving: agreed('PAYMENT') })],
       ['primary', beside({ channel: channel('waiting'), leaving: agreed('PRIMARY') })],

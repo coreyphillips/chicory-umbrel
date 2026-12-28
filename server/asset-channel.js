@@ -51,10 +51,14 @@ const CLAIM_VBYTES = 160;
 const over = ({ state }) => OVER.has(state);
 const funded = ({ state, fundingTxid }) => !!fundingTxid && state !== 'AWAITING_TX_SIGNATURES';
 const home = ({ end }) => end?.depth > 0;
-const hangs = ({ opening }, { startedAt }) => {
+const active = (sweep) => !!sweep && !['cancelled', 'confirmed'].includes(sweep.status);
+/** Whether an opening has had its time, of which a daemon that was started since only gets `resumesMs`. */
+const hangs = ({ opening }, { startedAt }, resumesMs = RESUMES_MS) => {
 	const at = opening?.at ?? 0;
-	return Date.now() - at > HANGS_MS || (startedAt > at && Date.now() - startedAt > RESUMES_MS);
+	return Date.now() - at > HANGS_MS || (startedAt > at && Date.now() - startedAt > resumesMs);
 };
+/** Whether the last opening came to nothing. The coins that are still frozen then are held for it, and for no sending. */
+const inVain = ({ opening }, { rows, sweep }) => !!opening?.key && rows.length === opening.after && !active(sweep);
 const reserveOf = (sizeSats) => Math.max(Math.ceil(sizeSats / 100), MIN_RESERVE_SATS);
 const closeFee = (rate) => Math.ceil(CLOSE_VBYTES * rate);
 /** An upper bound, for an address of any kind. */
@@ -188,14 +192,15 @@ class AssetChannel {
 		const now = { rec, rt, rows, live, ends, away: !asset.info?.primary?.connected, ...held };
 		const channel = live ? await this._standing(now) : ending(ends);
 
+		const frees = this._frees(now);
 		if (rec.leaving?.agreed) {
 			const { act, ...where } = await this._leaving(now, channel);
 			const { requestId, address, leastSats } = rec.leaving;
-			return { now, act, channel, opening: null, leaving: { status: 'agreed', requestId, address, leastSats, ...where } };
+			return { now, act: frees ?? act, channel, opening: null, leaving: { status: 'agreed', requestId, address, leastSats, ...where } };
 		}
 		this._stuck(asset, ['waiting', 'closing'].includes(channel?.step));
 		const { act, reserve = null, opening = null } = live ? await this._live(now, channel) : await this._opening(now);
-		const answer = { now, act, channel: channel && { ...channel, reserve }, opening, leaving: null };
+		const answer = { now, act: frees ?? act, channel: channel && { ...channel, reserve }, opening, leaving: null };
 		if (!rec.leaving) return answer;
 		// Nothing changes under a review that somebody reads.
 		if (Date.now() - rec.leaving.at > REVIEW_MS) return { ...answer, act: () => this.assets._save(rec, { leaving: null }) };
@@ -281,7 +286,7 @@ class AssetChannel {
 		if (tries >= OPENINGS && !unheard) return waits('FAILED');
 		if (sum(coins) < DEPOSIT.minSats) return {};
 		if (sweep?.status === 'submitted') return waits('SENDING');
-		if (sweep && !['cancelled', 'confirmed'].includes(sweep.status)) {
+		if (active(sweep)) {
 			const read = sweep.status === 'prepared' && Date.now() - sweep.createdAt <= REVIEW_MS;
 			return { ...waits('REVIEW'), act: read ? undefined : () => this.assets.coins._cancel(rec) };
 		}
@@ -345,6 +350,18 @@ class AssetChannel {
 		if (row && !funded(row)) await this._call(rec, 'POST', '/channel/forceclose', { channelId });
 	}
 
+	/**
+	 * A daemon that ends while it talks about an opening forgets that, and not
+	 * the coins that it holds for it. The next one lets them go only when it
+	 * opens another channel.
+	 */
+	_frees(now) {
+		const { rec, rt, coins } = now;
+		const { txid, vout: index } = coins.find(({ frozen }) => frozen) ?? {};
+		if (!txid || !inVain(rec, now) || !hangs(rec, rt, 0)) return undefined;
+		return this._due(rt.asset, 'free' + txid + index, SEND_AGAIN_MS, () => this._call(rec, 'POST', '/utxo/unfreeze', { txid, index }));
+	}
+
 	/** The way out, from wherever the money is. */
 	async _leaving(now, channel) {
 		const { rec, rt, live, ends, sweep } = now;
@@ -365,12 +382,13 @@ class AssetChannel {
 		const done = () => this.assets._save(rec, { leaving: null });
 		if (sweep?.status === 'submitted') return { waits: last ? 'SENT' : 'EARLIER' };
 		if (last && sweep?.status === 'confirmed') return { waits: 'SENT', act: done };
-		if (sweep && !['cancelled', 'confirmed'].includes(sweep.status)) {
+		if (active(sweep)) {
 			const good = last && sweep.status === 'prepared' && sweep.amountSats >= rec.leaving.leastSats && Date.now() - sweep.createdAt <= REVIEW_MS;
 			return { waits: 'SENDING', act: good
 				? this._due(asset, 'submit', CLOSE_AGAIN_MS, () => this.assets.coins._submit(rec))
 				: () => this.assets.coins._cancel(rec) };
 		}
+		if (inVain(rec, now) && now.coins.some(({ frozen }) => frozen)) return { waits: 'HELD' };
 		const sure = now.coins.filter(({ height, frozen }) => height > 0 && !frozen);
 		if (sum(sure) < LEFTOVER_SATS) return { waits: 'NOT_WORTH', act: done };
 		if (!rate) return { waits: 'NO_FEE' };

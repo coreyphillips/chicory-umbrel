@@ -142,16 +142,19 @@ const settled = (what: string, okay: (page: any) => unknown) => until(what, coin
 const blocks = async (count: number) => {
   for (let i = 0; i < count; i++) { mine(); await new Promise(resolve => setTimeout(resolve, 1000)); }
 };
-const feeOf = (txid: string) => Math.round(rpc('getrawtransaction', txid, 2, rpc('getblockhash', heightOf(txid))).fee * 1e8);
-const heightOf = (txid: string) => rpc('getblockcount') - rpc('getrawtransaction', txid, 1).confirmations + 1;
-/** The transaction in a block that spends this one's output to the channel, whose size is known. */
-function spenderOf(txid: string): string {
-  for (let height = heightOf(txid); height <= rpc('getblockcount'); height++) {
-    const { tx } = rpc('getblock', rpc('getblockhash', height), 2);
-    const spender = tx.find(({ vin }: any) => vin.some((input: any) => input.txid === txid));
-    if (spender) return spender.txid;
-  }
-  throw new Error('Nothing spends ' + txid);
+/** What became of a deposit until the wallet's last transaction: every fee on the way, and what was left to others. */
+function between(deposit: string, last: string) {
+  const all = new Map<string, any>();
+  const read = (txid: string) => {
+    if (txid === deposit || all.has(txid)) return;
+    all.set(txid, rpc('getrawtransaction', txid, 2));
+    all.get(txid).vin.forEach((input: any) => read(input.txid));
+  };
+  read(last);
+  const spent = new Set([...all.values()].flatMap(({ vin }) => vin.map((input: any) => input.txid + ':' + input.vout)));
+  const left = [...all.values()].filter(({ txid }) => txid !== last).flatMap(({ txid, vout }) => vout.filter(({ n }: any) => !spent.has(txid + ':' + n)));
+  const sats = (amounts: number[]) => amounts.reduce((sum, amount) => sum + Math.round(amount * 1e8), 0);
+  return { txids: [...all.keys()], fees: [...all.values()].map(({ fee }) => sats([fee])), feeSats: sats([...all.values()].map(({ fee }) => fee)), leftSats: sats(left.map(({ value }) => value)) };
 }
 
 try {
@@ -178,7 +181,6 @@ try {
   const reserveSats = page.channel.theirsSats;
   assert.equal(reserveSats, plan.reserveSats);
   assert.equal(ofPrimary('GET', '/payments?direction=INCOMING').length, 1);
-  assert.equal(spenderOf(deposited), fundingTxid);
   pass('Killed while it opened and while it paid the reserve: one channel, one payment', { channel: page.channel, beside: page.confirmedSats });
 
   // What comes later is not the channel's, and goes back.
@@ -214,14 +216,18 @@ try {
   const arrived = Math.round(rpc('getreceivedbyaddress', to) * 1e8);
   assert.equal(arrived, sent.amountSats);
   assert.ok(arrived >= review.leastSats, 'less arrived than was agreed to');
-  const fees = [fundingTxid, spenderOf(fundingTxid), sent.txid].map(feeOf);
-  assert.equal(arrived + reserveSats + fees[0] + fees[1] + fees[2], DEPOSIT, 'some sats are missing');
+  const { txids, fees, feeSats, leftSats } = between(deposited, sent.txid);
+  assert.deepEqual([txids.length, txids[0], txids.includes(fundingTxid)], [3, sent.txid, true]);
+  // Both sides offer a closing that they pay for themselves. Either can be the one in the block.
+  const closeSats = fees[txids.findIndex(txid => ![sent.txid, fundingTxid].includes(txid))];
+  assert.ok([reserveSats, reserveSats - closeSats].includes(leftSats), `the primary has ${leftSats}`);
+  assert.equal(arrived + leftSats + feeSats, DEPOSIT, 'some sats are missing');
   pass('Killed while it closed and while it sent: everything arrived once, and every sat is accounted for',
-    { deposited: DEPOSIT, arrived, agreedLeast: review.leastSats, expected: review.aboutSats, reserve: reserveSats, fees: { open: fees[0], close: fees[1], send: fees[2] } });
+    { deposited: DEPOSIT, expected: review.aboutSats, agreedLeast: review.leastSats, arrived, toPrimary: leftSats, fees: feeSats });
 
   // Money that comes now stays on the chain, until somebody asks for another channel. This one the primary ends alone.
   const SECOND = 200000;
-  rpc('sendtoaddress', address, SECOND / 1e8);
+  const another = rpc('sendtoaddress', address, SECOND / 1e8);
   mine();
   await settled('a second deposit', ({ confirmedSats }) => confirmedSats === SECOND);
   await blocks(2);
@@ -230,7 +236,7 @@ try {
   await settled('another channel', ({ channel }) => channel?.step === 'confirming');
   await blocks(3);
   const { channel: other } = await settled('its reserve', ({ channel }) => channel?.step === 'open' && !channel.reserve && channel.theirsSats > 0);
-  const { channelId, fundingTxid: second } = await row();
+  const { channelId } = await row();
   const last = rpc('getnewaddress');
   const { leaving: again } = await result('POST', own + '/leaving', { address: last });
   ofPrimary('POST', '/channel/forceclose', { channelId });
@@ -241,11 +247,12 @@ try {
   const { sending: end } = await coins();
   assert.equal(Math.round(rpc('getreceivedbyaddress', last) * 1e8), end.amountSats);
   assert.ok(end.amountSats >= again.leastSats);
-  const ended = spenderOf(second);
-  // Both anchors stay on the chain, where nobody needs them.
-  const anchors = rpc('getrawtransaction', ended, 1).vout.filter(({ value }: any) => Math.round(value * 1e8) === 330).length * 330;
-  assert.equal(end.amountSats + other.theirsSats + anchors + feeOf(second) + feeOf(ended) + feeOf(end.txid), SECOND, 'some sats are missing');
-  pass('Ended by the primary alone while the money was on its way out: it came home and arrived', { deposited: SECOND, arrived: end.amountSats, agreedLeast: again.leastSats });
+  const way = between(another, end.txid);
+  // Two small outputs of the ending stay on the chain, where nobody needs them.
+  assert.equal(way.leftSats, other.theirsSats + 2 * 330);
+  assert.equal(end.amountSats + way.leftSats + way.feeSats, SECOND, 'some sats are missing');
+  pass('Ended by the primary alone while the money was on its way out: it came home and arrived',
+    { deposited: SECOND, agreedLeast: again.leastSats, arrived: end.amountSats, left: way.leftSats, fees: way.fees });
 
   await refused('NAME_MISMATCH', 'DELETE', '/api/wallets/' + made.wallet.id, {});
   await refused('CHANNEL_CLOSING', 'DELETE', '/api/wallets/' + made.wallet.id, { name });

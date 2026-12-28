@@ -196,18 +196,21 @@ function coins({ disk, chain, says: { coins: all = [], network = true, mined = f
 
 // How long our part of a channel that we end alone has to wait. The engine's own number is 144.
 const DELAY = 6;
+// How long the coins of an opening stay held once nobody speaks of it any more.
+const HOLD_MS = 600000;
 // The routes on which the engine takes the name of a call, and does it once for each.
 const NAMED = ['POST /channel/open-v2', 'POST /keysend'];
 
 /**
  * A daemon on `chain`, whose primary is `peer`. In `says`, `primary: true` is
  * a primary that is there. `opens`, `pays`, `closes` and `forces` are what
- * becomes of each step where it does not simply work, `ends` is what the
+ * becomes of each step where it does not simply work (one that `leaks` keeps
+ * the coins of an opening that came to nothing), `ends` is what the
  * primary does by itself, and `sees: false` is a Bitcoin server that is gone.
  */
 function node({ disk, memory, chain, says, peer }) {
 	const { primary = false, converts = true, offers = 1, opens, pays, closes, forces, ends, sweeps = true, sees = true, rate = 2, trouble = false } = says;
-	const now = disk.read('node') ?? { openings: [], payments: [] };
+	const now = disk.read('node') ?? { openings: [], payments: [], frozen: {} };
 	const save = () => disk.write('node', now);
 	const paymentsOf = ({ id }, status) => sum(now.payments.filter((one) => one.channel === id && one.status === status), ({ sats }) => sats);
 	const theirs = (opening) => paymentsOf(opening, 'COMPLETED');
@@ -252,8 +255,17 @@ function node({ disk, memory, chain, says, peer }) {
 	}
 	save();
 
+	// What an opening takes is frozen on the disk, and this daemon knows of it until the opening ends.
 	const pledged = now.openings.filter(({ signed }) => !signed).flatMap(({ inputs }) => inputs);
-	const own = coins({ disk, chain, says, pledged });
+	const holds = (memory.holds ??= new Map());
+	const release = (inputs) => inputs.forEach((input) => {
+		holds.delete(input);
+		delete now.frozen[input];
+	});
+	// The answer that an opening has ended comes a moment before its coins are free.
+	const releasing = (memory.releasing ??= []);
+	while (releasing[0]?.at < Date.now()) release(releasing.shift().inputs);
+	const own = coins({ disk, chain, says, pledged: [...pledged, ...Object.keys(now.frozen)] });
 	const free = () => own['GET /utxos']().filter(({ frozen }) => !frozen);
 	const openFee = (count, feerate) => Math.ceil(((320 * count + 380) * feerate) / 1000);
 	const routes = {
@@ -275,24 +287,35 @@ function node({ disk, memory, chain, says, peer }) {
 		'POST /channel/open-v2'({ pubkey, amountSats: sats, finalTaproot, fundingFeeratePerkw: feerate, commitmentFeeratePerkw }) {
 			if (!primary || pubkey !== peer || opens === 'refused') return refuse('CHANNEL_OPEN_FAILED');
 			if (finalTaproot !== true || !(feerate >= 253) || commitmentFeeratePerkw !== feerate || !(sats > 0)) return refuse('INVALID_PARAMS');
+			// Only here the engine lets go what was held for too long, also by a daemon before this one.
+			for (const [input, at] of Object.entries(now.frozen)) if (!holds.has(input)) holds.set(input, at);
+			release([...holds].filter(([input, at]) => Date.now() - at > HOLD_MS && !pledged.includes(input)).map(([input]) => input));
 			// As the engine picks them: the confirmed ones first, and of these the largest.
 			const inputs = [];
-			for (const coin of free().sort((a, b) => (b.height > 0) - (a.height > 0) || b.valueSats - a.valueSats)) {
+			const there = coins({ disk, chain, says, pledged: [...pledged, ...holds.keys()] })['GET /utxos']().filter(({ frozen }) => !frozen);
+			for (const coin of there.sort((a, b) => (b.height > 0) - (a.height > 0) || b.valueSats - a.valueSats)) {
 				if (sum(inputs, ({ valueSats }) => valueSats) < sats + openFee(inputs.length, feerate)) inputs.push(coin);
 			}
 			const left = sum(inputs, ({ valueSats }) => valueSats) - sats - openFee(inputs.length, feerate);
 			if (left < 0) return refuse('INSUFFICIENT_FUNDS');
 			const id = crypto.randomBytes(32).toString('hex');
-			if (opens === 'talks') memory.talking = { id, sats };
-			else if (opens !== 'fails') {
-				const tx = transaction(inputs, [[locked('channel' + id), sats], [ours('change' + id), left]]);
-				now.openings.push({ id, peer, sats, feerate, hex: tx.toHex(), txid: tx.getId(), inputs: inputs.map(({ txid, vout }) => txid + vout), signed: false });
-				save();
+			const taken = inputs.map(({ txid, vout }) => txid + vout);
+			if (opens !== 'fails') for (const input of taken) {
+				now.frozen[input] = Date.now();
+				holds.set(input, Date.now());
 			}
+			if (opens === 'talks') memory.talking = { id, sats, inputs: taken };
+			else if (opens !== 'fails' && opens !== 'leaks') {
+				const tx = transaction(inputs, [[locked('channel' + id), sats], [ours('change' + id), left]]);
+				now.openings.push({ id, peer, sats, feerate, hex: tx.toHex(), txid: tx.getId(), inputs: taken, signed: false });
+			}
+			save();
 			return { channelId: id, state: 'DUAL_FUNDING_V2' };
 		},
 		'POST /peer/disconnect'() {
+			if (memory.talking) releasing.push({ inputs: memory.talking.inputs, at: Date.now() });
 			memory.talking = null;
+			save();
 			return { disconnected: true };
 		},
 		'POST /keysend'({ pubkey, amountSats: sats, metadata }) {
@@ -301,6 +324,12 @@ function node({ disk, memory, chain, says, peer }) {
 			now.payments.push({ channel: opening.id, sats, metadata, status: pays ?? 'COMPLETED', createdAt: Date.now() });
 			save();
 			return pays === 'FAILED' ? refuse('PAYMENT_FAILED', 502) : pays === 'PENDING' ? 'silence' : { amountSats: sats, status: 'COMPLETED' };
+		},
+		'POST /utxo/unfreeze'({ txid, index }) {
+			if (pledged.includes(txid + index) || !(txid + index in now.frozen)) return refuse('INVALID_PARAMS');
+			delete now.frozen[txid + index];
+			save();
+			return { unfrozen: `${txid}:${index}` };
 		},
 		'GET /payments': ({ metadataKey, metadataValue }) => now.payments.filter(({ metadata }) => metadata[metadataKey] === metadataValue)
 			.map(({ sats, status, metadata, createdAt }) => ({ amountSats: sats, status, direction: 'OUTGOING', metadata, createdAt })),
@@ -316,7 +345,10 @@ function node({ disk, memory, chain, says, peer }) {
 			const opening = find(body);
 			if (!opening || opening.state || forces === 'refused') return refuse('FORCE_CLOSE_FAILED');
 			if (opening.signed) alone(opening);
-			else now.openings.splice(now.openings.indexOf(opening), 1);
+			else {
+				now.openings.splice(now.openings.indexOf(opening), 1);
+				releasing.push({ inputs: opening.inputs, at: Date.now() });
+			}
 			save();
 			return forces ? refuse('FORCE_CLOSE_FAILED') : { forceClosed: true };
 		}

@@ -31,6 +31,7 @@ function onlyOnce(own) {
 /** The owner, who wants the money out as soon as `when` is so, reads the page, and presses what it shows. */
 async function takeOut(own, when, { ms = MINUTE, blocks = 10, force = false, less = false } = {}) {
 	let wants = false;
+	let agreed = false;
 	let least = null;
 	for (let i = 1; i <= 500; i++) {
 		await own.step(ms);
@@ -41,11 +42,12 @@ async function takeOut(own, when, { ms = MINUTE, blocks = 10, force = false, les
 		const { leaving, channel, sending } = page;
 		wants ||= when(page);
 		if (!wants) continue;
+		if (agreed && !leaving) assert.equal(own.chain.paidTo(TO).length, 1, 'what was agreed to is forgotten');
 		if (!leaving && (least !== null || sending?.status === 'confirmed')) return least ?? sending.amountSats;
 		if (!leaving && channel) await own.review();
 		else if (!leaving && sending?.status === 'review') await own.send(sending.requestId);
 		else if (!leaving && !sending) await own.sendBack();
-		else if (leaving?.status === 'review') await own.agree(leaving);
+		else if (leaving?.status === 'review') agreed = !(await own.agree(leaving)).error;
 		else if (leaving) {
 			least = leaving.leastSats;
 			if (force && leaving.force) await own.force(leaving.requestId, leaving.force);
@@ -352,6 +354,36 @@ test('when the channel opens', async (t) => {
 		assert.deepEqual([own.calls(OPEN).length, own.calls('POST /channel/forceclose').length], [1, 0]);
 		await own.step();
 		assert.deepEqual([own.calls(OPEN).length, own.calls('POST /channel/forceclose').length], [2, 1]);
+	});
+
+	await t.test('the coins of a try that came to nothing are free again', async () => {
+		for (const opens of ['talks', 'leaks']) {
+			const own = await funded({ opens });
+			for (let tries = 1; tries <= 3; tries++) {
+				await own.until(() => own.calls(OPEN).length === tries, { steps: 4 });
+				// A daemon that ends in the middle of the talk knows of no opening, and the coins stay held.
+				if (opens === 'talks') own.boot();
+				await own.until(() => own.calls('POST /utxo/unfreeze').length === tries, { steps: 11 });
+			}
+			const { opening, confirmedSats } = await own.page();
+			assert.deepEqual([opening.waits, confirmedSats], ['FAILED', DEPOSIT]);
+			const { amountSats, feeSats } = (await own.sendBack()).sending;
+			assert.equal(amountSats + feeSats, DEPOSIT, opens);
+		}
+	});
+
+	await t.test('what an opening holds is still counted after an earlier sending', async () => {
+		const own = bench({ opens: 'unsigned' });
+		own.chain.deposit(50000);
+		own.chain.mine();
+		await own.step();
+		await own.send((await own.sendBack()).sending.requestId);
+		await own.block();
+		assert.deepEqual([(await own.page()).sending.status, (await own.page()).confirmedSats], ['confirmed', 0]);
+		own.chain.deposit(DEPOSIT);
+		await own.block();
+		const { channel, confirmedSats } = await own.page();
+		assert.deepEqual([channel.step, confirmedSats], ['opening', DEPOSIT]);
 	});
 
 	await t.test('one that is signed at the last moment is not given up', async () => {

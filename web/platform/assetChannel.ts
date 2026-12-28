@@ -44,7 +44,7 @@ export type Leaving = Agreed & { address: string } & ({
 } | {
   status: 'agreed';
   waits: 'OPENING' | 'BLOCKS' | 'PAYMENT' | 'PRIMARY' | 'CLOSING' | 'CLOSED' | 'FORCED' | 'UNKNOWN' | 'NO_FEE' | 'LESS'
-    | 'SENDING' | 'SENT' | 'EARLIER' | 'NOT_WORTH' | 'ASSET' | 'TROUBLE';
+    | 'HELD' | 'SENDING' | 'SENT' | 'EARLIER' | 'NOT_WORTH' | 'ASSET' | 'TROUBLE';
   blocks?: number | null;
   why?: 'FEE' | 'SPENT' | 'FORCED';
   /** What would arrive now, where that is less than was agreed to. */
@@ -146,6 +146,7 @@ export const leavingWords = {
     UNKNOWN: channelWords.unknown,
     NO_FEE: 'The fee cannot be estimated now. The wallet waits until it can.',
     LESS: 'Less would arrive now than you agreed to.',
+    HELD: 'The channel did not open. The wallet takes back the coins that it held for it.',
     SENDING: 'The wallet is sending everything to this address.',
     SENT: 'Sent. It waits for its first confirmation.',
     EARLIER: 'The wallet waits until the transaction it sent before is confirmed. Then it sends the rest.',

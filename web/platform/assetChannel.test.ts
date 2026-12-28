@@ -114,7 +114,7 @@ test('once it is agreed to, the page says what the wallet waits for and what sta
     ['ASSET', 'asset', nothing], ['TROUBLE', 'trouble', nothing],
     ['CLOSING', 'open', closing], ['CLOSING', 'closing', closing], ['NO_FEE', 'closing', closing],
     ['CLOSED', 'closed', stay, true], ['FORCED', 'forced', stay], ['UNKNOWN', 'closed', stay],
-    ['SENDING', null, stay], ['NO_FEE', null, stay], ['EARLIER', null, stay, true], ['NOT_WORTH', null, stay],
+    ['HELD', null, stay], ['SENDING', null, stay], ['NO_FEE', null, stay], ['EARLIER', null, stay, true], ['NOT_WORTH', null, stay],
   ] as [Extract<Leaving, { status: 'agreed' }>['waits'], Channel['step'] | null, string, boolean?][]) {
     assert.deepEqual(leavingFace(beside({ channel: step && channel(step), leaving: agreed(waits, waits === 'BLOCKS' ? { blocks: 1 } : {}) })), {
       form: false, says: out.waits[waits], wrong: false, steps: [],

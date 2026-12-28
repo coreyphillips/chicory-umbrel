@@ -25,6 +25,8 @@ const SYNC_MS = 120000;
 // The engine's words for a sending. One in any other state was never signed, or was taken back.
 const STATUS = { prepared: 'review', submitted: 'waiting', confirmed: 'confirmed' };
 
+const pointOf = ({ txid, vout }) => `${txid}:${vout}`;
+
 class AssetCoins {
 	constructor(assets) {
 		this.assets = assets;
@@ -115,7 +117,7 @@ class AssetCoins {
 		const coins = (await this._ask(rec, 'GET', '/utxos')).filter(({ txid, height, frozen }) => height > 0 && !frozen && txid !== kept);
 		if (!coins.length) throw httpError(409, 'NO_COINS', 'This wallet has no confirmed coins to send.');
 		const requestId = crypto.randomUUID();
-		this.assets._save(rec, { sending: requestId, ...(leaving && { leaving: { ...leaving, sending: requestId } }) });
+		this.assets._save(rec, { sending: requestId, sends: coins.map(pointOf), ...(leaving && { leaving: { ...leaving, sending: requestId } }) });
 		const debitSats = sum(coins);
 		return this._call(rec, 'POST', '/onchain/sweep/prepare', {
 			requestId, address, debitSats, maxFeeSats: debitSats - leastSats, satsPerVbyte,
@@ -220,9 +222,9 @@ class AssetCoins {
 			throw httpError(503, 'NOT_SYNCED', 'What this wallet holds is not known yet.');
 		}
 		const sweep = await this._sweep(rec);
-		// The coins of a sending are frozen, and listed until its transaction is seen.
-		const gone = sweep?.status === 'submitted' || sweep?.status === 'confirmed';
-		const coins = (await this._ask(rec, 'GET', '/utxos')).filter(({ frozen }) => !(gone && frozen));
+		// The coins of a sending are listed until its transaction is seen.
+		const gone = sweep?.status === 'submitted' || sweep?.status === 'confirmed' ? rec.sends ?? [] : [];
+		const coins = (await this._ask(rec, 'GET', '/utxos')).filter((coin) => !gone.includes(pointOf(coin)));
 		return { coins, sweep, tip };
 	}
 
