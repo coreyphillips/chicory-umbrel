@@ -47,6 +47,8 @@ export type Seen = {
   network: string;
   /** Whether it answered the last question. */
   online: boolean;
+  /** Its answer was that it cannot read its list of wallets. */
+  unreadable: boolean;
   overview: Overview | null;
   coins: Coins | null;
   /** Whether `coins` was told by the last read. Older ones stay on the page, and settle nothing. */
@@ -262,13 +264,13 @@ const sameServer = (a?: Server, b?: Server) =>
 const unread = { coins: null, coinsKnown: false, address: null, addressFor: null, offers: null, offersAt: 0 };
 
 export const nothingSeen = (network: string): Seen =>
-  ({ network, online: true, overview: null, other: null, ...unread });
+  ({ network, online: true, unreadable: false, overview: null, other: null, ...unread });
 
 /** What the server says now. Nothing that was read of one wallet is kept for another. */
 export async function look(last: Seen, otherId: string): Promise<Seen> {
   const listed = await readOverview();
-  if (!('result' in listed)) return { ...last, online: false };
-  const next: Seen = { ...last, online: true, overview: listed.result };
+  if (!('result' in listed)) return { ...last, online: false, unreadable: listed.code === 'REGISTRY_UNREADABLE' };
+  const next: Seen = { ...last, online: true, unreadable: false, overview: listed.result };
   if (!next.other) {
     const other = await ask<any>('GET', '/api/wallets/' + encodeURIComponent(otherId));
     if ('result' in other) {
@@ -411,11 +413,12 @@ function sendingFace({ coins }: Seen): WalletFace['sending'] {
 /** What the page shows for what the server said, and never more than that. */
 export function faceOf(seen: Seen): Face {
   const { overview, online, other, network } = seen;
-  if (!overview) return { kind: 'reading', status: online ? words.reading : words.away };
   const wallet = walletOf(seen);
+  const away = seen.unreadable ? problemText('make', 'REGISTRY_UNREADABLE', network) : wallet ? words.awayNow : words.away;
+  if (!overview) return { kind: 'reading', status: online ? words.reading : away };
   if (!wallet) {
-    if (overview.making.includes(network)) return { kind: 'making', status: online ? words.making : words.away };
-    return { kind: 'before', status: online ? '' : words.away, makes: overview.networks.includes(network) };
+    if (overview.making.includes(network)) return { kind: 'making', status: online ? words.making : away };
+    return { kind: 'before', status: online ? '' : away, makes: overview.networks.includes(network) };
   }
   const { id, name, ready, reason, phrasePending, primary, electrum } = wallet;
   // It speaks of the network, and can as well be a wallet that a later version made.
@@ -424,7 +427,7 @@ export function faceOf(seen: Seen): Face {
   return {
     kind: 'wallet',
     wallet: { id, name, network, primary },
-    status: !online ? words.awayNow : ready ? words.running : words.reasons[code] ?? words.notReady,
+    status: !online ? away : ready ? words.running : words.reasons[code] ?? words.notReady,
     wrong: !online || (!ready && code !== 'STARTING'),
     help: code === 'STOPPED' ? 'start'
       : code === 'ELECTRUM_UNREACHABLE' && other && !sameServer(electrum, other.electrum) ? 'server' : null,

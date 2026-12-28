@@ -89,6 +89,7 @@ class AssetWallets {
 	}
 
 	overview() {
+		this._refuseIfUnread();
 		return {
 			networks: this.networks(),
 			making: [...this.making.keys()],
@@ -107,6 +108,11 @@ class AssetWallets {
 		return { id, name, network, electrum, primary, phrasePending, createdAt, wanted, running: answers, ready, reason, module: info };
 	}
 
+	/** A list that could not be read looks empty. */
+	_refuseIfUnread() {
+		if (this.registry.loadError) throw httpError(409, 'REGISTRY_UNREADABLE', 'The list of wallets on this Umbrel could not be read.');
+	}
+
 	/** One wallet a network. Whoever asks while it is being made gets the same one. */
 	make(input) {
 		const { network } = input;
@@ -118,8 +124,7 @@ class AssetWallets {
 
 	async _make(input) {
 		const { network } = input;
-		if (this.registry.loadError)
-			throw httpError(409, 'REGISTRY_UNREADABLE', 'The wallet list on this Umbrel could not be read, so no wallet can be added to it.');
+		this._refuseIfUnread();
 		const there = this.registry.assetList().find((rec) => rec.network === network);
 		if (there) return { wallet: this.state(there.id), made: false };
 		if (!this.networks().includes(network))

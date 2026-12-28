@@ -3,13 +3,13 @@ import { afterEach, beforeEach, test } from 'node:test';
 import React from 'react';
 import { act, create } from 'react-test-renderer';
 import type { ReactTestRenderer } from 'react-test-renderer';
-import { faceOf, problemText, rowShown, words } from './assetWallet.ts';
+import { faceOf, look, problemText, rowShown, words } from './assetWallet.ts';
 import type { ActName, AssetWalletState, Coins, Face, Seen } from './assetWallet.ts';
 import { coins, depositAddress, electrum, failing, Host, node, offer, PHRASE, PRIMARY, sending, TO, wallet } from './assetWallet.fixture.ts';
 import { useAssetWallet, useAssetWalletRow } from './useAssetWallet.ts';
 
 const seen = (one: AssetWalletState | null, over: Partial<Seen> = {}): Seen => ({
-  network: 'regtest', online: true, overview: { networks: ['regtest'], making: [], wallets: one ? [one] : [] },
+  network: 'regtest', online: true, unreadable: false, overview: { networks: ['regtest'], making: [], wallets: one ? [one] : [] },
   coins: coins(), coinsKnown: true, address: 'bcrt1qdeposit', addressFor: 150000, offers: [offer], offersAt: 0, other: { name: 'Spending', electrum, primary: PRIMARY }, ...over,
 });
 
@@ -367,6 +367,17 @@ test('while Chicory is away the last state stays, is said to be old, and settles
   host.away = false;
   await one.settled();
   assert.equal(one.page.problem?.code, 'LOST');
+});
+
+test('a list that the server cannot read is not one without this wallet', async () => {
+  host.next.set('GET list', { code: 'REGISTRY_UNREADABLE' });
+  const before = seen(wallet());
+  const now = await look(before, 'other');
+  assert.deepEqual([now.online, now.overview], [false, before.overview]);
+  const { status, kind } = faceOf(now);
+  assert.deepEqual([kind, status], ['wallet', words.problems.REGISTRY_UNREADABLE]);
+  host.next.set('GET list', 'lost request');
+  assert.equal(faceOf(await look(now, 'other')).status, words.awayNow);
 });
 
 test('the words come for one request of their owner, and stay nowhere on the way', async () => {
