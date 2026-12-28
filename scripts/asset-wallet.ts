@@ -244,7 +244,9 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     await expect(word).toHaveCount(0);
     await sound('words-lost');
     await button(recovery.reveal).press('Enter');
+    await expect(word).toBeVisible();
     await button(recovery.saved).focus();
+    await expect(button(recovery.saved)).toBeFocused();
     await hold(enter, () => expect(heading(words.primary.title)).toBeFocused());
     await expect(heading(recovery.heading)).toBeVisible();
     await expect(other.getByRole('heading', { name: words.primary.title })).toBeVisible();
