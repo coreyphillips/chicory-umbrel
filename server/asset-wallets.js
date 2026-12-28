@@ -13,6 +13,7 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
+const { AssetCoins } = require('./asset-coins');
 const { MAKES_ON, assetPaths, checkDisk, filesDigest, httpError, makeAssetWallet, remember } = require('./asset-maker');
 const { config } = require('./config');
 const { electrumTlsEnv } = require('./electrum-tls');
@@ -59,6 +60,7 @@ class AssetWallets {
 		this.registry = manager.registry;
 		this.making = new Map();
 		this.turns = new Map();
+		this.coins = new AssetCoins(this);
 		this.supported = assetWalletsAvailable();
 		this.refusesAlone = refusesWithoutModule();
 	}
@@ -87,6 +89,7 @@ class AssetWallets {
 	}
 
 	overview() {
+		this._refuseIfUnread();
 		return {
 			networks: this.networks(),
 			making: [...this.making.keys()],
@@ -105,6 +108,11 @@ class AssetWallets {
 		return { id, name, network, electrum, primary, phrasePending, createdAt, wanted, running: answers, ready, reason, module: info };
 	}
 
+	/** A list that could not be read looks empty. */
+	_refuseIfUnread() {
+		if (this.registry.loadError) throw httpError(409, 'REGISTRY_UNREADABLE', 'The list of wallets on this Umbrel could not be read.');
+	}
+
 	/** One wallet a network. Whoever asks while it is being made gets the same one. */
 	make(input) {
 		const { network } = input;
@@ -116,8 +124,7 @@ class AssetWallets {
 
 	async _make(input) {
 		const { network } = input;
-		if (this.registry.loadError)
-			throw httpError(409, 'REGISTRY_UNREADABLE', 'The wallet list on this Umbrel could not be read, so no wallet can be added to it.');
+		this._refuseIfUnread();
 		const there = this.registry.assetList().find((rec) => rec.network === network);
 		if (there) return { wallet: this.state(there.id), made: false };
 		if (!this.networks().includes(network))
@@ -198,6 +205,7 @@ class AssetWallets {
 			if (name !== rec.name) throw httpError(400, 'NAME_MISMATCH', 'Type the name of this wallet to remove it.');
 			if (!FOR_GOOD.has(rt.asset.reason?.code)) {
 				await this._refuseIfChannels(rec, rt, 'removed');
+				await this.coins.refuseIfSending(rec);
 				await this._refuseIfCoins(rec);
 			}
 			remember(rec.network, null);
@@ -209,10 +217,11 @@ class AssetWallets {
 	}
 
 	/** Asks its daemon. Resolves with the answer, also when that is a refusal, and rejects when there is none. */
-	async call(rec, method, route, timeoutMs = 20000) {
+	async call(rec, method, route, timeoutMs = 20000, body = undefined) {
 		const response = await fetch(`http://127.0.0.1:${rec.port}${route}`, {
 			method,
-			headers: { Authorization: `Bearer ${this.manager.token(rec.id)}` },
+			headers: { Authorization: `Bearer ${this.manager.token(rec.id)}`, ...(body && { 'Content-Type': 'application/json' }) },
+			body: body && JSON.stringify(body),
 			signal: AbortSignal.timeout(timeoutMs)
 		});
 		return { status: response.status, ...(await response.json()) };
@@ -247,7 +256,10 @@ class AssetWallets {
 
 	_record(id) {
 		const rec = this.registry.asset(id);
-		if (!rec) throw httpError(404, 'NOT_FOUND', 'Wallet not found');
+		if (!rec) {
+			this._refuseIfUnread();
+			throw httpError(404, 'NOT_FOUND', 'Wallet not found');
+		}
 		return rec;
 	}
 
@@ -502,10 +514,11 @@ class AssetWallets {
 		rt.chainWatch = setTimeout(() => this._ask(rec, rt, proc), known ? WATCH_MS : ASK_MS);
 	}
 
-	/** What a wallet that is ready needs from outside: its primary, and an Electrum server whose blocks arrive. */
+	/** What a wallet that is ready needs from outside: a network that has what it sent, its primary, and an Electrum server whose blocks arrive. */
 	async _keep(rec, rt, proc) {
 		const { manager } = this;
 		const { asset } = rt;
+		await this.coins.keep(rec, rt).catch(() => {});
 		if (rec.primary && !asset.info.primary?.connected) {
 			await manager._connectPrimary(rec, await manager._primaryEndpoint({ mode: 'external', primaryUri: rec.primary })).catch((err) => {
 				if (asset.unreached !== err.message) manager._log(rec.id, `its primary cannot be reached: ${err.message}`);

@@ -18,6 +18,11 @@ function mountAssetRoutes(api, assets, ownerGuard) {
 	router.post('/:id/phrase-saved', answer((id) => assets.phraseSaved(id)));
 	router.post('/:id/start', answer((id) => assets.start(id)));
 	router.post('/:id/stop', answer((id) => assets.stop(id)));
+	router.get('/:id/coins', answer((id) => assets.coins.read(id)));
+	router.post('/:id/deposit-address', answer((id) => assets.coins.depositAddress(id)));
+	router.post('/:id/sending', answer((id, body) => assets.coins.review(id, body.address)));
+	router.post('/:id/sending/confirm', answer((id, body) => assets.coins.send(id, body.requestId)));
+	router.post('/:id/sending/cancel', answer((id, body) => assets.coins.cancel(id, body.requestId)));
 	api.use('/asset-wallets', ownerGuard, browserOrigin('x-chicory-asset-wallet', 'Open your asset wallet in Chicory.'), router);
 }
 

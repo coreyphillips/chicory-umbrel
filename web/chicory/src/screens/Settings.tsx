@@ -18,9 +18,11 @@ import Reanimated, {
 } from 'react-native-reanimated';
 import { validatePrimaryUri, WalletError } from '@beignet/wallet-core';
 import type { Network, WalletSnapshot } from '@beignet/wallet-core';
+import { AssetWallet } from '../../../platform/AssetWalletDialog';
 import { HostedBackups } from '../../../platform/HostedBackups';
 import { HostedSettings } from '../../../platform/HostedSettings';
 import { PairedPhones } from '../../../platform/PairedPhones';
+import { useAssetWalletRow } from '../../../platform/useAssetWallet';
 import { RecoveryPhraseBody } from '../components/RecoveryPhrase';
 import type { PhraseLanding } from '../components/RecoveryPhrase';
 import { announce } from '../design/announce';
@@ -449,7 +451,7 @@ function PrimaryPanel({
 }
 
 function HostedRow({ id, wallet, edge, step }: {
-  id: 'phones' | 'backups' | 'receipts';
+  id: 'phones' | 'assets' | 'backups' | 'receipts';
   wallet: WalletSnapshot['wallet'];
   edge: HubEdge; step: number;
 }) {
@@ -463,6 +465,11 @@ function HostedRow({ id, wallet, edge, step }: {
         {open => <ActionRow edge={edge} step={step} label="Paired phones"
           glyph={<Glyph name="scan" size={size} color={accent} />} onPress={open} />}
       </PairedPhones>;
+    case 'assets':
+      return <AssetWallet walletId={wallet.id} network={wallet.network}>
+        {open => <ActionRow edge={edge} step={step} label="Asset wallet"
+          glyph={<Glyph name="twin" size={size} color={accent} />} onPress={open} />}
+      </AssetWallet>;
     case 'backups':
       return <HostedBackups onRestored={host.onRestored}>
         {open => <ActionRow edge={edge} step={step} label="Wallet backups"
@@ -1216,6 +1223,7 @@ export function SettingsScreen({
   const erasable = !!onErase;
   const host = useContext(HostedSettings);
   const hosted = !!host?.receipts;
+  const assets = useAssetWalletRow(hosted ? snapshot.wallet.network : null);
   const multipleWallets = !!host && host.wallets.length > 1;
   const recoveryAdapter = useMemo(() => recoveryAdapterOf(client), [client]);
   const [recoveryInfo, setRecoveryInfo] = useState<DetailedRecoveryStatus | null>(null);
@@ -1266,10 +1274,11 @@ export function SettingsScreen({
         drain: drainAvailable,
         erase: erasable,
         hosted,
+        assets,
         multipleWallets,
         channelRecovery,
       }),
-    [lead, drainAvailable, erasable, hosted, multipleWallets, channelRecovery],
+    [lead, drainAvailable, erasable, hosted, assets, multipleWallets, channelRecovery],
   );
   const live = answering({ snapshot, connecting, stale });
   const bloom = cardBloom({
@@ -1346,6 +1355,7 @@ export function SettingsScreen({
           </DisclosureRow>
         );
       case 'phones':
+      case 'assets':
       case 'backups':
       case 'receipts':
         return <HostedRow key={item.row + snapshot.wallet.network + snapshot.wallet.id}

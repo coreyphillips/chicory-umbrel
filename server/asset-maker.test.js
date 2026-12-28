@@ -296,6 +296,10 @@ test('what stands in the way is said before anything is written', async (t) => {
 		const before = fs.readdirSync(data).sort();
 		const assets = app();
 		await assert.rejects(assets.make({ ...input, ...change }), refused(code), code);
+		if (code === 'REGISTRY_UNREADABLE') {
+			assert.throws(() => assets.overview(), refused(code), 'a list that was not read is not an empty one');
+			assert.throws(() => assets.recoveryPhrase('x'), refused(code), 'and nobody knows what is not on it');
+		}
 		assert.deepEqual(fs.readdirSync(data).filter((name) => !name.includes('.corrupt-')).sort(), before, code);
 		assert.deepEqual(others(), [], code);
 		fs.writeFileSync(standIn.loader, loader);

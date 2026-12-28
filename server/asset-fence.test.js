@@ -21,11 +21,12 @@ const engine = path.join(__dirname, '../engine/node_modules');
 const installed = (name) => fs.existsSync(path.join(engine, name));
 
 /** What the wallet's daemon is asked by the app itself, whether or not a page is open. */
-const OWN = ['GET /x/assets/info', 'GET /health'];
+const OWN = ['GET /x/assets/info', 'GET /health', 'POST /peer/connect'];
+const PRIMARY = '02' + '11'.repeat(32) + '@127.0.0.1:9735';
 
 async function ready(t, options) {
 	const own = await (await box(t, options)).run();
-	const { body } = await own.make();
+	const { body } = await own.make({ primary: PRIMARY });
 	const { id } = body.result.wallet;
 	await own.reaches(id, 'ready');
 	return Object.assign(own, { id });
@@ -124,7 +125,9 @@ test("its own routes are the owner's page's alone", async (t) => {
 	const before = records();
 	const at = '/api/asset-wallets';
 	const routes = [['GET', at], ['POST', at, { network: 'regtest' }], ['GET', `${at}/${id}`], ['PATCH', `${at}/${id}`, { name: 'x' }],
-		...['recovery-phrase', 'phrase-saved', 'start', 'stop'].map((name) => ['POST', `${at}/${id}/${name}`, {}]),
+		['GET', `${at}/${id}/coins`],
+		...['recovery-phrase', 'phrase-saved', 'start', 'stop', 'deposit-address', 'sending', 'sending/confirm', 'sending/cancel']
+			.map((name) => ['POST', `${at}/${id}/${name}`, {}]),
 		['DELETE', `/api/wallets/${id}`, { name: 'Dollars' }]];
 	const page = { 'x-chicory-asset-wallet': '1', 'x-chicory-remove-wallet': '1' };
 	const lan = Object.values(os.networkInterfaces()).flat().find((address) => address.family === 'IPv4' && !address.internal)?.address;

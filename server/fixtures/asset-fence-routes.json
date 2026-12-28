@@ -88,6 +88,11 @@
 		"GET /wallet/descriptors",
 		"GET /watchtowers",
 		"GET /webhooks",
+		"GET /x/assets/history",
+		"GET /x/assets/receive",
+		"GET /x/assets/send",
+		"GET /x/assets/switch",
+		"GET /x/assets/switch/status",
 		"POST /address/label",
 		"POST /address/new",
 		"POST /address/validate",
@@ -212,6 +217,12 @@
 		"POST /utxo/unfreeze",
 		"POST /wallet/refresh",
 		"POST /watchtower/add",
-		"POST /webhooks/register"
+		"POST /webhooks/register",
+		"POST /x/assets/receive",
+		"POST /x/assets/receive/quote",
+		"POST /x/assets/send",
+		"POST /x/assets/send/quote",
+		"POST /x/assets/switch/quote",
+		"POST /x/assets/switch/start"
 	]
 }
