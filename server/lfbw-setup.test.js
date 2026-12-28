@@ -233,19 +233,27 @@ test('a starting channel the wallet refused is offered again, and one refused fo
 	assert.deepEqual([offers(m), m.channels.length, records.w1.lfbw.initialChannelOpened], [3, 1, true]);
 });
 
-test('a starting channel that shows up after its setup gave up on it is not opened twice', async () => {
-	const { m, records } = harness({
-		// A channel from before is not the one that was offered.
-		wallet: walletRec({ initialChannelSats: 200000 }),
-		primary: primaryRec(),
-		answers: { 'p1 POST /channel/connect-and-open': () => ({ state: 'SENT_OPEN' }) }
+for (const meanwhile of ['nothing happens', 'the manager restarts'])
+	test(`a starting channel that shows up after its setup gave up on it is not opened twice, when ${meanwhile}`, async () => {
+		const { m, records } = harness({
+			// A channel from before is not the one that was offered.
+			wallet: walletRec({ initialChannelSats: 200000 }),
+			primary: primaryRec(),
+			answers: { 'p1 POST /channel/connect-and-open': () => ({ state: 'SENT_OPEN' }) }
+		});
+		m.channels.push(startingChannel(1));
+		assert.equal((await m.setupLfbw('w1')).lfbw.setup, 'failed');
+		if (meanwhile === 'the manager restarts') {
+			// Only what the registry wrote down is left.
+			records.w1 = JSON.parse(JSON.stringify(records.w1));
+			m.runtime.clear();
+			for (const id of ['w1', 'p1']) m.runtimeState(id).proc = { pid: 2 };
+		}
+		m.channels.push(startingChannel(2));
+		assert.equal((await m.setupLfbw('w1')).lfbw.setup, 'ready');
+		assert.deepEqual([offers(m), records.w1.lfbw.initialChannelOpened], [1, true]);
+		assert.ok(!('startingOffer' in records.w1.lfbw), 'the list of the channels before the offer has done its work');
 	});
-	m.channels.push(startingChannel(1));
-	assert.equal((await m.setupLfbw('w1')).lfbw.setup, 'failed');
-	m.channels.push(startingChannel(2));
-	assert.equal((await m.setupLfbw('w1')).lfbw.setup, 'ready');
-	assert.deepEqual([offers(m), records.w1.lfbw.initialChannelOpened], [1, true]);
-});
 
 test('a starting-channel call that throws still counts as opened, so a retry cannot open twice', async () => {
 	const { m, records } = harness({

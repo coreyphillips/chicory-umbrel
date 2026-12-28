@@ -80,8 +80,8 @@ class HeldSplices {
 
 	/**
 	 * Takes in the daemon's channels: a held splice and what was taken in on top
-	 * of it are cancelled, and an open channel that has one without a hold shows
-	 * that it confirmed after all.
+	 * of it are cancelled, and an open channel that took one in without a hold
+	 * shows that it confirmed after all. A splice it still waits for shows nothing.
 	 */
 	learn(rows) {
 		const known = this.txids();
@@ -90,7 +90,7 @@ class HeldSplices {
 			const held = row.fundingConflict?.spliceTxid;
 			const at = fundings.indexOf(held);
 			const cancelled = held ? (at < 0 ? [held] : fundings.slice(at)).filter((txid) => !known.has(txid)) : [];
-			const restored = held || OVER.has(row.state) ? [] : fundings.filter((txid) => known.has(txid));
+			const restored = held || OVER.has(row.state) ? [] : fundings.filter((txid) => txid !== row.pendingSpliceTxid && known.has(txid));
 			if (cancelled.length || restored.length)
 				this.log.append({ timestamp: Date.now(), channelId: row.channelId, ...(held ? { cancelled } : { restored }) });
 		}

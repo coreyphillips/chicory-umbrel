@@ -168,6 +168,15 @@ test('a hold that lifts takes the mark away for good', async (t) => {
 	assert.equal((await get('/direct-funding/received'))[0].cancelled, true);
 });
 
+test('a splice that another channel still waits for is not taken for one that confirmed', async (t) => {
+	// One transaction in two channels: one took it in and is held, the other has yet to.
+	const waiting = row({ channelId: OTHER, fundingTxid: HOME, previousFundingTxids: undefined, pendingSpliceTxid: DEPOSIT });
+	const { get, dir } = await harness(t, { channels: [held(), waiting] });
+	for (let read = 0; read < 3; read++) await get('/channels');
+	assert.equal((await get('/direct-funding/received'))[0].cancelled, true);
+	assert.equal(fs.readFileSync(path.join(dir, 'held-splices.jsonl'), 'utf8').trim().split('\n').length, 1, 'said once');
+});
+
 test('what a wallet cannot answer goes to the daemon as before', async (t) => {
 	const { m, answers, get } = await harness(t);
 	assert.equal(await get('/channels', 'w2'), 'the daemon');

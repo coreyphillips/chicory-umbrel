@@ -502,9 +502,6 @@ class WalletManager {
 				// both narrate the Overview and die with the process.
 				lfbwSplice: null,
 				lfbwUnpaired: null,
-				// The channels a wallet had when its primary offered the starting
-				// one, until that one is among them.
-				startingOffer: null,
 				// Direct-funding steps from both of their sources, kept for the
 				// payment they belong to; where the action log read has got to,
 				// its timer and fast window, and the read in flight.
@@ -3892,7 +3889,6 @@ class WalletManager {
 	 */
 	async _openStartingChannel(rec, primary) {
 		const lf = rec.lfbw;
-		const rt = this.runtimeState(rec.id);
 		const wait = this.startingChannelMs || STARTING_CHANNEL_MS;
 		const within = async (ms, ready) => {
 			const deadline = Date.now() + ms;
@@ -3906,11 +3902,12 @@ class WalletManager {
 			(await this._daemonCall(rec, 'GET', '/channels'))
 				.filter((row) => row.peerPubkey === primary.pubkey && !['CLOSED', 'FORCE_CLOSED', 'ERRORED'].includes(row.state))
 				.map((row) => row.channelId);
-		const arrived = async () => (await channels()).some((channelId) => !rt.startingOffer.includes(channelId));
+		const arrived = async () => (await channels()).some((channelId) => !lf.startingOffer.includes(channelId));
 		if (!(await within(wait.tip, async () => (await this._daemonCall(rec, 'GET', '/info')).blockHeight > 0)))
 			throw new Error('the wallet has not seen a block yet, so it cannot take its starting channel');
-		const late = rt.startingOffer && (await arrived());
-		rt.startingOffer ??= await channels();
+		const late = lf.startingOffer && (await arrived());
+		// On the record, since a channel that comes late can outlive this manager too.
+		lf.startingOffer ??= await channels();
 		// Marked opened before the call resolves: a retry after a timeout
 		// must never open a second starting channel.
 		lf.initialChannelOpened = true;
@@ -3932,7 +3929,7 @@ class WalletManager {
 				throw new Error(`the wallet refused the starting channel from "${primary.rec.name}"`);
 			}
 		}
-		rt.startingOffer = null;
+		delete lf.startingOffer;
 	}
 
 	/**
