@@ -4,7 +4,7 @@ name: Chicory
 tagline: Self-custodial Bitcoin and Lightning wallet
 icon: https://raw.githubusercontent.com/coreyphillips/chicory-umbrel/main/chicory-wallet/icon.png
 category: bitcoin
-version: "0.1.13"
+version: "0.1.14"
 port: 3016
 description: >-
   Send and receive Bitcoin and Lightning payments from a wallet running on
@@ -26,7 +26,10 @@ gallery:
 dependencies: []
 path: ""
 releaseNotes: >-
-  The loading screen now matches the wallet layout on phones and desktops.
-  Full backups stop with an error if any wallet file cannot be included.
-  Restoring through Quorum Guardians now stops unless Chicory can confirm
-  that the wallet has no channels. Also includes security updates.
+  A wallet starts again after the app's container ends unexpectedly.
+  Before, it could stay down until you restarted the app. If the sender
+  of a deposit cancels it, the channel it went into goes on hold, and the
+  app now shows how much is held, why, and what ends it. A wallet that
+  still has a channel can no longer be removed. All wallets move to
+  Beignet 0.47.11. Before going back to 0.1.13, wait until every deposit
+  and address payment has confirmed and no channel is on hold.
