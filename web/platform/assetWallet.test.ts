@@ -1,32 +1,42 @@
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
+import { readFileSync } from 'node:fs';
+import { afterEach, beforeEach, mock, test } from 'node:test';
 import React from 'react';
 import { act, create } from 'react-test-renderer';
 import type { ReactTestRenderer } from 'react-test-renderer';
-import { faceOf, look, nothingSeen, problemText, rowShown, words } from './assetWallet.ts';
-import type { ActName, AssetWalletState, Coins, Face, Seen } from './assetWallet.ts';
-import { coins, depositAddress, electrum, failing, Host, node, offer, PHRASE, PRIMARY, sending, TO, wallet } from './assetWallet.fixture.ts';
+import { faceOf, hasPassed, look, nothingSeen, problemText, rowShown, words } from './assetWallet.ts';
+import type { ActName, AssetWalletState, Coins, Face, Seen, Value } from './assetWallet.ts';
+import {
+  agreed, beside, channel, coins, depositAddress, electrum, failing, Host, node, offer, opening, PHRASE, PRIMARY, review, sending, TO, wallet,
+} from './assetWallet.fixture.ts';
 import { useAssetWallet, useAssetWalletRow } from './useAssetWallet.ts';
 
 const seen = (one: AssetWalletState | null, over: Partial<Seen> = {}): Seen => ({
   network: 'regtest', online: true, unreadable: false, overview: { networks: ['regtest'], making: [], wallets: one ? [one] : [] },
-  coins: coins(), coinsKnown: true, address: 'bcrt1qdeposit', addressFor: 150000, offers: [offer], offersAt: 0, other: { name: 'Spending', electrum, primary: PRIMARY }, ...over,
+  coins: coins(), coinsKnown: true, coinsCode: null, address: 'bcrt1qdeposit', addressFor: 150000, offers: [offer], offersAt: 0, other: { name: 'Spending', electrum, primary: PRIMARY }, ...over,
 });
 
 /** The parts of the page that a face draws. */
 function parts(face: Face) {
   if (face.kind !== 'wallet') return [face.kind];
-  return [face.help, 'phrase ' + face.phrase, face.primary && 'primary', face.deposit && (face.deposit.address ? 'address' : 'no address'),
-    face.sending && 'sending', face.removable && 'removable'].filter(Boolean);
+  return [face.help, 'phrase ' + face.phrase, face.primary && 'primary', face.channel && 'channel',
+    face.deposit && (face.deposit.address ? 'address' : 'no address'), face.leaving && 'take out',
+    face.sending && 'sending', !face.kept && 'removable'].filter(Boolean);
 }
 
 test('every state of the server has one face', () => {
-  const all = ['phrase again', 'primary', 'address', 'sending', 'removable'];
+  const all = ['phrase again', 'primary', 'channel', 'address', 'sending', 'removable'];
   const other = { name: 'Spending', electrum: { ...electrum, port: 50002 }, primary: null };
   for (const [state, status, expected, over] of [
     [wallet(), words.running, all],
     [wallet({ primary: null, module: { primary: null } }), words.running, ['phrase again', 'primary', 'sending', 'removable']],
     [wallet({ phrasePending: true }), words.running, ['phrase first', 'removable']],
+    [wallet(), words.running, ['phrase again', 'primary', 'channel', 'no address', 'take out'], { coins: beside() }],
+    [wallet(), words.running, ['phrase again', 'primary', 'no address', 'take out'], { coins: coins({ leaving: agreed('SENDING') }) }],
+    [wallet(), words.running, ['phrase again', 'primary', 'no address', 'removable'], { coins: null, coinsCode: 'NOT_SYNCED' }],
+    [wallet(), words.reasons.ELECTRUM_UNREACHABLE, ['phrase again', 'primary', 'no address', 'removable'], { coins: null, coinsCode: 'SERVER_AWAY' }],
+    [wallet(), words.reasons.ELECTRUM_UNREACHABLE, ['server', 'phrase again', 'primary', 'no address', 'removable'],
+      { coins: null, coinsCode: 'SERVER_AWAY', other }],
     [failing('STARTING', { phrasePending: true }), words.reasons.STARTING, ['phrase first']],
     [failing('STARTING'), words.reasons.STARTING, ['phrase again']],
     [failing('STOPPED'), words.reasons.STOPPED, ['start', 'phrase again']],
@@ -99,9 +109,35 @@ test('the primary is what the wallet says of it, and never what it is called', (
   assert.deepEqual(primary({}), [words.primary.converts, [offer]]);
   assert.deepEqual(primary({}, { offers: [] }), [words.primary.converts, []]);
   assert.deepEqual(primary({}, { offers: null }), [words.primary.converts, null]);
-  assert.deepEqual(primary({ converts: false }), [words.primary.cannot, null], 'what a node offers that cannot switch is of no use');
+  assert.deepEqual(primary({ converts: false }), ['Connected, but it cannot switch between bitcoin and assets. Choose another node.', null],
+    'what a node offers that cannot switch is of no use');
+  assert.deepEqual(primary({ converts: false }, { coins: beside() }), [words.primary.cannot, null], 'and nobody can choose another one now');
   assert.deepEqual(primary({ connected: false }), [words.primary.away, null]);
   assert.deepEqual(primary({ connected: true, converts: null }), [words.primary.connected, null]);
+});
+
+test('beside a channel there is no address, and only what it does not need is sent back', () => {
+  const face = (over: Partial<Coins>) => {
+    const { deposit, sending, primary, kept } = faceOf(seen(wallet(), { coins: beside(over) })) as Extract<Face, { kind: 'wallet' }>;
+    return { deposit, sending, free: primary!.free, kept };
+  };
+  assert.deepEqual(face({}), {
+    deposit: { title: 'Coins on the chain', says: null, address: null, seeks: false, confirmed: '25,000 sats', arriving: null, note: words.deposit.enough },
+    sending: null, free: false, kept: words.remove.channel,
+  });
+  assert.equal(face({ arrivingSats: 70000 }).deposit!.arriving, '70,000 sats');
+  const later = { confirmedSats: 95000, freeSats: 70000 };
+  assert.deepEqual(face(later).sending, { form: true, how: words.sending.beside, says: words.sending.beside, last: null });
+  assert.equal(face({ ...later, sending: sending('confirmed') }).sending!.how, words.sending.beside);
+  assert.equal(face({ ...later, leaving: review() }).sending, null);
+  for (const step of ['opening', 'closed', 'forced', 'asset'] as const) {
+    const { sending: none, deposit } = face({ ...later, channel: channel(step) });
+    assert.deepEqual([none, deposit!.note], [null, null], step);
+  }
+  const { deposit, free, kept, sending: last } = face({ channel: null, leaving: agreed('SENT'), sending: sending('sent') });
+  assert.deepEqual([deposit!.title, free, kept, last], ['Coins on the chain', true, words.remove.channel, null]);
+  assert.equal(faceOf(seen(wallet(), { address: null, addressFor: null })).kind === 'wallet'
+    && (faceOf(seen(wallet(), { address: null })) as any).deposit.seeks, true);
 });
 
 test('a sending is shown as the server knows it, and the form only when another one can start', () => {
@@ -124,10 +160,16 @@ test('every refusal of the server has a sentence, and none of them is written fo
     make: 'ASSETS_UNAVAILABLE ORDINARY_WALLET_FIRST REGISTRY_UNREADABLE NO_ELECTRUM BAD_ELECTRUM ELECTRUM_UNREACHABLE ' +
       'ELECTRUM_WRONG_CHAIN NO_PORT DISK_UNSUPPORTED MAKING_BUSY MAKING_FAILED',
     saved: 'NOT_FOUND', start: 'NOT_FOUND', server: 'ELECTRUM_UNREACHABLE ELECTRUM_WRONG_CHAIN BAD_ELECTRUM NOT_FOUND',
-    primary: 'BAD_PRIMARY IROH_UNSUPPORTED PORCH_UNSUPPORTED CHANNELS_UNKNOWN WALLET_HAS_CHANNELS NOT_FOUND',
-    review: 'BAD_ADDRESS NO_COINS NO_FEE SEND_REFUSED ALREADY_SENDING CHANNELS_UNKNOWN WALLET_HAS_CHANNELS NOT_READY NOT_SYNCED',
-    send: 'REVIEW_OLD REVIEW_GONE SEND_REFUSED NOT_READY NOT_SYNCED', cancel: 'REVIEW_GONE ALREADY_SENDING NOT_READY NOT_SYNCED',
-    remove: 'NAME_MISMATCH CHANNELS_UNKNOWN WALLET_HAS_CHANNELS COINS_UNKNOWN WALLET_HAS_COINS STILL_SENDING NOT_FOUND',
+    primary: 'BAD_PRIMARY IROH_UNSUPPORTED PORCH_UNSUPPORTED CHANNELS_UNKNOWN WALLET_HAS_CHANNELS CHANNEL_CLOSING PAYMENT_LATE NOT_FOUND',
+    review: 'BAD_ADDRESS NO_COINS NO_FEE SEND_REFUSED ALREADY_SENDING ALREADY_LEAVING CHANNELS_UNKNOWN CHANNEL_OPENING CHANNEL_CLOSING ' +
+      'WALLET_HAS_CHANNELS NOT_READY NOT_SYNCED SERVER_AWAY',
+    send: 'REVIEW_OLD REVIEW_GONE SEND_REFUSED NOT_READY NOT_SYNCED SERVER_AWAY',
+    cancel: 'REVIEW_GONE ALREADY_SENDING NOT_READY NOT_SYNCED SERVER_AWAY',
+    channel: 'NOT_READY SERVER_AWAY',
+    leave: 'BAD_ADDRESS ALREADY_LEAVING NO_CHANNEL CHANNEL_ASSET CHANNEL_TROUBLE CHANNELS_UNKNOWN NO_FEE NOT_WORTH NOT_READY NOT_SYNCED SERVER_AWAY',
+    agree: 'REVIEW_OLD REVIEW_GONE ALREADY_SENDING NOT_READY', stay: 'REVIEW_GONE ALREADY_SENDING NOT_READY',
+    force: 'REVIEW_GONE FORCE_NOT_NOW FEE_CHANGED FORCE_REFUSED NOT_READY NOT_SYNCED SERVER_AWAY',
+    remove: 'NAME_MISMATCH CHANNELS_UNKNOWN WALLET_HAS_CHANNELS CHANNEL_CLOSING PAYMENT_LATE COINS_UNKNOWN WALLET_HAS_COINS STILL_SENDING NOT_FOUND',
   };
   const texts: string[] = [];
   for (const [name, list] of Object.entries(codes)) {
@@ -139,11 +181,20 @@ test('every refusal of the server has a sentence, and none of them is written fo
     texts.push(problemText(name as ActName, 'LOST', 'regtest'), words.unknown(name as ActName));
   }
   assert.equal(problemText('make', 'SOMETHING_NEW', 'regtest'), words.problems.OTHER);
+  // What this page never asks for.
+  const unasked = 'BAD_AMOUNT WORDS_FIRST PRIMARY_FIRST NO_ANSWER'.split(' ');
+  for (const file of ['asset-channel', 'asset-coins']) {
+    const source = readFileSync(new URL(`../../server/${file}.js`, import.meta.url), 'utf8');
+    const named = [...source.matchAll(/httpError\(\d+, '([A-Z_]+)',/g)].map(([, code]) => code);
+    assert.ok(named.length > 10, file);
+    for (const code of named) assert.ok(unasked.includes(code) || Object.values(codes).some(list => list.split(' ').includes(code)), code);
+  }
   assert.notEqual(problemText('send', 'SEND_REFUSED', 'regtest'), problemText('review', 'SEND_REFUSED', 'regtest'));
   // The server says these also of a wallet that runs, and does not answer or runs without its module.
   for (const text of [words.remove.notNow, problemText('review', 'NOT_READY', 'regtest'), problemText('primary', 'CHANNELS_UNKNOWN', 'regtest')])
     assert.doesNotMatch(text, /not run/);
   assert.notEqual(problemText('primary', 'WALLET_HAS_CHANNELS', 'regtest'), problemText('remove', 'WALLET_HAS_CHANNELS', 'regtest'));
+  assert.notEqual(problemText('review', 'CHANNEL_CLOSING', 'regtest'), problemText('remove', 'CHANNEL_CLOSING', 'regtest'));
   const collect = (value: unknown): string[] => typeof value === 'string' ? [value]
     : typeof value === 'object' && value ? Object.values(value).flatMap(collect) : [];
   texts.push(...collect(words));
@@ -189,7 +240,7 @@ async function open(every = 5) {
     parts: () => parts(page.face),
     last: () => page.face.kind === 'wallet' ? page.face.sending?.last?.status : undefined,
     address: () => page.face.kind === 'wallet' ? page.face.deposit?.address : undefined,
-    press: async (name: ActName, value?: string) => { await act(async () => { void page.run(name, value); }); },
+    press: async (name: ActName, value?: Value) => { await act(async () => { void page.run(name, value); }); },
     settled: () => until(() => !page.pending, 'the page to settle'),
     close: async () => { await act(async () => root.unmount()); roots.delete(root); },
   };
@@ -286,6 +337,42 @@ test('"Do not send" gives the coins back, and the two other presses ask for what
   assert.deepEqual(host.bodies.findLast(({ route }: any) => route === 'PATCH state'), { route: 'PATCH state', body: { electrum } });
 });
 
+const force = { aboutSats: 295009, leastSats: 294309 };
+/** Each press about the channel: where it can be made, what it asks for, and how the page sees that it was done. */
+const presses: [ActName, Value, Coins, string, object, (coins: Coins) => unknown][] = [
+  ['channel', '', coins({ opening: opening('ENDED') }), 'POST channel', {}, ({ opening }) => opening?.waits === 'NOW'],
+  ['leave', TO, beside(), 'POST leaving', { address: TO }, ({ leaving }) => leaving?.status === 'review'],
+  ['agree', { requestId: 'l1', leastSats: 295373 }, beside({ leaving: review() }), 'POST leaving/confirm', { requestId: 'l1', leastSats: 295373 },
+    ({ leaving }) => leaving?.status === 'agreed'],
+  ['agree', { requestId: 'l1', leastSats: 280000 }, beside({ leaving: agreed('LESS', { why: 'FEE', now: { aboutSats: 290000, leastSats: 280000 } }) }),
+    'POST leaving/confirm', { requestId: 'l1', leastSats: 280000 }, ({ leaving }) => leaving?.leastSats === 280000],
+  ['stay', 'l1', beside({ leaving: agreed('BLOCKS', { blocks: 1 }) }), 'POST leaving/cancel', { requestId: 'l1' }, ({ leaving }) => !leaving],
+  ['force', { requestId: 'l1', leastSats: 294309 }, beside({ channel: channel('waiting'), leaving: agreed('PRIMARY', { force }) }),
+    'POST leaving/force', { requestId: 'l1', leastSats: 294309 }, ({ channel }) => channel?.step === 'forced'],
+];
+for (const [name, value, before, route, body, done] of presses) {
+  test(`"${name}" asks for what it says, and only a read tells what became of it`, async () => {
+    for (const lost of [undefined, 'lost request', 'lost answer'] as const) {
+      host = new Host();
+      globalThis.fetch = host.fetch as typeof fetch;
+      host.overview.wallets = [wallet()];
+      host.coins = before;
+      const one = await open();
+      await until(() => one.page.face.kind === 'wallet' && one.page.face.deposit?.confirmed, 'the coins');
+      if (lost) host.next.set(route, lost);
+      await one.press(name, value);
+      await one.settled();
+      assert.deepEqual(host.bodies.filter((asked: any) => asked.route === route), [{ route, body }]);
+      const arrived = lost !== 'lost request';
+      assert.equal(!!done(host.coins as Coins), arrived);
+      assert.equal(one.page.problem?.code, arrived ? undefined : 'LOST', lost);
+      if (!arrived) { await one.press(name, value); await one.settled(); }
+      assert.equal(one.page.problem, null);
+      await one.close();
+    }
+  });
+}
+
 test('an answer that was asked for before the last act counts no more', async () => {
   ready();
   host.coins = coins({ sending: sending('review') });
@@ -354,6 +441,61 @@ test('a refusal says why, and what is there stays there', async () => {
   assert.deepEqual(host.bodies.findLast(({ route }: any) => route.startsWith('DELETE')), { route: 'DELETE /api/wallets/w1', body: { name: 'Asset wallet' } });
 });
 
+test('a refusal goes away when its cause does, and can be read first', async () => {
+  const at = (over: Partial<Coins>) => seen(wallet(), { coins: coins(over) });
+  const unknown = seen(wallet(), { coins: null, coinsKnown: false });
+  for (const [act, code, stands, passed] of [
+    ['remove', 'WALLET_HAS_CHANNELS', at({ channel: channel('open') }), at({})],
+    ['primary', 'WALLET_HAS_CHANNELS', at({ channel: channel('closing') }), at({})],
+    ['remove', 'WALLET_HAS_COINS', at({ confirmedSats: 0, arrivingSats: 1 }), at({ confirmedSats: 0 })],
+    ['remove', 'STILL_SENDING', at({ sending: sending('waiting') }), at({ sending: sending('confirmed') })],
+    ['review', 'ALREADY_SENDING', at({ sending: sending('sent') }), at({})],
+    ['review', 'ALREADY_LEAVING', at({ leaving: agreed('CLOSED') }), at({})],
+    ['review', 'CHANNEL_OPENING', at({ channel: channel('opening') }), at({ channel: channel('confirming') })],
+    ['review', 'CHANNEL_CLOSING', at({ channel: channel('closed') }), at({})],
+    ['review', 'NO_COINS', at({ freeSats: 0 }), at({})],
+    ['leave', 'NO_CHANNEL', at({}), at({ channel: channel('open') })],
+    ...['NOT_SYNCED', 'SERVER_AWAY', 'CHANNELS_UNKNOWN', 'COINS_UNKNOWN'].map(name => ['leave', name, unknown, at({})]),
+    ['leave', 'NOT_READY', seen(failing('STARTING')), at({})],
+    ['leave', 'REGISTRY_UNREADABLE', seen(wallet(), { unreadable: true }), at({})],
+  ] as [ActName, string, Seen, Seen][])
+    assert.deepEqual([stands, passed].map(now => hasPassed({ act, code }, now)), [false, true], `${act}: ${code}`);
+  // Nothing that the page reads shows whether these have passed.
+  for (const [act, code] of [['leave', 'BAD_ADDRESS'], ['remove', 'CHANNEL_CLOSING'], ['review', 'WALLET_HAS_CHANNELS'], ['agree', 'REVIEW_OLD']] as [ActName, string][])
+    assert.equal(hasPassed({ act, code }, at({})), false, code);
+
+  ready();
+  const one = await open(20);
+  await until(() => one.address(), 'the address');
+  host.next.set('POST sending', { code: 'NOT_SYNCED' });
+  await one.press('review', TO);
+  await one.settled();
+  await wait(60);
+  assert.equal(one.page.problem?.code, 'NOT_SYNCED', 'long enough to be read');
+  await until(() => !one.page.problem, 'the old refusal to go');
+});
+
+test('a primary is asked what it offers once a minute, also when it does not answer', async () => {
+  mock.timers.enable({ apis: ['Date'], now: 1e12 });
+  try {
+    const route = 'GET /wallets/w1/api/x/assets/assets';
+    host.overview.wallets = [wallet()];
+    host.next.set(route, 'lost answer');
+    let now = nothingSeen('regtest');
+    const read = async () => { now = await look(now, 'other'); };
+    await read();
+    await read();
+    assert.deepEqual([host.of(route).length, now.offers], [1, null]);
+    mock.timers.tick(60000);
+    await read();
+    await read();
+    assert.deepEqual([host.of(route).length, now.offers], [2, [offer]]);
+    host.overview.wallets = [wallet({ primary: 'another', module: { primary: { ...node, connected: false } } })];
+    await read();
+    assert.equal(now.offers, null, 'what the last one offered is not what this one does');
+  } finally { mock.timers.reset(); }
+});
+
 test('the address is asked for once, again after coins came, and belongs to the wallet that is there', async () => {
   host.overview.wallets = [wallet({ phrasePending: true })];
   const one = await open();
@@ -366,6 +508,13 @@ test('the address is asked for once, again after coins came, and belongs to the 
   assert.equal(host.of('POST deposit-address').length, 1);
   host.coins = coins({ confirmedSats: 0, arrivingSats: 100000 });
   await until(() => one.address() === depositAddress(1), 'the next address');
+  const asked = host.of('POST deposit-address').length;
+  host.coins = beside();
+  await until(() => one.parts().includes('take out'), 'the channel');
+  host.coins = beside({ confirmedSats: 40000 });
+  await wait(30);
+  assert.equal(host.of('POST deposit-address').length, asked, 'and not beside a channel');
+  host.coins = coins({ confirmedSats: 0, arrivingSats: 100000 });
   host.overview.wallets = [wallet({ id: 'w2', phrasePending: true })];
   await until(() => one.parts()[0] === 'phrase first', 'the other wallet');
   assert.equal(one.address(), undefined);
@@ -441,8 +590,14 @@ test('the row asks once, tries again when nobody answers, and does not ask where
   await act(async () => row.update(React.createElement(Row, { network: 'mainnet' })));
   await wait(20);
   assert.equal(shown, false);
+  host.next.set('GET list', { code: 'REGISTRY_UNREADABLE' });
+  await act(async () => row.update(React.createElement(Row, { network: 'regtest' })));
+  await until(() => shown, 'the row once the list can be read');
+  await act(async () => row.update(React.createElement(Row, { network: 'mainnet' })));
+  await wait(20);
+  host.asked = [];
   host.next.set('GET list', { code: 'NOT_FOUND' });
   await act(async () => row.update(React.createElement(Row, { network: 'regtest' })));
   await wait(20);
-  assert.deepEqual([shown, host.of('GET list').length], [false, 4], 'an app that has no such wallets is asked once');
+  assert.deepEqual([shown, host.of('GET list').length], [false, 1], 'an app that has no such wallets is asked once');
 });
