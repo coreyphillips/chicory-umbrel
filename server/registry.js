@@ -70,12 +70,32 @@ class Registry {
 		fs.renameSync(tmp, this.file);
 	}
 
+	/**
+	 * The ordinary wallets. An asset wallet (asset-wallets.js) is in the same
+	 * file and never among them: whatever asks here for a wallet to run, move,
+	 * pair or show would treat it as a bitcoin wallet.
+	 */
 	list() {
-		return [...this.records.values()];
+		return this.all().filter((rec) => rec.assets !== true);
 	}
 
 	get(id) {
-		return this.records.get(id);
+		const rec = this.records.get(id);
+		return rec?.assets === true ? undefined : rec;
+	}
+
+	assetList() {
+		return this.all().filter((rec) => rec.assets === true);
+	}
+
+	asset(id) {
+		const rec = this.records.get(id);
+		return rec?.assets === true ? rec : undefined;
+	}
+
+	/** Both kinds: what no two wallets here may share is looked for among all of them. */
+	all() {
+		return [...this.records.values()];
 	}
 
 	upsert(rec) {
@@ -98,6 +118,14 @@ class Registry {
 	remove(id) {
 		this.records.delete(id);
 		this.save();
+	}
+
+	/** remove() for a wallet that runs on when the file could not be written. */
+	removePersisted(id) {
+		const records = new Map(this.records);
+		records.delete(id);
+		this.save(records.values());
+		this.records.delete(id);
 	}
 }
 

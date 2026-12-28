@@ -166,7 +166,7 @@ function openArchive(archive, passphrase) {
  * settings files as they are, and each wallet's two secrets. Files are copied
  * verbatim, with their modes, so a restore can put them back exactly.
  */
-function buildPayload({ dataDir, walletIds, app, engine, createdAt }) {
+function buildPayload({ dataDir, walletIds, app, engine, createdAt, leftOut = [] }) {
 	const files = [];
 	const add = (rel, required) => {
 		const abs = path.join(dataDir, ...rel.split('/'));
@@ -184,13 +184,29 @@ function buildPayload({ dataDir, walletIds, app, engine, createdAt }) {
 	};
 	// The wallet records live in registry.json; it is required as soon as
 	// there is a wallet to record.
-	add('registry.json', walletIds.length > 0);
+	add('registry.json', walletIds.length + leftOut.length > 0);
+	if (leftOut.length) {
+		const records = JSON.parse(Buffer.from(files[0].data, 'base64'));
+		files[0].data = Buffer.from(JSON.stringify(records.filter((rec) => rec.assets !== true), null, 2)).toString('base64');
+	}
 	add('settings.json', false);
 	for (const id of walletIds) {
 		add(`wallets/${id}/secrets/mnemonic`, true);
 		add(`wallets/${id}/secrets/api_token`, true);
 	}
-	return { createdAt, app: app || null, engine: engine || null, files };
+	return { createdAt, app: app || null, engine: engine || null, files, ...(leftOut.length && { leftOut }) };
+}
+
+/**
+ * An asset wallet is in no backup file: its engine runs it only where it was
+ * made, so a copy could never start. The file names it instead. One that an app
+ * from before asset wallets wrote may hold its record, and that is only named too.
+ */
+function leaveOut(payload, records) {
+	const leftOut = [...(Array.isArray(payload.leftOut) ? payload.leftOut : []), ...records.filter((rec) => rec.assets === true)]
+		.map((wallet) => ({ name: String(wallet?.name), network: String(wallet?.network) }));
+	if (leftOut.length) payload.leftOut = leftOut;
+	return records.filter((rec) => rec.assets !== true);
 }
 
 /** The archive's files by path, refusing any path this app will not write. */
@@ -316,7 +332,8 @@ function describePayload(payload) {
 	return {
 		createdAt: (payload && payload.createdAt) || null,
 		app: (payload && payload.app) || null,
-		engine: (payload && payload.engine) || null
+		engine: (payload && payload.engine) || null,
+		...(payload?.leftOut && { leftOut: payload.leftOut })
 	};
 }
 
@@ -334,6 +351,7 @@ module.exports = {
 	buildPayload,
 	payloadFiles,
 	payloadRegistry,
+	leaveOut,
 	payloadSettings,
 	planRestore,
 	backupStale,

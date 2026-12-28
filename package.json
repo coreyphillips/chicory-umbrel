@@ -16,7 +16,8 @@
     "test:browser-parity": "node scripts/browser-parity.ts",
     "test:server": "npm --prefix server test",
     "test:regtest": "node scripts/regtest/payments.ts",
-    "test:regtest:browser": "node scripts/regtest/browser-payment.ts"
+    "test:regtest:browser": "node scripts/regtest/browser-payment.ts",
+    "test:regtest:asset-wallet": "node scripts/regtest/asset-wallet.ts"
   },
   "dependencies": {
     "@beignet/wallet-core": "github:coreyphillips/beignet-wallet-core#169406b2a2a98afcd7215a6cf81678972f2bd5c9",

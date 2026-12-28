@@ -22,6 +22,15 @@ FROM ${NODE_IMAGE} AS engine
 WORKDIR /opt/beignet
 COPY engine/package.json engine/package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
+# Asset wallets run with a module beside the engine. Its two packages are not on
+# npm yet: a local build takes their tarballs from vendor/, which Git ignores.
+# Without them the app offers no asset wallet. The engine loads no module that
+# its group or anyone else could write.
+COPY engine/assets/loader.js vendor* /tmp/assets/
+RUN if ls /tmp/assets/*.tgz 2>/dev/null; then \
+      npm install --no-save --omit=dev --no-audit --no-fund /tmp/assets/*.tgz \
+      && install -D -m 0644 /tmp/assets/loader.js assets/loader.js; \
+    fi
 # The lock does not cover SQLite's binary, which its install script downloads from GitHub.
 # These sums change with better-sqlite3 and with Node's major version.
 RUN echo "$(node -p "({ arm64: '9205c98574900414ce2f9c74b1c3b77054c99e90eef1bd23e44a8854e347ce18', x64: '45cb92a176fb758533db6d9a343acdfc73e4de27ac4c20a0cb2a6fb5be3e84f2' })[process.arch]")  node_modules/better-sqlite3/build/Release/better_sqlite3.node" | sha256sum -c
@@ -30,6 +39,8 @@ RUN echo "$(node -p "({ arm64: '9205c98574900414ce2f9c74b1c3b77054c99e90eef1bd23
 RUN node -e "const load = name => require(require.resolve(name, { paths: [require.resolve('beignet')] })); new (load('better-sqlite3'))(':memory:').prepare('select 1').get(); load('@number0/iroh/index.js')"
 COPY scripts/apply-engine-patches.mjs scripts/engine-startup.mjs ./
 RUN node ./apply-engine-patches.mjs /opt/beignet/node_modules/beignet
+COPY scripts/check-asset-module.mjs ./
+RUN node ./check-asset-module.mjs /opt/beignet
 
 FROM ${NODE_IMAGE}
 ARG APP_VERSION=dev

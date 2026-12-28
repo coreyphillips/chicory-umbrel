@@ -54,6 +54,8 @@ test('render a complete store root with public assets and the selected index', a
   assert.match(manifest, /id: chicory-wallet/);
   assert.match(manifest, /category: bitcoin/);
   assert.doesNotMatch(manifest, /coreyphillips|__[A-Z]+__/);
+  // It would have umbrelOS offer to move the app's data, and an asset wallet runs only where it was made.
+  assert.doesNotMatch(manifest, /dataRoot/);
   const images = Array.from(manifest.matchAll(/https:\/\/raw\.githubusercontent\.com\/publisher\/wallet-store\/master\/(\S+)/g), match => match[1]);
   assert.deepEqual(images, ['chicory-wallet/icon.png', 'chicory-wallet/gallery/1.jpg', 'chicory-wallet/gallery/2.jpg']);
   for (const file of images) assert.ok((await readFile(path.join(out, file))).length > 1000);

@@ -37,6 +37,7 @@ const {
 	buildPayload,
 	payloadFiles,
 	payloadRegistry,
+	leaveOut,
 	payloadSettings,
 	planRestore,
 	backupStale,
@@ -693,7 +694,7 @@ class WalletManager {
 	_allocatePort() {
 		const used = new Set(
 			this.registry
-				.list()
+				.all()
 				.map((rec) => rec.port)
 				.filter(Boolean)
 		);
@@ -1271,6 +1272,12 @@ class WalletManager {
 		);
 		if (this.registry.loadError) throw unavailable();
 		const digest = seedDigest(mnemonic);
+		for (const { network: on, seedHash } of this._identities().filter((wallet) => wallet.assets)) {
+			if (seedHash === digest)
+				throw httpError(409, 'WALLET_ALREADY_EXISTS',
+					'This recovery phrase belongs to an asset wallet here, and no other wallet may use it.');
+			if (!seedHash && on === network) throw unavailable();
+		}
 		let match = null;
 		for (const rec of this.registry.list()) {
 			if (!SUPPORTED_NETWORKS.includes(rec.network)) throw unavailable();
@@ -2606,20 +2613,20 @@ class WalletManager {
 	 * mutual one 100 blocks deep, a forced one once this wallet's money from it
 	 * is claimed for good. Until then nobody else would see it dropped or replaced.
 	 */
-	async _refuseIfChannels(rec) {
+	async _refuseIfChannels(rec, what = 'deleted') {
 		const channels = await this._daemonCall(rec, 'GET', '/channels').catch(() => null);
 		if (!Array.isArray(channels)) {
 			throw httpError(
 				409,
 				'CHANNELS_UNKNOWN',
-				'This wallet cannot be deleted: its channels cannot be read. Start it, then try again.'
+				`This wallet cannot be ${what}: its channels cannot be read. Start it, then try again.`
 			);
 		}
 		if (!channels.every((row) => row.state === 'CLOSED' && row.closeStatus?.resolution === 'resolved')) {
 			throw httpError(
 				409,
 				'WALLET_HAS_CHANNELS',
-				'This wallet cannot be deleted until its channels are closed for good. Move its money out first. A mutual close is final 100 blocks after it confirms, a forced one once its money is claimed for good.'
+				`This wallet cannot be ${what} until its channels are closed for good. Move its money out first. A mutual close is final 100 blocks after it confirms, a forced one once its money is claimed for good.`
 			);
 		}
 	}
@@ -2661,15 +2668,20 @@ class WalletManager {
 	 * the fingerprint of its seed, which needs no daemon at all.
 	 */
 	_identities() {
-		return this.registry.list().map((rec) => {
+		return this.registry.all().map((rec) => {
 			let seedHash = null;
 			try {
 				seedHash = seedDigest(fs.readFileSync(this.paths(rec.id).mnemonicFile, 'utf8'));
 			} catch (_) {
 				/* a record whose seed is gone cannot be matched by it */
 			}
-			return { id: rec.id, name: rec.name, network: rec.network, nodeId: rec.nodeId || null, seedHash };
+			return { id: rec.id, name: rec.name, network: rec.network, nodeId: rec.nodeId || null, seedHash, assets: rec.assets === true };
 		});
+	}
+
+	/** What a backup file says of the wallets that it does not hold. */
+	_leftOut() {
+		return this.registry.assetList().map(({ name, network }) => ({ name, network }));
 	}
 
 	/**
@@ -2719,7 +2731,8 @@ class WalletManager {
 					walletIds: ids,
 					app: config.appVersion,
 					engine: this.engineVersion,
-					createdAt
+					createdAt,
+					leftOut: this._leftOut()
 				}),
 				passphrase
 			);
@@ -2739,7 +2752,7 @@ class WalletManager {
 		try {
 			const payload = openArchive(Buffer.from(String(archive || ''), 'base64'), passphrase);
 			const files = payloadFiles(payload);
-			return { payload, files, records: payloadRegistry(files) };
+			return { payload, files, records: leaveOut(payload, payloadRegistry(files)) };
 		} catch (err) {
 			throw this._backupError(err);
 		}
@@ -2773,6 +2786,9 @@ class WalletManager {
 		}
 		const { payload, files, records } = this._openBackup({ passphrase, archive });
 		const plan = planRestore({ records, files, existing: this._identities() });
+		if (plan.conflicts.some((wallet) => this.registry.asset(wallet.duplicateOf.id)))
+			throw httpError(409, 'WALLET_ALREADY_EXISTS',
+				'This archive holds the recovery phrase of an asset wallet here, and no other wallet may use it. Nothing was restored.');
 		// Strictly true: the guard against running one seed twice is not one to
 		// let a JSON body satisfy with "false" or a stray 1.
 		if (plan.conflicts.length && confirm !== true) {
@@ -2808,7 +2824,7 @@ class WalletManager {
 			const rec = { ...records.find((r) => r.id === entry.id) };
 			// A port another wallet here already holds would leave two daemons
 			// fighting over one listener.
-			if (this.registry.list().some((other) => other.id !== rec.id && other.port === rec.port)) {
+			if (this.registry.all().some((other) => other.id !== rec.id && other.port === rec.port)) {
 				rec.port = this._allocatePort();
 			}
 			rec.network = networks.get(rec.id);
@@ -2928,6 +2944,7 @@ class WalletManager {
 		const records = selectedSet ? allRecords.filter((rec) => selectedSet.has(rec.id)) : allRecords;
 		if (!records.length) throw httpError(409, 'NO_WALLETS', 'There are no wallets to back up.');
 		const createdAt = nowIso();
+		const leftOut = this._leftOut();
 		const exportKey = fullBackup.createExportKey();
 		const staging = path.join(config.dataDir, `.full-backup-${crypto.randomUUID()}`);
 		fs.mkdirSync(staging, { mode: 0o700 });
@@ -3006,7 +3023,8 @@ class WalletManager {
 						defaultElectrum: current.defaultElectrum,
 						recoveryGuardians: current.recoveryGuardians
 					},
-					wallets
+					wallets,
+					...(leftOut.length && { leftOut })
 				},
 				passphrase,
 				exportKey
@@ -3029,6 +3047,8 @@ class WalletManager {
 	_openFullBackup({ passphrase, archive }) {
 		const bytes = Buffer.isBuffer(archive) ? archive : Buffer.from(String(archive || ''), 'base64');
 		const opened = fullBackup.open(bytes, passphrase);
+		const kept = new Set(leaveOut(opened.payload, opened.payload.wallets.map((wallet) => wallet.record)));
+		opened.payload.wallets = opened.payload.wallets.filter((wallet) => kept.has(wallet.record));
 		const existing = this._identities();
 		const seenInArchive = [];
 		const plan = opened.payload.wallets.map((wallet) => {
@@ -3037,7 +3057,7 @@ class WalletManager {
 			const net = wallet.record.network;
 			const sameIdentity = (w) =>
 				w.id !== wallet.id &&
-				w.network === net &&
+				(w.network === net || w.assets) &&
 				((w.nodeId && wallet.record.nodeId && w.nodeId === wallet.record.nodeId) ||
 					(w.seedHash && w.seedHash === seedHash));
 			const twin = existing.find(sameIdentity) || seenInArchive.find(sameIdentity);
@@ -3072,7 +3092,8 @@ class WalletManager {
 			databaseEncoding: payload.databaseEncoding || 'sqlcipher',
 			wallets: plan,
 			conflicts: plan.filter((w) => w.action === 'duplicate'),
-			settings: !!payload.settings
+			settings: !!payload.settings,
+			...(payload.leftOut && { leftOut: payload.leftOut })
 		};
 	}
 
@@ -3238,7 +3259,8 @@ class WalletManager {
 				restored,
 				failed,
 				skipped: plan.filter((w) => w.action === 'present'),
-				settings: !!(payload.settings && restored.length)
+				settings: !!(payload.settings && restored.length),
+				...(payload.leftOut && { leftOut: payload.leftOut })
 			};
 		} finally {
 			exportKey.fill(0);

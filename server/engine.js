@@ -304,7 +304,33 @@ function irohModuleMissing(host = process) {
 	return `This app has no Iroh module for this computer (${PLATFORM_NAMES[host.platform] || host.platform} on ${host.arch})`;
 }
 
+/** True when the engine makes wallets that can hold an asset, and runs a module beside itself for them. */
+function assetWalletsAvailable(bin = process.env.BEIGNET_BIN) {
+	return probe(bin, 'cli.js', ['--asset-conversion', 'BEIGNET_EXTENSIONS']);
+}
+
+/**
+ * True when the engine itself refuses a wallet that holds units while nothing
+ * attached can run them (coreyphillips/beignet#2403). One without it starts
+ * such a wallet and leaves those channels to nobody.
+ */
+function refusesWithoutModule(bin = process.env.BEIGNET_BIN) {
+	return probe(bin, '../lightning/channel/auxiliary-api.js', ['finalProviderRequired']);
+}
+
+/** The file the engine loads for an asset wallet, or null unless it and both packages it needs are beside the engine. */
+function assetModule(bin = process.env.BEIGNET_BIN) {
+	if (!bin) return null;
+	const root = path.resolve(bin, '../../../../..');
+	const [loader, ...packages] = ['assets/loader.js', 'node_modules/@ts-tap/beignet/package.json', 'node_modules/ts-tap/package.json']
+		.map((file) => path.join(root, file));
+	return [loader, ...packages].every((file) => fs.existsSync(file)) ? loader : null;
+}
+
 module.exports = {
+	assetWalletsAvailable,
+	refusesWithoutModule,
+	assetModule,
 	drainAvailable,
 	DRAIN_ROUTE_MARKERS,
 	primariesAvailable,

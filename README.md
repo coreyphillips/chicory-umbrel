@@ -178,7 +178,8 @@ work. Funded tests are explicit and require the isolated stack described in
   browser adaptations and platform-service wrappers.
 - `web/platform/`: same-origin wallet transport, host session and browser APIs.
 - `server/`: the Beignet Umbrel manager and its tests.
-- `engine/`: the Beignet engine that runs each wallet, pinned by its lock file.
+- `engine/`: the Beignet engine that runs each wallet, pinned by its lock file,
+  and the loader of the module that runs [asset wallets](docs/regtest.md#asset-wallets).
 - `docker/`: local container stack and image build.
 - `umbrel-app-store.yml` and `chicory-wallet/`: the installable community store.
 - `store/`: release templates, registry verification and package renderer.
