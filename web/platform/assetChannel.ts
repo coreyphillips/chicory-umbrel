@@ -281,9 +281,9 @@ export type LeavingFace = {
 /** Without a sentence for what a newer server says there is none, rather than a wrong one. */
 const say = <T>(text: string | ((of: T) => string) | undefined, of: T) => (typeof text === 'function' ? text(of) : text ?? '');
 
-/** What a channel that stands holds, where the wallet knows it. */
 /** The channels of which nobody can say now who holds what. */
 const SIZE_ONLY = new Set<Channel['step']>(['opening', 'switching', 'held', 'unread', 'trouble']);
+/** What a channel that stands holds, where the wallet knows it. */
 function inside({ step, sizeSats, oursSats, theirsSats = 0, asset }: Channel): Figure[] {
   const text = channelWords;
   if (SIZE_ONLY.has(step) || oursSats === null) return [[text.size, sats(sizeSats)]];

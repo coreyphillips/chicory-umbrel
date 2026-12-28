@@ -4,11 +4,13 @@ import { test } from 'node:test';
 import { channelFace, leavingFace } from './assetChannel.ts';
 import type { Channel, ChannelFace, Leaving, Opening } from './assetChannel.ts';
 import { words } from './assetWallet.ts';
-import { agreed, beside, channel, coins, opening, plan, review, sending, TO } from './assetWallet.fixture.ts';
+import { unitsText } from './assetAmounts.ts';
+import { agreed, beside, channel, coins, dollars, opening, plan, review, sending, TO } from './assetWallet.fixture.ts';
 
 const { channel: text, leaving: out } = words;
 const BLOCK = 'A block comes about every ten minutes.';
 const STEPS = Object.keys(text.steps) as Channel['step'][];
+const DOLLARS = unitsText('25695', dollars);
 
 test('before there is a channel the page says what will happen, and with which amounts', () => {
   const none = channelFace(coins({ confirmedSats: 0 }))!;
@@ -48,6 +50,9 @@ test('what stands in the way of a channel, and only a press where the wallet wai
 
 test('a channel is what the wallet and the chain say of it', () => {
   const both = [['Yours', '271,853 sats'], ['The primary node’s', '2,797 sats']];
+  const size = [['Size', '274,650 sats']];
+  const inAsset = (step: Channel['step'], over = {}) => channel(step, { oursSats: 7800, asset: dollars, ...over });
+  const mine = [['Yours', DOLLARS], ['Asset', '\u{2068}Regtest dollars\u{2069} ' + dollars.shortId]];
   const reserve = (status: NonNullable<Channel['reserve']>['status']) => channel('open', { reserve: { sats: 2797, status } });
   for (const [one, says, figures, notes, press = null, wrong = false] of [
     [channel('opening'), text.steps.opening, [['Size', '274,650 sats']], []],
@@ -63,9 +68,16 @@ test('a channel is what the wallet and the chain say of it', () => {
     [channel('waiting'), text.steps.waiting, both, []],
     [channel('closing'), text.steps.closing, both, []],
     [channel('trouble'), text.steps.trouble, [['Size', '274,650 sats']], [], null, true],
-    [channel('asset'), text.steps.asset, both, []],
+    [inAsset('open'), text.steps.open, [...mine, ['You can be paid now, about', unitsText('12847', dollars)], ['Bitcoin in the channel', '7,800 sats']], []],
+    [inAsset('waiting'), text.steps.waiting, [...mine, ['Bitcoin in the channel', '7,800 sats']], []],
+    [inAsset('switching'), text.steps.switching, size, []],
+    [inAsset('held'), text.steps.held, size, [], null, true],
+    [inAsset('unread'), text.steps.unread, size, []],
     [channel('closed', { owedSats: 271493 }), text.steps.closed, [['Coming back', '271,493 sats']], [text.slow]],
     [channel('forced', { owedSats: 270709 }), text.steps.forced, [['Coming back', '270,709 sats']], [text.slow]],
+    [inAsset('forced', { oursSats: null, owedSats: null, units: true }), text.steps.forced, [['Coming back', DOLLARS]], [text.slow, text.lies]],
+    [channel('forced', { oursSats: null, owedSats: null, units: true, asset: null }), text.steps.forced, [], [text.slow, text.lies]],
+    [channel('forced', { oursSats: null, owedSats: null, units: false }), text.steps.forced, [], [text.slow]],
     [channel('closed', { owedSats: null }), text.unknown, [], []],
     [channel('forced', { owedSats: null }), text.unknown, [], []],
   ] as [Channel, string, ChannelFace['figures'], string[], string?, boolean?][])
@@ -76,7 +88,7 @@ test('a channel is what the wallet and the chain say of it', () => {
 test('the money can be taken out of every channel that can be closed', () => {
   assert.equal(leavingFace(coins()), null, 'without a channel its coins are sent back');
   for (const step of STEPS) {
-    const cannot = step === 'asset' || step === 'trouble';
+    const cannot = step === 'unread' || step === 'trouble';
     const face = leavingFace(beside({ channel: channel(step) }))!;
     const over = step === 'closing' || step === 'closed' || step === 'forced';
     assert.deepEqual([face.form, face.says], cannot ? [false, out.cannot] : [true, over ? out.rest : out.how], step);
@@ -107,11 +119,35 @@ test('the review names each step with its fee, and its sum holds', () => {
     stop: { says: null, label: 'Not now', requestId: 'l1' },
   });
   assert.equal(300000 - 350 - 360 - 380, 298910);
+
+  // The offer for the asset brings the most of it here.
+  const turned = leavingFace(beside({ channel: channel('open', { oursSats: 7800, asset: dollars }),
+    leaving: review({ heldSats: 282680, assetSats: 249880, switchSats: 4500, unpaid: 2, aboutSats: 281940, leastSats: 266702 }) }))!;
+  assert.deepEqual(turned.steps, ['The wallet switches the asset back to bitcoin. That gives 249,880 sats now, after a fee of 4,500 sats. ' +
+    'The primary node sets the price, which can change until then.', close, send]);
+  assert.deepEqual(turned.notes, ['2 requests of this wallet are not paid yet. Nobody can pay them after the switch.', out.longer]);
+});
+
+test('without an offer nobody can say what arrives, and somebody can begin all the same', () => {
+  for (const [step, code, says] of [
+    ['open', 'PRIMARY_SHORT', 'What arrives is not known now, because there is no offer for the asset. The primary node has too little for this switch.'],
+    ['waiting', null, 'What arrives is not known now, because there is no offer for the asset. The primary node has to make one.'],
+    ['switching', null, out.unsaid.switching], ['held', null, out.unsaid.held],
+  ] as [Channel['step'], string | null, string][]) {
+    const face = leavingFace(beside({ channel: channel(step, { asset: dollars }),
+      leaving: { requestId: 'l1', address: TO, status: 'review', heldSats: null, leastSats: null, code } }))!;
+    assert.deepEqual([face.says, face.steps, face.figures, face.notes], [says, [], [], [out.unsaid.begin]]);
+    assert.deepEqual(face.agree, { label: 'Begin without an amount', value: { requestId: 'l1', leastSats: null } });
+  }
+  const none = { aboutSats: 270000, leastSats: 255000 };
+  const asks = leavingFace(beside({ leaving: agreed('LESS', { leastSats: null, why: 'FIRST', now: none }) }))!;
+  assert.deepEqual([asks.says, asks.figures], ['About 270,000 sats would arrive now. The wallet goes on when you agree to it.', []]);
 });
 
 test('where the fees can take all of it, the page says so before any press', () => {
   const dear = ' If the fees rise, they could take all of it. It is better to wait until they are lower.';
   const none = { aboutSats: 32253, leastSats: 0 };
+  const holds = { ...none, units: false, why: 'HOLDS' };
   const first = leavingFace(beside({ leaving: { ...review(), ...none } as Leaving }))!;
   assert.deepEqual([first.says, first.wrong], ['About 32,253 sats would arrive at this address now.' + dear, true]);
   assert.deepEqual(first.agree!.value, { requestId: 'l1', leastSats: 0 });
@@ -119,16 +155,16 @@ test('where the fees can take all of it, the page says so before any press', () 
   assert.equal(less.says, 'The fees are higher than they were. About 32,253 sats would arrive, and you agreed to 295,373 sats or more. ' +
     'Nothing is sent before you agree again.' + dear);
   assert.deepEqual(less.agree, { label: 'Go on with what the fees leave', value: { requestId: 'l1', leastSats: 0 } });
-  const { force, figures } = leavingFace(beside({ channel: channel('waiting'), leaving: agreed('PRIMARY', { leastSats: 0, force: none }) }))!;
+  const { force, figures } = leavingFace(beside({ channel: channel('waiting'), leaving: agreed('PRIMARY', { leastSats: 0, force: holds }) }))!;
   assert.equal(force!.notes[1], 'That costs more and cannot be undone. About 32,253 sats would arrive now.' + dear);
   assert.deepEqual(figures, [], 'nobody agreed to a figure');
 });
 
 test('once it is agreed to, the page says what the wallet waits for and what stays true for one who stops', () => {
-  const { channel: goes, closing, coins: stay, nothing } = out.stops;
+  const { channel: goes, closing, coins: stay, nothing, switching } = out.stops;
   for (const [waits, step, stops, slow = false] of [
     ['OPENING', 'opening', goes], ['BLOCKS', 'confirming', goes], ['PAYMENT', 'open', goes], ['PRIMARY', 'waiting', goes], ['NO_FEE', 'open', goes],
-    ['ASSET', 'asset', nothing], ['TROUBLE', 'trouble', nothing],
+    ['SWITCHING', 'switching', switching], ['STUCK', 'held', nothing], ['UNREAD', 'unread', nothing], ['TROUBLE', 'trouble', nothing],
     ['CLOSING', 'open', closing], ['CLOSING', 'closing', closing], ['NO_FEE', 'closing', closing],
     ['CLOSED', 'closed', stay, true], ['FORCED', 'forced', stay, true], ['UNKNOWN', 'closed', stay],
     ['HELD', null, stay], ['SENDING', null, stay], ['NO_FEE', null, stay], ['EARLIER', null, stay, true], ['NOT_WORTH', null, stay],
@@ -143,6 +179,18 @@ test('once it is agreed to, the page says what the wallet waits for and what sta
   assert.ok(leavingFace(beside({ channel: channel('confirming'), leaving: agreed('BLOCKS', { blocks: 0 }) }))!.notes.includes(text.slow));
   const { says, wrong, notes, stop } = leavingFace(coins({ leaving: agreed('REFUSED') }))!;
   assert.deepEqual([says, wrong, notes, stop!.says], [out.waits.REFUSED, true, [], stay], 'nothing goes on by itself');
+  const unsure = leavingFace(coins({ leaving: agreed('UNSURE') }))!;
+  assert.deepEqual([unsure.says, unsure.wrong, unsure.notes, unsure.stop!.says], [out.waits.UNSURE, true, [], stay]);
+});
+
+test('while there is no offer for the asset the page says why, and when the wallet asks again', () => {
+  const says = (over = {}) => leavingFace(beside({ channel: channel('open', { asset: dollars }), leaving: agreed('OFFER', over) }))!.says;
+  const none = 'The wallet has no offer yet to switch the asset back to bitcoin. ';
+  assert.equal(says({ code: null, nextMs: 0 }), 'The wallet asks its primary node for an offer, to switch the asset back to bitcoin.');
+  assert.equal(says({ code: 'PRIMARY_SHORT', nextMs: 230000 }), none + 'The primary node has too little for this switch. It asks again by itself in 4 minutes.');
+  assert.equal(says({ code: 'SWITCH_FEE_SHORT', shortSats: 700, nextMs: 0 }),
+    none + 'What is in the channel does not pay the fee of a switch. It lacks at least 700 sats. It asks again now.');
+  assert.equal(says({ code: 'A_NEW_ONE', nextMs: 7000000 }), none + 'The primary node or this wallet refused it. It asks again by itself in 2 hours.');
 });
 
 test('what has left cannot be stopped any more', () => {
@@ -160,7 +208,8 @@ test('when less would arrive the page says how much and why, and asks', () => {
   const sum = ' About 290,000 sats would arrive, and you agreed to 295,373 sats or more. Nothing is sent before you agree again.';
   for (const [why, because] of [
     ['FEE', 'The fees are higher than they were.'], ['SPENT', 'Some of the money was spent in the meantime.'],
-    ['FORCED', 'The channel was ended by one side alone. That costs more.'],
+    ['FORCED', 'The channel was ended by one side alone. That costs more.'], ['PRICE', 'The primary node gives less for the asset than before.'],
+    ['CHANGED', 'What is in this wallet has changed.'], ['UNITS', out.less.UNITS],
   ]) {
     const face = leavingFace(coins({ leaving: agreed('LESS', { why, now }) }))!;
     assert.deepEqual([face.says, face.wrong, face.notes], [because + sum, true, []]);
@@ -172,13 +221,22 @@ test('when less would arrive the page says how much and why, and asks', () => {
 test('to end the channel alone is offered only when the server offers it, with what it costs', () => {
   const at = (over = {}) => leavingFace(beside({ channel: channel('waiting'), leaving: agreed('PRIMARY', over) }))!;
   assert.equal(at().force, null);
-  const face = at({ force: { aboutSats: 294029, leastSats: 292349 } });
+  const arrives = { aboutSats: 294029, leastSats: 292349 };
+  const face = at({ force: { ...arrives, why: 'HOLDS', units: false } });
   assert.deepEqual(face.force, {
     value: { requestId: 'l1', leastSats: 292349 },
-    notes: [out.alone.why, 'That costs more and cannot be undone. About 294,029 sats would arrive, and at least 292,349 sats.', out.alone.late, text.slow],
+    notes: [out.alone.why.HOLDS, 'That costs more and cannot be undone. About 294,029 sats would arrive, and at least 292,349 sats.', out.alone.late, text.slow],
   });
   assert.deepEqual([face.says, face.stop!.says, face.wrong], [out.waits.PRIMARY, out.stops.channel, true]);
   assert.match(out.alone.late, /away for about a day/);
+  const rest = 'After that the bitcoin beside the channel goes to your address, about 294,029 sats and at least 292,349 sats. ' +
+    'Sending the asset later will need some bitcoin for the fee.';
+  for (const [why, units, notes] of [
+    ['OFFERS', true, [out.alone.why.OFFERS, out.alone.asset, rest]], ['HOLDS', null, [out.alone.why.HOLDS, out.alone.either, rest]],
+    ['NOTHING', false, [out.alone.why.NOTHING, 'That costs more and cannot be undone. About 294,029 sats would arrive, and at least 292,349 sats.']],
+  ] as ['HOLDS' | 'OFFERS' | 'NOTHING', boolean | null, string[]][])
+    assert.deepEqual(at({ force: { ...arrives, why, units } }).force!.notes, [...notes, out.alone.late, text.slow]);
+  assert.match(at({ force: { aboutSats: 0, leastSats: 0, why: 'OFFERS', units: true } }).force!.notes[2], /not worth the fee/);
 });
 
 test('the page has a sentence for each state that the server names', () => {

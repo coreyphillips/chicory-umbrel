@@ -15,6 +15,9 @@ export const electrum = { host: '127.0.0.1', port: 50001, tls: false };
 export const node = { peer: KEY, connected: true, converts: true };
 export const offer = { assetId: 'a5'.repeat(32), shortId: 'a5a5a5\u{2026}a5a5a5', name: 'Regtest dollars', ticker: 'TUSD', decimals: 2 };
 
+/** What a switch of 264,053 sats brings into the channel. */
+export const dollars = { ...offer, units: '25695', receivableUnits: '12847' };
+
 export const wallet = (over: Partial<AssetWalletState> = {}): AssetWalletState => ({
   id: 'w1', name: 'Asset wallet', network: 'regtest', electrum, primary: PRIMARY, phrasePending: false,
   running: true, ready: true, reason: null, module: { primary: node }, ...over,
