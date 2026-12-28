@@ -235,7 +235,7 @@ class AssetCoins {
 		return {
 			confirmedSats: sum(confirmed),
 			arrivingSats: sum(held.coins) - sum(confirmed),
-			freeSats: sum(confirmed.filter(({ txid }) => txid !== now.kept)),
+			freeSats: sum(confirmed.filter(({ txid, frozen }) => !frozen && txid !== now.kept)),
 			...DEPOSIT,
 			sending: shown(held.sweep),
 			channel, opening, leaving
@@ -253,4 +253,4 @@ function shown(sweep) {
 	return { requestId, address, amountSats, feeSats, txid, status: status === 'waiting' && broadcastAccepted ? 'sent' : status };
 }
 
-module.exports = { AssetCoins, DEPOSIT, REVIEW_MS, sum };
+module.exports = { AssetCoins, DEPOSIT, REVIEW_MS, pointOf, sum };

@@ -12,7 +12,7 @@
  */
 const crypto = require('node:crypto');
 const { ANCHOR_SATS, LEFTOVER_SATS, askChain, endOf } = require('./asset-close');
-const { DEPOSIT, REVIEW_MS, sum } = require('./asset-coins');
+const { DEPOSIT, REVIEW_MS, pointOf, sum } = require('./asset-coins');
 const { httpError } = require('./asset-maker');
 
 const OVER = new Set(['CLOSED', 'FORCE_CLOSED']);
@@ -67,11 +67,11 @@ const hangs = ({ opening }, { startedAt }, resumesMs = RESUMES_MS) => {
 	return Date.now() - at > HANGS_MS || (startedAt > at && Date.now() - startedAt > resumesMs);
 };
 /**
- * Whether coins that are frozen now are held for an opening that came to nothing, and for no sending. What the opening
- * of a channel took is listed no more once that channel is open, or its money back.
+ * The coins that are still held for an opening that came to nothing. The engine freezes others too, for a sending and
+ * for the fee of claiming a payment, and those are not this app's to free.
  */
-const inVain = ({ opening }, { rows, live, ends, sweep }, step) =>
-	!!opening?.key && !active(sweep) && (rows.length === opening.after || (live ? step === 'open' : ends.every(home)));
+const heldInVain = ({ opening }, { rows, coins, sweep }) =>
+	(opening?.takes && rows.length === opening.after && !active(sweep) ? coins.filter((coin) => coin.frozen && opening.takes.includes(pointOf(coin))) : []);
 const reserveOf = (sizeSats) => Math.max(Math.ceil(sizeSats / 100), MIN_RESERVE_SATS);
 const closeFee = (rate) => Math.ceil(CLOSE_VBYTES * rate);
 const claimFee = (rate) => Math.ceil(CLAIM_VBYTES * Math.max(MIN_CLAIM_RATE, CLAIM_RATE * rate));
@@ -104,8 +104,14 @@ class AssetChannel {
 	again(id) {
 		return this._press(id, async (rec, rt) => {
 			const rows = await this._ask(rec, 'GET', '/channels');
-			if (rows.every(over)) this.assets._save(rec, { opening: { ...rec.opening, after: rows.length, tries: 0 } });
-			else rt.asset.paid.again = true;
+			if (!rows.every(over)) {
+				rt.asset.paid.again = true;
+				return;
+			}
+			const opening = { ...rec.opening, after: rows.length, tries: 0 };
+			// What an opening took that became a channel is spent.
+			if (rows.length !== rec.opening?.after) delete opening.takes;
+			this.assets._save(rec, { opening });
 		});
 	}
 
@@ -207,7 +213,7 @@ class AssetChannel {
 		const now = { rec, rt, rows, live, kept: keptBy(live), ends, away: !asset.info?.primary?.connected, ...held };
 		const channel = live ? await this._standing(now) : ending(ends);
 
-		const frees = this._frees(now, channel?.step);
+		const frees = this._frees(now);
 		if (rec.leaving?.agreed) {
 			const { act, ...where } = await this._leaving(now, channel);
 			const { requestId, address, leastSats } = rec.leaving;
@@ -314,9 +320,9 @@ class AssetChannel {
 		const rate = await this.assets.coins.feerate(rec, rt);
 		if (!rate) return waits('NO_FEE');
 
-		// The engine may still hold the coins of a try that came to nothing.
+		if (heldInVain(rec, now).length) return waits('AGAIN');
 		const free = coins.filter(({ frozen }) => !frozen);
-		if (sum(free) < DEPOSIT.minSats) return waits('AGAIN');
+		if (sum(free) < DEPOSIT.minSats) return {};
 		const { ok, result: quote } = await this._call(rec, 'POST', '/channel/funding-quote', { peerPubkey: pubkey, satsPerVbyte: rate });
 		if (!ok || quote.method !== 'v2') return waits('PRIMARY_SILENT');
 		const { feeSats, feeratePerKw } = quote;
@@ -336,7 +342,7 @@ class AssetChannel {
 		if (tries && !unheard && Date.now() - at < (asset.freed === rt.proc ? FREED_AGAIN_MS : OPEN_AGAIN_MS)) return waits('AGAIN', plan);
 		return { ...waits('NOW', plan), act: () => {
 			if (!unheard) this.assets._save(rec, { opening: {
-				key: crypto.randomUUID(), amountSats, feeratePerKw, feeSats, after, tries: tries + 1, at: Date.now()
+				key: crypto.randomUUID(), amountSats, feeratePerKw, feeSats, takes: free.map(pointOf), after, tries: tries + 1, at: Date.now()
 			} });
 			return this._open(rec, rt, pubkey);
 		} };
@@ -371,10 +377,10 @@ class AssetChannel {
 	 * the coins that it holds for it. The next one lets them go only when it
 	 * opens another channel.
 	 */
-	_frees(now, step) {
-		const { rec, rt, coins } = now;
+	_frees(now) {
+		const { rec, rt } = now;
 		const { asset, proc } = rt;
-		const { txid, vout: index } = (inVain(rec, now, step) && hangs(rec, rt, 0) && coins.find(({ frozen }) => frozen)) || {};
+		const [{ txid, vout: index } = {}] = hangs(rec, rt, 0) ? heldInVain(rec, now) : [];
 		asset.heldSince = txid ? (asset.heldSince ?? Date.now()) : null;
 		if (!txid || Date.now() - asset.heldSince < SEND_AGAIN_MS) return undefined;
 		return this._due(asset, 'free' + txid + index, SEND_AGAIN_MS, () => {
@@ -410,7 +416,7 @@ class AssetChannel {
 				? this._due(asset, 'submit', CLOSE_AGAIN_MS, () => this.assets.coins._submit(rec))
 				: () => this.assets.coins._cancel(rec) };
 		}
-		if (inVain(rec, now) && now.coins.some(({ frozen }) => frozen)) return { waits: 'HELD' };
+		if (heldInVain(rec, now).length) return { waits: 'HELD' };
 		const sure = now.coins.filter(({ height, frozen }) => height > 0 && !frozen);
 		if (sum(sure) < LEFTOVER_SATS) return { waits: 'NOT_WORTH', act: done };
 		if (!rate) return { waits: 'NO_FEE' };
