@@ -127,15 +127,19 @@ async function startPrimary() {
 
 const coins = () => result('GET', own + '/coins');
 const lines = () => { const { stdout, stderr } = spawnSync('docker', ['logs', container], { encoding: 'utf8', maxBuffer: 1 << 28 }); return (stdout + stderr).split('\n'); };
-/** Ends the app as a power cut does, as soon as it says that it does this, and starts it again. */
-async function killAt(line: string, act: () => unknown) {
-  const count = () => lines().filter(each => each.includes(line)).length;
-  const before = count();
+/** Ends the app as a power cut does, as soon as this is so, and starts it again. */
+async function killOnce(what: string, isSo: () => Promise<unknown>, act: () => unknown) {
   await act();
-  await until(`"${line}" in the log`, async () => count(), now => now > before);
+  await until(what, isSo, Boolean);
   docker('kill', container);
   docker('start', container);
   await ready();
+}
+/** The same as soon as the app says that it does this. */
+function killAt(line: string, act: () => unknown) {
+  const count = () => lines().filter(each => each.includes(line)).length;
+  const before = count();
+  return killOnce(`"${line}" in the log`, async () => count() > before, act);
 }
 /** What the wallet owns, once the server says that it is so. */
 const settled = (what: string, okay: (page: any) => unknown) => until(what, coins, page => !!okay(page), 240000);
@@ -171,10 +175,10 @@ try {
   const deposited = rpc('sendtoaddress', address, DEPOSIT / 1e8);
   const { opening: plan } = await settled('the deposit', ({ opening }) => opening?.waits === 'BLOCK');
   pass('Beforehand it says what the deposit becomes', plan);
-  await killAt('opening a channel', () => mine());
+  const row = () => result('GET', daemon + '/channels').then(rows => rows.find(({ state }: any) => !['CLOSED', 'FORCE_CLOSED'].includes(state)));
+  await killOnce('the opening', async () => (await row())?.state === 'AWAITING_FUNDING_CONFIRMED', () => mine());
   page = await settled('the channel', ({ channel }) => channel?.step === 'confirming');
   assert.equal(page.channel.sizeSats, plan.amountSats);
-  const row = () => result('GET', daemon + '/channels').then(rows => rows.find(({ state }: any) => !['CLOSED', 'FORCE_CLOSED'].includes(state)));
   const { fundingTxid } = await row();
   await killAt('paying the primary its reserve', () => blocks(3));
   page = await settled('the reserve', ({ channel }) => channel?.step === 'open' && !channel.reserve && channel.theirsSats > 0);
