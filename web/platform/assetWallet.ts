@@ -1,13 +1,16 @@
 /*
  * The asset wallet's page as data: every sentence it can say, what Chicory's
  * server answers, the one face that the page has for each state of the server,
- * and what each press asks of it. AssetWalletDialog.tsx draws this.
+ * and what each press asks of it. AssetWalletDialog.tsx draws this. The channel
+ * and the way out of it are in assetChannel.ts.
  */
+import { channelFace, channelWords, leavingFace, leavingWords, sats } from './assetChannel.ts';
+import type { Agreed, Channel, ChannelFace, Leaving, LeavingFace, Opening } from './assetChannel.ts';
 
 const PATH = '/api/asset-wallets';
 const READ_MS = 10000;
 const ACT_MS = 180000;
-// A primary is asked what it offers no more often than this.
+// A primary is asked what it offers no more often than this, also when it gives no answer.
 const OFFERS_MS = 60000;
 
 export type Server = { host: string; port: number; tls?: boolean };
@@ -37,9 +40,16 @@ export type Sending = {
 export type Coins = {
   confirmedSats: number;
   arrivingSats: number;
+  /** The confirmed ones that a channel does not need. */
+  freeSats: number;
   minSats: number;
   maxSats: number;
+  keptSats: number;
   sending: Sending | null;
+  channel: Channel | null;
+  /** What stands in the way of a channel that the wallet opens next. */
+  opening: Opening | null;
+  leaving: Leaving | null;
 };
 
 /** What the server said last. Null is what it has not said, or cannot say now. */
@@ -53,6 +63,8 @@ export type Seen = {
   coins: Coins | null;
   /** Whether `coins` was told by the last read. Older ones stay on the page, and settle nothing. */
   coinsKnown: boolean;
+  /** Why it cannot say what the wallet holds. */
+  coinsCode: string | null;
   address: string | null;
   /** The sum of coins for which the address was asked. A new one comes after each deposit. */
   addressFor: number | null;
@@ -62,9 +74,8 @@ export type Seen = {
   other: { name: string; electrum: Server; primary: string | null } | null;
 };
 
-export type ActName = 'make' | 'saved' | 'start' | 'server' | 'primary' | 'review' | 'send' | 'cancel' | 'remove';
-
-const sats = (amount: number) => amount.toLocaleString('en-US') + ' sats';
+export type ActName = 'make' | 'saved' | 'start' | 'server' | 'primary' | 'review' | 'send' | 'cancel' | 'remove'
+  | 'channel' | 'leave' | 'agree' | 'stay' | 'force';
 
 export const words = {
   title: 'Asset wallet',
@@ -107,7 +118,8 @@ export const words = {
     keep: 'Keep this node',
     connected: 'Connected.',
     converts: 'Connected. It can switch between bitcoin and assets.',
-    cannot: 'Connected, but it cannot switch between bitcoin and assets. Choose another node.',
+    cannot: 'Connected, but it cannot switch between bitcoin and assets.',
+    other: 'Choose another node.',
     away: 'Not connected. The wallet keeps trying.',
     offers: 'It offers:',
     nothing: 'It offers nothing now.',
@@ -128,10 +140,15 @@ export const words = {
     arriving: 'On its way',
     small: (min: number) => `This is less than the smallest deposit, ${sats(min)}. Add to it, or send it back.`,
     unknown: 'What this wallet holds is not known now.',
+    beside: 'Coins on the chain',
+    enough: 'The channel needs a part of these coins until it is closed. More coins would only lie here beside it.',
   },
+  channel: channelWords,
+  leaving: leavingWords,
   sending: {
     title: 'Send the coins back',
     how: 'All confirmed coins go to one address. You see the fee first.',
+    beside: 'The confirmed coins that the channel does not need go to one address. You see the fee first.',
     label: 'Bitcoin address',
     see: 'See the fee',
     amounts: (amount: number, fee: number) => `${sats(amount)} arrive there. The fee is ${sats(fee)}.`,
@@ -147,6 +164,7 @@ export const words = {
     loses:
       'Chicory forgets this wallet and its history. Its words still bring back coins on the chain, so keep them. Its files stay on this Umbrel, with the words in them. Do not remove it while a deposit is on its way.',
     notNow: 'What it holds cannot be read now, so it cannot be removed.',
+    channel: 'This wallet cannot be removed while money is in its channel or on its way out. Take the money out first.',
     name: (name: string) => `Type its name: ${name}`,
     remove: 'Remove the wallet',
   },
@@ -160,6 +178,11 @@ export const words = {
     send: 'Sending…',
     cancel: 'Cancelling…',
     remove: 'Removing…',
+    channel: 'Asking the wallet…',
+    leave: 'Working out what arrives…',
+    agree: 'Starting…',
+    stay: 'Stopping…',
+    force: 'Ending the channel…',
   } satisfies Record<ActName, string>,
   unknown: (act: ActName) =>
     act === 'send'
@@ -186,18 +209,31 @@ export const words = {
     NOT_FOUND: 'This wallet is not on the list of this Umbrel any more.',
     NOT_READY: 'This wallet is not ready now. Try again when it is.',
     NOT_SYNCED: 'What this wallet holds is not known now. Try again in a minute.',
+    SERVER_AWAY: 'The Bitcoin server of this wallet does not answer now. Try again when it does.',
     BAD_ADDRESS: (network: string) => `This is not a bitcoin address on ${network}.`,
     NO_COINS: 'There are no confirmed coins to send.',
     NO_FEE: 'The fee cannot be worked out now. Try again in a minute.',
     SEND_REFUSED:
       'The wallet could not make this transaction. Nothing was sent. If the amount is small, the fee may be more than it.',
-    REVIEW_OLD: 'This is older than ten minutes. Look at the fee again.',
-    REVIEW_GONE: 'This was changed in another window. Look at it again.',
+    REVIEW_OLD: 'This is older than ten minutes. Look at it again.',
+    REVIEW_GONE: 'This is too old, or was changed in another window. Look at it again.',
     ALREADY_SENDING: 'The wallet is already sending the coins.',
+    ALREADY_LEAVING: 'The wallet is already taking the money out.',
+    NO_CHANNEL: 'This wallet has no channel any more. Send its coins back instead.',
+    CHANNEL_ASSET: channelWords.steps.asset,
+    CHANNEL_TROUBLE: channelWords.steps.trouble,
+    CHANNEL_OPENING: 'A channel is opening with these coins. Try again in some minutes.',
+    CHANNEL_CLOSING:
+      'The end of its channel is not settled on the chain yet. That takes about an hour, or a day and longer when one side ended it alone. Try again after that.',
+    PAYMENT_LATE: 'A payment was on its way when the channel ended, and can come back for about a month. Try again after that.',
+    NOT_WORTH: 'The fees would take nearly all of it now. Try again when they are lower.',
+    FORCE_NOT_NOW: 'That is not possible now. This page says what the wallet waits for.',
+    FORCE_REFUSED: 'The wallet could not end the channel. Nothing has changed. Try again.',
+    FEE_CHANGED: 'Less would arrive now than this page said. Look at the amounts again.',
     NAME_MISMATCH: 'Type the name exactly as it is shown.',
     CHANNELS_UNKNOWN: 'What it holds cannot be read now, so it cannot be removed. Try again in a minute.',
     COINS_UNKNOWN: 'What it holds cannot be read now, so it cannot be removed. Try again in a minute.',
-    WALLET_HAS_CHANNELS: 'It still has a channel, so it cannot be removed.',
+    WALLET_HAS_CHANNELS: 'It still has a channel, so it cannot be removed. Take the money out first.',
     WALLET_HAS_COINS: 'This wallet still holds money. Send the coins back first, once they are confirmed.',
     STILL_SENDING: 'The coins you sent are not confirmed yet. Remove it after that.',
     LOST: 'No answer came. If nothing changes here, try again.',
@@ -211,12 +247,14 @@ export const words = {
     },
     review: {
       CHANNELS_UNKNOWN: 'What this wallet holds cannot be read now. Try again in a minute.',
+      CHANNEL_CLOSING: 'The channel is closing. Try again when its money has come back.',
       WALLET_HAS_CHANNELS: 'This wallet holds more than bitcoin on the chain, so it cannot be emptied here.',
     },
     send: {
       LOST: 'It was not sent. Try again.',
       SEND_REFUSED: 'The wallet could not send this transaction. Nothing was sent. Look at the fee again.',
     },
+    leave: { CHANNELS_UNKNOWN: 'What became of the channel cannot be read now. Try again in a minute.' },
   } as Partial<Record<ActName, Record<string, string>>>,
 };
 
@@ -262,7 +300,10 @@ export function walletOf({ overview, network }: Seen): AssetWalletState | undefi
 const sameServer = (a?: Server, b?: Server) =>
   !!a && !!b && a.host === b.host && a.port === b.port && !!a.tls === !!b.tls;
 
-const unread = { coins: null, coinsKnown: false, address: null, addressFor: null, offers: null, offersAt: 0 };
+const unread = { coins: null, coinsKnown: false, coinsCode: null, address: null, addressFor: null, offers: null, offersAt: 0 };
+
+/** Coins that arrive beside a channel, or while the money is taken out, are of no use here. */
+const takesDeposits = ({ channel, leaving }: Coins) => !channel && leaving?.status !== 'agreed';
 
 export const nothingSeen = (network: string): Seen =>
   ({ network, online: true, unreadable: false, overview: null, other: null, ...unread });
@@ -285,32 +326,34 @@ export async function look(last: Seen, otherId: string): Promise<Seen> {
 
   const own = `${PATH}/${wallet.id}`;
   const node = wallet.module?.primary;
+  const due = node?.connected && node.converts && Date.now() - next.offersAt >= OFFERS_MS;
+  if (due) next.offersAt = Date.now();
   const [coins, offers] = await Promise.all([
-    ask<Coins>('GET', own + '/coins'),
-    node?.connected && node.converts && Date.now() - next.offersAt >= OFFERS_MS
-      ? ask<Offer[]>('GET', `/wallets/${wallet.id}/api/x/assets/assets`) : null,
+    ask<Coins>('GET', own + '/coins'), due ? ask<Offer[]>('GET', `/wallets/${wallet.id}/api/x/assets/assets`) : null,
   ]);
   next.coinsKnown = 'result' in coins;
   // Without any answer the last ones stay: they are read in turn, and an act of another window can take longer.
-  if ('result' in coins) next.coins = coins.result;
-  else if (coins.code !== null) next.coins = null;
-  if (offers && 'result' in offers) Object.assign(next, { offers: offers.result, offersAt: Date.now() });
+  if ('result' in coins) Object.assign(next, { coins: coins.result, coinsCode: null });
+  else if (coins.code !== null) Object.assign(next, { coins: null, coinsCode: coins.code });
+  if (offers && 'result' in offers) next.offers = offers.result;
   const sum = next.coins && next.coins.confirmedSats + next.coins.arrivingSats;
-  if (wallet.primary && sum !== null && sum !== next.addressFor) {
+  if (wallet.primary && next.coins && takesDeposits(next.coins) && sum !== next.addressFor) {
     const given = await ask<{ address: string }>('POST', own + '/deposit-address', {});
     if ('result' in given) Object.assign(next, { address: given.result.address, addressFor: sum });
   }
   return next;
 }
 
+/** What a press is given: an address, a name or an ID, or what somebody agrees to. */
+export type Value = string | Agreed;
 /** One press: the request, and how the server's state shows that it happened. Null is that it cannot tell yet. */
 export type Act = { method: string; path: string; body: object; done(now: Seen): boolean | null };
 
-export function actOf(name: ActName, seen: Seen, value = ''): Act {
+export function actOf(name: ActName, seen: Seen, value: Value = ''): Act {
   const wallet = walletOf(seen);
   const own = `${PATH}/${wallet?.id}`;
-  const sending = ({ coins, coinsKnown }: Seen, done: (sending: Sending | null) => boolean) =>
-    coins && coinsKnown ? done(coins.sending) : null;
+  const known = ({ coins, coinsKnown }: Seen, done: (coins: Coins) => boolean) => (coins && coinsKnown ? done(coins) : null);
+  const sending = (now: Seen, done: (sending: Sending | null) => boolean) => known(now, coins => done(coins.sending));
   switch (name) {
     case 'make':
       return {
@@ -341,12 +384,56 @@ export function actOf(name: ActName, seen: Seen, value = ''): Act {
         method: 'POST', path: own + '/sending/cancel', body: { requestId: value },
         done: now => sending(now, last => last?.requestId !== value),
       };
+    case 'channel':
+      return {
+        method: 'POST', path: own + '/channel', body: {},
+        done: now => known(now, ({ channel, opening }) =>
+          channel?.reserve?.status !== 'asks' && opening?.waits !== 'ENDED' && opening?.waits !== 'FAILED'),
+      };
+    case 'leave':
+      return { method: 'POST', path: own + '/leaving', body: { address: value }, done: now => known(now, ({ leaving }) => leaving?.status === 'review') };
+    case 'agree':
+      return {
+        method: 'POST', path: own + '/leaving/confirm', body: value as Agreed,
+        done: now => known(now, ({ leaving }) => leaving?.status === 'agreed' && leaving.leastSats === (value as Agreed).leastSats),
+      };
+    case 'force':
+      return {
+        method: 'POST', path: own + '/leaving/force', body: value as Agreed,
+        done: now => known(now, ({ channel }) => !channel || channel.step === 'closed' || channel.step === 'forced'),
+      };
+    case 'stay':
+      return {
+        method: 'POST', path: own + '/leaving/cancel', body: { requestId: value },
+        done: now => known(now, ({ leaving }) => leaving?.requestId !== value),
+      };
     case 'remove':
       return { method: 'DELETE', path: '/api/wallets/' + wallet?.id, body: { name: value }, done: now => walletOf(now)?.id !== wallet?.id };
   }
 }
 
 export const askAct = ({ method, path, body }: Act) => ask<unknown>(method, path, body, ACT_MS);
+
+/** Whether what a refusal spoke of has passed since. What only answers its press never does. */
+export function hasPassed({ act, code }: { act: ActName; code: string }, now: Seen): boolean {
+  const { coins, coinsKnown, unreadable } = now;
+  if (code === 'REGISTRY_UNREADABLE') return !unreadable;
+  if (code === 'NOT_READY') return !!walletOf(now)?.ready;
+  if (!coins || !coinsKnown) return false;
+  const { channel, opening, leaving, sending } = coins;
+  switch (code) {
+    case 'NOT_SYNCED': case 'SERVER_AWAY': case 'CHANNELS_UNKNOWN': case 'COINS_UNKNOWN': return true;
+    case 'WALLET_HAS_CHANNELS': return act !== 'review' && !channel;
+    case 'CHANNEL_CLOSING': return act === 'review' && !channel;
+    case 'CHANNEL_OPENING': return channel?.step !== 'opening';
+    case 'WALLET_HAS_COINS': return !(coins.confirmedSats + coins.arrivingSats);
+    case 'STILL_SENDING': case 'ALREADY_SENDING': return sending?.status !== 'waiting' && sending?.status !== 'sent';
+    case 'ALREADY_LEAVING': return leaving?.status !== 'agreed';
+    case 'NO_COINS': return coins.freeSats > 0;
+    case 'NO_CHANNEL': return !!channel || !!opening;
+    default: return false;
+  }
+}
 
 export async function readPhrase(id: string): Promise<string> {
   const answer = await ask<{ mnemonic: string }>('POST', `${PATH}/${id}/recovery-phrase`, {});
@@ -365,47 +452,71 @@ export type WalletFace = {
   help: 'start' | 'server' | null;
   /** The words are still to be written down, or can be read again. */
   phrase: 'first' | 'again';
-  primary: { uri: string | null; says: string; wrong: boolean; offers: Offer[] | null; converts: boolean } | null;
-  deposit: { says: string | null; address: string | null; confirmed: string | null; arriving: string | null; note: string | null } | null;
-  sending: { form: boolean; says: string; last: Sending | null } | null;
-  removable: boolean;
+  primary: {
+    uri: string | null; says: string; wrong: boolean; offers: Offer[] | null; converts: boolean;
+    /** Whether another one can be named. */
+    free: boolean;
+  } | null;
+  channel: ChannelFace | null;
+  deposit: {
+    title: string; says: string | null; address: string | null; seeks: boolean;
+    confirmed: string | null; arriving: string | null; note: string | null;
+  } | null;
+  leaving: LeavingFace | null;
+  sending: { form: boolean; how: string; says: string; last: Sending | null } | null;
+  /** Why it cannot be removed. */
+  kept: string | null;
 };
 export type Face =
   | { kind: 'reading' | 'making'; status: string }
   | { kind: 'before'; status: string; makes: boolean }
   | WalletFace;
 
-function primaryFace({ module, primary: uri }: AssetWalletState, offers: Offer[] | null): WalletFace['primary'] {
+function primaryFace({ module, primary: uri }: AssetWalletState, { offers, coins }: Seen): WalletFace['primary'] {
   const node = module?.primary;
   const { primary } = words;
-  if (!uri) return { uri, says: primary.none, wrong: false, offers: null, converts: false };
-  if (!node?.connected) return { uri, says: primary.away, wrong: true, offers: null, converts: false };
-  if (node.converts === false) return { uri, says: primary.cannot, wrong: true, offers: null, converts: false };
-  if (!node.converts) return { uri, says: primary.connected, wrong: false, offers: null, converts: false };
-  return { uri, says: primary.converts, wrong: false, offers, converts: true };
+  const face = { uri, wrong: false, offers: null, converts: false, free: !coins?.channel };
+  if (!uri) return { ...face, says: primary.none };
+  if (!node?.connected) return { ...face, says: primary.away, wrong: true };
+  if (node.converts === false) return { ...face, says: face.free ? `${primary.cannot} ${primary.other}` : primary.cannot, wrong: true };
+  if (!node.converts) return { ...face, says: primary.connected };
+  return { ...face, says: primary.converts, offers, converts: true };
 }
 
 function depositFace({ coins, address }: Seen): WalletFace['deposit'] {
   const { deposit } = words;
-  if (!coins) return { says: null, address: null, confirmed: null, arriving: null, note: deposit.unknown };
-  const { confirmedSats, arrivingSats, minSats, maxSats } = coins;
+  const { title } = deposit;
+  if (!coins) return { title, says: null, address: null, seeks: false, confirmed: null, arriving: null, note: deposit.unknown };
+  const { confirmedSats, arrivingSats, minSats, maxSats, channel } = coins;
   const sum = confirmedSats + arrivingSats;
+  const amounts = { confirmed: sats(confirmedSats), arriving: arrivingSats ? sats(arrivingSats) : null };
+  if (!takesDeposits(coins))
+    return { title: deposit.beside, says: null, address: null, seeks: false, ...amounts, note: channel && STANDS.has(channel.step) ? deposit.enough : null };
   return {
+    title,
     says: address && (sum ? deposit.most(maxSats) : deposit.send(minSats, maxSats)),
     address,
-    confirmed: sats(confirmedSats),
-    arriving: arrivingSats ? sats(arrivingSats) : null,
+    seeks: !address,
+    ...amounts,
     note: sum > 0 && sum < minSats ? deposit.small(minSats) : null,
   };
 }
 
+/** The channels beside which other coins can be sent. */
+const STANDS = new Set<Channel['step']>(['confirming', 'open', 'waiting', 'closing', 'trouble']);
+
 function sendingFace({ coins }: Seen): WalletFace['sending'] {
-  const last = coins?.sending ?? null;
-  if (!coins || (!coins.confirmedSats && !last)) return null;
+  // What is sent at the end of the way out is told there.
+  if (!coins || coins.leaving) return null;
+  const { channel, freeSats, sending: last } = coins;
   const { sending } = words;
-  if (!last) return { form: true, says: sending.how, last };
+  const free = freeSats > 0 && (!channel || STANDS.has(channel.step));
+  if (!free && !last) return null;
+  const how = channel ? sending.beside : sending.how;
+  if (!last) return { form: true, how, says: how, last };
   return {
-    form: coins.confirmedSats > 0 && last.status === 'confirmed',
+    form: free && last.status === 'confirmed',
+    how,
     says: last.status === 'review' ? sending.amounts(last.amountSats, last.feeSats) : sending[last.status],
     last,
   };
@@ -427,17 +538,22 @@ export function faceOf(seen: Seen): Face {
   // It speaks of the network, and can as well be a wallet that a later version made.
   const code = reason?.code === 'WRONG_NETWORK' ? 'UPDATE_NEEDED' : reason?.code ?? '';
   const usable = ready && !phrasePending;
+  const lost = ready && seen.coinsCode === 'SERVER_AWAY';
+  const coins = usable ? seen.coins : null;
   return {
     kind: 'wallet',
     wallet: { id, name, network, primary },
-    status: !online ? away : ready ? words.running : words.reasons[code] ?? words.notReady,
-    wrong: !online || (!ready && code !== 'STARTING'),
+    status: !online ? away : lost ? words.reasons.ELECTRUM_UNREACHABLE : ready ? words.running : words.reasons[code] ?? words.notReady,
+    wrong: !online || lost || (!ready && code !== 'STARTING'),
     help: code === 'STOPPED' ? 'start'
-      : code === 'ELECTRUM_UNREACHABLE' && other && !sameServer(electrum, other.electrum) ? 'server' : null,
+      : (lost || code === 'ELECTRUM_UNREACHABLE') && other && !sameServer(electrum, other.electrum) ? 'server' : null,
     phrase: phrasePending ? 'first' : 'again',
-    primary: usable ? primaryFace(wallet, seen.offers) : null,
+    primary: usable ? primaryFace(wallet, seen) : null,
+    channel: coins && primary ? channelFace(coins) : null,
     deposit: usable && primary ? depositFace(seen) : null,
+    leaving: coins && leavingFace(coins),
     sending: usable ? sendingFace(seen) : null,
-    removable: ready || code === 'CANNOT_START_HERE',
+    kept: !ready && code !== 'CANNOT_START_HERE' ? words.remove.notNow
+      : coins?.channel || coins?.leaving?.status === 'agreed' ? words.remove.channel : null,
   };
 }

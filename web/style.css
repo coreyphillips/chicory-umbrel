@@ -175,6 +175,7 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid #8fa5e4; outlin
 .asset-wallet code { color: #f3ecdf; font-size: .8125rem; user-select: all; }
 .asset-wallet ul { margin: 12px 0 16px; padding: 0; list-style: none; }
 .asset-wallet li { margin-top: 4px; }
+.asset-wallet ol { margin: 12px 0 16px; padding-inline-start: 1.5rem; color: #b9ad9e; }
 .asset-wallet dl { margin: 12px 0 16px; }
 .asset-wallet dl > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 16px; }
 .asset-wallet dt { color: #b9ad9e; }
