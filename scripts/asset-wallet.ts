@@ -373,6 +373,7 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     const { leaving: out } = words;
     const where = field(words.sending.label);
     show(wallet(), beside());
+    await says(out.how);
     host.next.set('POST leaving', { code: 'BAD_ADDRESS' });
     await where.fill('bc1qmainnet');
     await where.press('Enter');
@@ -388,6 +389,7 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     await says(out.how);
     await where.fill(TO);
     await button(out.see).press('Enter');
+    await expect(button(out.confirm)).toBeVisible();
     const honest = host.answer;
     host.answer = (route, ...rest) => {
       const result = honest.call(host, route, ...rest);

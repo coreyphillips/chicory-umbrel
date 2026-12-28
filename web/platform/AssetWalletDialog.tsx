@@ -321,7 +321,7 @@ function AssetWalletPage({ id, network, onClose }: { id: string; network: string
     if (!usable) acts.push('primary', 'channel', ...LEAVES, ...SENDS);
   }
   // Drawn anew once the list can be read again, so that an old answer is gone.
-  const phrase = face.kind === 'wallet' && <Phrase key={String(page.unreadable)} page={page} face={face} />;
+  const phrase = face.kind === 'wallet' && <Phrase key={`${face.phrase} ${page.unreadable}`} page={page} face={face} />;
   return <dialog className="host-wallet-dialog asset-wallet" ref={dialog} aria-labelledby="asset-wallet-title" onCancel={onCancel}
     onFocus={({ target }) => { focused.current = { node: target, part: target.closest('section, .asset-wallet-removal') }; }}>
     <header><h2 id="asset-wallet-title" ref={title} tabIndex={-1}>{words.title}</h2>
