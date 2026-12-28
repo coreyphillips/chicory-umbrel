@@ -180,11 +180,16 @@ docker rm "$app_container"
 ### Asset wallets
 
 An asset wallet is a second kind of wallet, whose one channel can hold an
-asset. The manager makes one on regtest only, beside a bitcoin wallet, and the
-app has no page for it yet. It runs with a module whose two packages, `ts-tap`
-and `@ts-tap/beignet`, are not on npm. Put their tarballs into `vendor/` before
-the build, which then starts the packaged engine with the module once and fails
-if it does not run. An image built without them offers no asset wallet.
+asset. The manager makes one on regtest only, beside a bitcoin wallet. Its page
+is **Settings > Asset wallet**, which is there only on a network where the
+manager has such a wallet or can make one. The page makes the wallet, shows its
+recovery phrase, names the node it works with, takes a deposit, sends all coins
+back and removes it. It opens no channel yet.
+
+The wallet runs with a module whose two packages, `ts-tap` and
+`@ts-tap/beignet`, are not on npm. Put their tarballs into `vendor/` before the
+build, which then starts the packaged engine with the module once and fails if
+it does not run. An image built without them offers no asset wallet.
 
 ```sh
 docker build -f docker/Dockerfile -t "$COMPOSE_PROJECT_NAME:assets" .
