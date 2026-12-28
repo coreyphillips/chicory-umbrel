@@ -45,14 +45,17 @@ const FORCE_MS = 3600000;
 const ENDS_MS = 10000;
 const SETTLED_MS = 600000;
 const OFFERS_MS = 60000;
-// The engine's sizes: a closing transaction, one side's own ending, and the claim of our part of that.
+// The engine's sizes: a closing transaction, one side's own ending, and the claim of our part of that, with what it pays for the claim.
 const CLOSE_VBYTES = 180;
 const COMMITMENT_WEIGHT = 968;
-const CLAIM_VBYTES = 160;
+const CLAIM_VBYTES = 130;
+const CLAIM_RATE = 1.5;
+const MIN_CLAIM_RATE = 10;
 
 const over = ({ state }) => OVER.has(state);
 const funded = ({ state, fundingTxid }) => !!fundingTxid && state !== 'AWAITING_TX_SIGNATURES';
 const home = ({ end }) => end?.depth > 0;
+const endedAlone = ({ row, end }) => end?.alone ?? row.state !== 'CLOSED';
 const active = (sweep) => !!sweep && !['cancelled', 'confirmed'].includes(sweep.status);
 /** Whether an opening has had its time, of which a daemon that was started since only gets `resumesMs`. */
 const hangs = ({ opening }, { startedAt }, resumesMs = RESUMES_MS) => {
@@ -63,6 +66,7 @@ const hangs = ({ opening }, { startedAt }, resumesMs = RESUMES_MS) => {
 const inVain = ({ opening }, { rows, sweep }) => !!opening?.key && rows.length === opening.after && !active(sweep);
 const reserveOf = (sizeSats) => Math.max(Math.ceil(sizeSats / 100), MIN_RESERVE_SATS);
 const closeFee = (rate) => Math.ceil(CLOSE_VBYTES * rate);
+const claimFee = (rate) => Math.ceil(CLAIM_VBYTES * Math.max(MIN_CLAIM_RATE, CLAIM_RATE * rate));
 /** An upper bound, for an address of any kind. */
 const sendFee = (coins, rate) => Math.ceil((54 + 68 * coins) * rate);
 /** What arrives of this much after these fees, and the least of it when they double. */
@@ -111,9 +115,9 @@ class AssetChannel {
 			if (now.ends.some(({ end }) => !end)) throw httpError(409, 'CHANNELS_UNKNOWN', 'What became of the channel cannot be read now.');
 			const rate = await coins.feerate(rec, rt, true);
 			if (!rate) throw httpError(502, 'NO_FEE', 'The fee cannot be estimated now.');
-			const { heldSats, count } = whole(now, channel);
+			const { heldSats, owedSats, count } = whole(now, channel);
 			const openSats = channel.step === 'opening' ? rec.opening?.feeSats ?? 0 : 0;
-			const closeSats = now.live ? closeFee(rate) : 0;
+			const closeSats = now.live ? closeFee(rate) : channel.step === 'forced' && owedSats ? claimFee(rate) : 0;
 			const sendSats = sendFee(count, rate);
 			const result = arrives(heldSats - openSats, closeSats + sendSats);
 			if (result.aboutSats < LEFTOVER_SATS) throw httpError(409, 'NOT_WORTH', 'The fees now take all that this wallet holds.');
@@ -401,9 +405,9 @@ class AssetChannel {
 		if (!rate) return { waits: 'NO_FEE' };
 		const result = arrives(sum(sure), sendFee(sure.length, rate));
 		if (result.aboutSats < rec.leaving.leastSats) {
-			const [{ row, end }] = [...ends, NONE].sort((a, b) => a.end.depth - b.end.depth);
-			const beside = sum(sure.filter(({ txid }) => !end.txids.includes(txid)));
-			return { waits: 'LESS', why: row.state === 'FORCE_CLOSED' ? 'FORCED' : whyLess(rec, beside + row.localBalanceSats), now: result };
+			const [latest] = [...ends, NONE].sort((a, b) => a.end.depth - b.end.depth);
+			const beside = sum(sure.filter(({ txid }) => !latest.end.txids.includes(txid)));
+			return { waits: 'LESS', why: endedAlone(latest) ? 'FORCED' : whyLess(rec, beside + latest.row.localBalanceSats), now: result };
 		}
 		if (result.aboutSats < LEFTOVER_SATS) return { waits: 'NOT_WORTH' };
 		return { waits: 'SENDING', act: this._due(asset, 'sign', SEND_AGAIN_MS, () => this._sendAll(rec, rt, rate)) };
@@ -539,20 +543,20 @@ function ending(ends) {
 	const last = ends.findLast((one) => !home(one));
 	if (!last) return null;
 	const { row, end } = last;
-	return { step: row.state === 'CLOSED' ? 'closed' : 'forced', sizeSats: row.capacitySats, oursSats: row.localBalanceSats, owedSats: end?.owedSats ?? null };
+	return { step: endedAlone(last) ? 'forced' : 'closed', sizeSats: row.capacitySats, oursSats: row.localBalanceSats, owedSats: end?.owedSats ?? null };
 }
 
 /** What will be in the wallet once its channel is over, and in how many coins. */
 function whole({ live, ends, coins }, { step }) {
 	const ours = new Set([live?.fundingTxid, ...ends.flatMap(({ end }) => end?.txids ?? [])]);
 	const there = coins.filter(({ txid, height }) => height > 0 || ours.has(txid));
-	const owed = ends.reduce((sats, { end }) => sats + (end?.owedSats ?? 0), 0);
+	const owedSats = ends.reduce((sats, { end }) => sats + (end?.owedSats ?? 0), 0);
 	const inside = live && step !== 'opening' ? live.localBalanceSats : 0;
-	return { heldSats: sum(there) + owed + inside, count: there.length + 1 };
+	return { heldSats: sum(there) + owedSats + inside, owedSats, count: there.length + 1 };
 }
 
 /** The end of no channel, which any other one is later than. */
-const NONE = { row: { localBalanceSats: 0 }, end: { depth: Infinity, txids: [] } };
+const NONE = { row: { localBalanceSats: 0 }, end: { alone: false, depth: Infinity, txids: [] } };
 
 /** Something was paid since it was agreed to, or the fee is higher. */
 const whyLess = ({ leaving }, heldSats) => (heldSats < leaving.heldSats - leaving.openSats ? 'SPENT' : 'FEE');
@@ -560,7 +564,7 @@ const whyLess = ({ leaving }, heldSats) => (heldSats < leaving.heldSats - leavin
 /** What arrives after an ending by our side alone, whose own fee was fixed at the opening. */
 function forced({ opening }, heldSats, count, rate) {
 	const fixed = Math.floor((COMMITMENT_WEIGHT * (opening?.feeratePerKw ?? 250 * rate)) / 1000) + 2 * ANCHOR_SATS;
-	return arrives(heldSats - fixed, Math.ceil(CLAIM_VBYTES * rate) + sendFee(count, rate));
+	return arrives(heldSats - fixed, claimFee(rate) + sendFee(count, rate));
 }
 
 module.exports = { AssetChannel };

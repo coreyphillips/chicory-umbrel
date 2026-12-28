@@ -87,12 +87,14 @@ test('the money can be taken out of every channel that can be closed', () => {
 test('the review names each step with its fee, and its sum holds', () => {
   const close = 'The wallet and its primary node close the channel, for a fee of about 360 sats.';
   const send = 'The wallet sends everything to this address, for a fee of about 380 sats.';
-  for (const [step, first] of [
-    ['open', [close]], ['closing', [close]],
-    ['confirming', [out.steps.wait, close]], ['waiting', [out.steps.wait, close]],
-    ['closed', [out.steps.back]], ['forced', [out.steps.late]], [null, []],
-  ] as [Channel['step'] | null, string[]][]) {
-    const face = leavingFace(beside({ channel: step && channel(step), leaving: review(first.includes(close) ? {} : { closeSats: 0, aboutSats: 296473 }) }))!;
+  const late = 'That can take a day or longer, and Chicory has to run all that time.';
+  const back = 'What is yours in the channel comes back to this wallet';
+  for (const [step, first, fee = 0] of [
+    ['open', [close], 360], ['closing', [close], 360],
+    ['confirming', [out.steps.wait, close], 360], ['waiting', [out.steps.wait, close], 360],
+    ['closed', [back + '.']], ['forced', [`${back}, for a fee of about 1,300 sats. ${late}`], 1300], ['forced', [`${back}. ${late}`]], [null, []],
+  ] as [Channel['step'] | null, string[], number?][]) {
+    const face = leavingFace(beside({ channel: step && channel(step), leaving: review({ closeSats: fee, aboutSats: 296473 - fee }) }))!;
     assert.deepEqual(face.steps, [...first, send], String(step));
     assert.deepEqual(face.figures, [['Here now', '296,853 sats']]);
   }

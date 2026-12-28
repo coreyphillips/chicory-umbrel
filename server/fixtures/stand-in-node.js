@@ -58,6 +58,13 @@ function transaction(inputs, outputs) {
 	return tx;
 }
 
+/** Makes it one side's own ending, which carries its number in these two fields. */
+function numbered(tx) {
+	tx.locktime = 0x20000001;
+	tx.ins[0].sequence = 0x80000000;
+	return tx;
+}
+
 const parsed = new Map();
 function parse(txid, hex) {
 	if (!parsed.has(txid)) parsed.set(txid, Transaction.fromHex(hex));
@@ -196,6 +203,8 @@ function coins({ disk, chain, says: { coins: all = [], network = true, mined = f
 
 // How long our part of a channel that we end alone has to wait. The engine's own number is 144.
 const DELAY = 6;
+// After this many blocks on all of it the engine calls an ending by one side closed, like any other.
+const RESOLVED = 100;
 // How long the coins of an opening stay held once nobody speaks of it any more.
 const HOLD_MS = 600000;
 // The routes on which the engine takes the name of a call, and does it once for each.
@@ -218,6 +227,7 @@ function node({ disk, memory, chain, says, peer }) {
 	const isOpen = ({ txid }) => chain.depth(txid) >= 3;
 	const end = (opening, state, outputs) => {
 		const tx = transaction([{ txid: opening.txid, vout: 0 }], outputs);
+		if (state === 'FORCE_CLOSED') numbered(tx);
 		if (chain.send(tx)) Object.assign(opening, { state, end: tx.getId() });
 	};
 	const together = (opening, byThem) => {
@@ -232,7 +242,10 @@ function node({ disk, memory, chain, says, peer }) {
 	const claim = (opening) => {
 		if (!sweeps || opening.state !== 'FORCE_CLOSED' || chain.depth(opening.end) <= opening.delay) return;
 		const vout = chain.get(opening.end).tx.outs.findIndex(({ script }) => script.equals(locked('part' + opening.id)));
-		if (vout >= 0) chain.send(transaction([{ txid: opening.end, vout }], [[ours('claim' + opening.id), chain.get(opening.end).tx.outs[vout].value - 150 * rate]]));
+		if (vout < 0) return;
+		const tx = transaction([{ txid: opening.end, vout }], [[ours('claim' + opening.id), chain.get(opening.end).tx.outs[vout].value - 130 * Math.max(10, Math.ceil(1.5 * rate))]]);
+		chain.send(tx);
+		if (chain.depth(tx.getId()) > RESOLVED) opening.state = 'CLOSED';
 	};
 	const row = (opening) => {
 		const waiting = now.payments.filter(({ channel, status }) => channel === opening.id && status === 'PENDING').length;
@@ -364,4 +377,4 @@ function node({ disk, memory, chain, says, peer }) {
 	};
 }
 
-module.exports = { chainOf, coins, coinsOn, inMemory, locked, node, onDisk, ours, transaction };
+module.exports = { chainOf, coins, coinsOn, inMemory, locked, node, numbered, onDisk, ours, transaction };

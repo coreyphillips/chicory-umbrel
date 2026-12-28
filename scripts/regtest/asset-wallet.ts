@@ -247,26 +247,38 @@ try {
   await result('POST', own + '/leaving/confirm', { requestId: again.requestId, leastSats: again.leastSats });
   await settled('the end by the primary', ({ channel }) => channel?.step === 'forced');
   await refused('CHANNEL_CLOSING', 'DELETE', '/api/wallets/' + made.wallet.id, { name });
-  await until('the last transaction of all', async () => { mine(); return coins(); }, ({ leaving, sending }) => !leaving && sending?.address === last, 240000);
-  const { sending: end } = await coins();
+  // That costs more than an ending together, so nothing is sent before somebody agrees to less.
+  const mined = async () => { mine(); return coins(); };
+  const { leaving: less } = await until('its money to be back', mined, ({ leaving }) => leaving.waits === 'LESS', 240000);
+  assert.equal(less.why, 'FORCED');
+  assert.ok(less.now.aboutSats < again.leastSats);
+  await result('POST', own + '/leaving/confirm', { requestId: less.requestId, leastSats: less.now.leastSats });
+  const { sending: end } = await until('the last transaction of all', mined, ({ leaving, sending }) => !leaving && sending?.address === last);
   assert.equal(Math.round(rpc('getreceivedbyaddress', last) * 1e8), end.amountSats);
-  assert.ok(end.amountSats >= again.leastSats);
+  assert.ok(end.amountSats >= less.now.leastSats);
   const way = between(another, end.txid);
   // Two small outputs of the ending stay on the chain, where nobody needs them.
   assert.equal(way.leftSats, other.theirsSats + 2 * 330);
   assert.equal(end.amountSats + way.leftSats + way.feeSats, SECOND, 'some sats are missing');
   pass('Ended by the primary alone while the money was on its way out: it came home and arrived',
-    { deposited: SECOND, agreedLeast: again.leastSats, arrived: end.amountSats, left: way.leftSats, fees: way.fees });
+    { deposited: SECOND, agreedFirst: again.leastSats, agreedThen: less.now.leastSats, arrived: end.amountSats, left: way.leftSats, fees: way.fees });
 
   await refused('NAME_MISMATCH', 'DELETE', '/api/wallets/' + made.wallet.id, {});
   await refused('CHANNEL_CLOSING', 'DELETE', '/api/wallets/' + made.wallet.id, { name });
   await blocks(6);
-  await until('the end of its channels to be settled', () => request('DELETE', '/api/wallets/' + made.wallet.id, { name }), answer => answer.ok);
+  await until('the end of its channels to be settled', () => request('POST', own + '/stop'), answer => answer.ok);
+  await result('POST', own + '/start');
+  await ready();
+  // A hundred blocks later the engine calls every ending closed, as if both sides had signed it.
+  mine(100);
+  const states = () => result('GET', daemon + '/channels').then(rows => rows.map(({ state }: any) => state));
+  await until('the engine to be done with its channels', states, all => all.length === 2 && all.every((state: string) => state === 'CLOSED'));
+  await until('its removal', () => request('DELETE', '/api/wallets/' + made.wallet.id, { name }), answer => answer.ok);
   await refused('NOT_FOUND', 'GET', own);
   assert.deepEqual((await result('GET', '/api/asset-wallets')).wallets, []);
   assert.ok(lines().some(line => line.includes('recovery phrase shown')));
   assert.ok(!lines().join('\n').includes(mnemonic));
-  pass('Removed with its name typed, six blocks after its last channel, and its words are not in the log');
+  pass('It can stop six blocks after its last channel, and be removed long after that. Its words are not in the log');
 } finally {
   spawnSync('docker', ['rm', '-f', primary]);
   spawnSync('docker', ['volume', 'rm', primary]);

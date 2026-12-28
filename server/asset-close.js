@@ -32,6 +32,9 @@ function parse(hex, txid) {
 	return tx;
 }
 
+/** One side's own ending carries its number in these two fields. What both sign at a closing never does. */
+const byOneSide = ({ locktime, ins: [{ sequence }] }) => locktime >>> 24 === 0x20 && sequence >>> 24 === 0x80;
+
 const scriptHash = (script) => crypto.createHash('sha256').update(script).digest().reverse().toString('hex');
 const spends = (tx, txid, index) =>
 	tx.ins.some((input) => input.index === index && Buffer.from(input.hash).reverse().toString('hex') === txid);
@@ -40,9 +43,10 @@ const spends = (tx, txid, index) =>
  * `row` is the engine's row of a channel that is over, `own` the IDs of the
  * wallet's transactions. `depth` counts the blocks on all of the end, and is 0
  * until our part is in the wallet. `owedSats` is what the wallet does not see
- * yet, and `txids` what brings the rest.
+ * yet, and `txids` what brings the rest. `alone` is that one side ended it,
+ * and null while nothing has: the engine's own word for that changes later.
  */
-async function endOf(ask, { state, fundingTxid, fundingOutputIndex, localBalanceSats }, own) {
+async function endOf(ask, { fundingTxid, fundingOutputIndex, localBalanceSats }, own) {
 	const [{ height: tip }, hex] = await ask([['blockchain.headers.subscribe'], ['blockchain.transaction.get', fundingTxid, false]]);
 	const depthOf = ({ height }) => (height > 0 && height <= tip ? tip - height + 1 : 0);
 
@@ -61,10 +65,11 @@ async function endOf(ask, { state, fundingTxid, fundingOutputIndex, localBalance
 
 	const funding = parse(hex, fundingTxid);
 	const end = await spender(fundingTxid, funding, fundingOutputIndex);
-	if (!end) return { depth: 0, owedSats: localBalanceSats, txids: [] };
-	if (state === 'CLOSED') {
+	if (!end) return { alone: null, depth: 0, owedSats: localBalanceSats, txids: [] };
+	const alone = byOneSide(end.tx);
+	if (!alone) {
 		const here = own.has(end.txid) || localBalanceSats < LEFTOVER_SATS;
-		return { depth: here ? depthOf(end) : 0, owedSats: here ? 0 : localBalanceSats, txids: [end.txid] };
+		return { alone, depth: here ? depthOf(end) : 0, owedSats: here ? 0 : localBalanceSats, txids: [end.txid] };
 	}
 	// Ended by one side alone, our part is less by the fee and the two small outputs
 	// beside it, and comes in a transaction of its own, a day later or more.
@@ -81,7 +86,7 @@ async function endOf(ask, { state, fundingTxid, fundingOutputIndex, localBalance
 		came.push(by);
 	}
 	const all = owedSats < LEFTOVER_SATS;
-	return { depth: all ? Math.min(...came.map(depthOf)) : 0, owedSats: all ? 0 : owedSats, txids: came.map(({ txid }) => txid) };
+	return { alone, depth: all ? Math.min(...came.map(depthOf)) : 0, owedSats: all ? 0 : owedSats, txids: came.map(({ txid }) => txid) };
 }
 
 module.exports = { ANCHOR_SATS, LEFTOVER_SATS, askChain, endOf };

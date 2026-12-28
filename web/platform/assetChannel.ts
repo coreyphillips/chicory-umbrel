@@ -129,7 +129,7 @@ export const leavingWords = {
     wait: 'The wallet waits until the channel can be closed.',
     close: (fee: number) => `The wallet and its primary node close the channel, for a fee of about ${sats(fee)}.`,
     back: 'What is yours in the channel comes back to this wallet.',
-    late: `What is yours in the channel comes back to this wallet. ${late}`,
+    late: (fee: number) => `What is yours in the channel comes back to this wallet${fee ? `, for a fee of about ${sats(fee)}` : ''}. ${late}`,
     send: (fee: number) => `The wallet sends everything to this address, for a fee of about ${sats(fee)}.`,
   },
   time: `Each step waits for a block. ${block} All of it takes much longer when a fee is too low or the primary node is away. It goes on when you close this page.`,
@@ -278,7 +278,7 @@ export function leavingFace({ channel, leaving, sending }: Coins): LeavingFace |
       ...plain, address, says: text.review(leaving),
       steps: [
         ...(step === 'opening' || step === 'confirming' || step === 'waiting' ? [steps.wait] : []),
-        ...(closeSats ? [steps.close(closeSats)] : step === 'forced' ? [steps.late] : step ? [steps.back] : []),
+        ...(step === 'forced' ? [steps.late(closeSats)] : closeSats ? [steps.close(closeSats)] : step ? [steps.back] : []),
         steps.send(sendSats),
       ],
       figures: [[text.held, sats(heldSats)], ...(openSats ? [[text.openFee, sats(openSats)] as Figure] : [])],

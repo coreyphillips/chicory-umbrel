@@ -13,7 +13,7 @@ const assert = require('node:assert/strict');
 const { endOf } = require('./asset-close');
 const { PEER, TO, bench } = require('./fixtures/bench');
 const { box, until } = require('./fixtures/stand-in');
-const { chainOf, coinsOn, inMemory, locked, ours, transaction } = require('./fixtures/stand-in-node');
+const { chainOf, coinsOn, inMemory, locked, numbered, ours, transaction } = require('./fixtures/stand-in-node');
 
 const MINUTE = 60000;
 const DEPOSIT = 300000;
@@ -633,8 +633,13 @@ test('the way out', async (t) => {
 		await own.block();
 		const { leaving } = await own.block();
 		assert.deepEqual([leaving.waits, leaving.why], ['LESS', 'FORCED']);
-		assert.equal(leaving.now.aboutSats, HELD - 484 - 660 - 300 - 380);
+		assert.equal(leaving.now.aboutSats, HELD - 484 - 660 - 1300 - 380);
 		assert.equal(own.calls(PREPARE).length, 0);
+		await own.block(100);
+		assert.equal((await own.ask(({ channel }) => channel._ask(own.record(), 'GET', '/channels')))[0].state, 'CLOSED');
+		own.boot();
+		await own.step();
+		assert.equal((await own.page()).leaving.why, 'FORCED', 'the engine calls it closed by now');
 
 		const other = await opened({ closes: 'refused' });
 		const { requestId } = await agreed(other);
@@ -644,6 +649,20 @@ test('the way out', async (t) => {
 		assert.deepEqual([(await other.page()).leaving.waits, (await other.page()).leaving.why], ['LESS', 'SPENT']);
 		await other.stay({ requestId });
 		assert.equal((await other.page()).leaving, null);
+	});
+
+	await t.test('what brings our part home after an end by one side costs too, and the review says so before', async () => {
+		const own = await opened();
+		own.says.ends = 'force';
+		await own.step();
+		const { leaving } = await own.review();
+		const { heldSats, closeSats, sendSats, aboutSats, leastSats } = leaving;
+		assert.deepEqual([heldSats, closeSats, sendSats], [HELD - 484 - 660, 1300, 380]);
+		assert.deepEqual([aboutSats, leastSats], [heldSats - 1680, heldSats - 3360]);
+		await own.agree(leaving);
+		await own.block();
+		await own.block();
+		assert.deepEqual([(await own.page()).leaving.waits, own.chain.paidTo(TO)], ['SENT', [aboutSats]]);
 	});
 
 	await t.test('a payment on its way is not cut', async () => {
@@ -768,7 +787,7 @@ test('the way out', async (t) => {
 		const { leaving, channel } = await own.until((page) => page.leaving.force, { steps: 3 });
 		assert.ok(Date.now() - since >= 60 * MINUTE);
 		assert.equal(channel.step, 'closing');
-		assert.deepEqual(leaving.force, { aboutSats: HELD - 484 - 660 - 320 - 380, leastSats: HELD - 484 - 660 - 640 - 760 });
+		assert.deepEqual(leaving.force, { aboutSats: HELD - 484 - 660 - 1300 - 380, leastSats: HELD - 484 - 660 - 2600 - 760 });
 		assert.deepEqual(await own.force(requestId, { leastSats: leaving.force.aboutSats + 1 }), { error: 'FEE_CHANGED' });
 		assert.equal(own.calls(FORCE).length, 0);
 		const after = (await own.force(requestId, leaving.force)).leaving;
@@ -865,6 +884,8 @@ test('a channel that is over', async (t) => {
 		assert.equal((await own.page()).channel, null, 'the money is here before that');
 		await own.block();
 		assert.equal(await may(own), undefined);
+		await own.block(100);
+		assert.equal(await may(own), undefined, 'the engine calls it closed by now');
 	});
 
 	await t.test('a payment that was on its way can come back late', async () => {
@@ -912,7 +933,8 @@ test('what the chain says of an end', async (t) => {
 		const ask = async (questions) => questions.map(([method, ...params]) => chain.answer(method, params));
 		return { chain, funding, spend, end: (...own) => endOf(ask, row, new Set(own.map((tx) => tx.getId()))) };
 	};
-	const none = { depth: 0, owedSats: 50000, txids: [] };
+	const none = { depth: 0, owedSats: 50000, txids: [], alone: null };
+	const together = { alone: false, owedSats: 0 };
 
 	await t.test('closed together, it is home when the wallet has the transaction that spends it', async () => {
 		const { chain, funding, spend, end } = channel(50000, 'CLOSED');
@@ -920,10 +942,10 @@ test('what the chain says of an end', async (t) => {
 		const change = spend(funding, 0, [ours('elsewhere'), 89000]);
 		assert.deepEqual(await end(change), none, 'another output of the same transaction is no end');
 		const close = spend(funding, 1, [ours('back'), 49800], [locked('primary'), 50000]);
-		assert.deepEqual(await end(close), { depth: 0, owedSats: 0, txids: [close.getId()] });
+		assert.deepEqual(await end(close), { ...together, depth: 0, txids: [close.getId()] });
 		chain.mine(3);
-		assert.deepEqual(await end(close), { depth: 3, owedSats: 0, txids: [close.getId()] });
-		assert.deepEqual(await end(), { depth: 0, owedSats: 50000, txids: [close.getId()] }, 'a transaction that the wallet does not have');
+		assert.deepEqual(await end(close), { ...together, depth: 3, txids: [close.getId()] });
+		assert.deepEqual(await end(), { ...together, depth: 0, owedSats: 50000, txids: [close.getId()] }, 'a transaction that the wallet does not have');
 	});
 
 	await t.test('without anything of ours in it, the block is enough', async () => {
@@ -933,17 +955,23 @@ test('what the chain says of an end', async (t) => {
 		assert.equal((await end()).depth, 1);
 	});
 
-	await t.test('ended alone, it is home when all that is ours has come, and as deep as the last of it', async () => {
-		const { chain, funding, spend, end } = channel(50000, 'FORCE_CLOSED');
-		const commitment = spend(funding, 1, [locked('a'), 330], [locked('b'), 330], [locked('late'), 20000], [locked('ours'), 28840], [locked('primary'), 50000]);
+	// The engine calls it closed once it is a hundred blocks deep.
+	for (const state of ['FORCE_CLOSED', 'CLOSED']) await t.test('ended alone, it is home when all that is ours has come, and as deep as the last of it: ' + state, async () => {
+		const { chain, funding, end } = channel(50000, state);
+		const send = (from, vout, ...outputs) => transaction([{ txid: from.getId(), vout }], outputs);
+		const commitment = numbered(send(funding, 1, [locked('a'), 330], [locked('b'), 330], [locked('late'), 20000], [locked('ours'), 28840], [locked('primary'), 50000]));
+		const first = send(commitment, 2, [ours('first'), 19000]);
+		const second = send(commitment, 3, [ours('second'), 28000]);
+		const alone = (depth, owedSats, ...txs) => ({ alone: true, depth, owedSats, txids: txs.map((tx) => tx.getId()) });
+		chain.send(commitment);
 		chain.mine(2);
-		assert.deepEqual(await end(), { depth: 0, owedSats: 48840, txids: [commitment.getId()] });
-		spend(commitment, 4, [locked('away'), 49000]);
-		const first = spend(commitment, 2, [ours('first'), 19000]);
+		assert.deepEqual(await end(), alone(0, 48840, commitment));
+		chain.send(send(commitment, 4, [locked('away'), 49000]));
+		chain.send(first);
 		chain.mine();
-		assert.deepEqual(await end(first), { depth: 0, owedSats: 28840, txids: [commitment, first].map((tx) => tx.getId()) });
-		const second = spend(commitment, 3, [ours('second'), 28000]);
-		assert.deepEqual(await end(first, second), { depth: 0, owedSats: 0, txids: [commitment, first, second].map((tx) => tx.getId()) });
+		assert.deepEqual(await end(first), alone(0, 28840, commitment, first));
+		chain.send(second);
+		assert.deepEqual(await end(first, second), alone(0, 0, commitment, first, second));
 		chain.mine(4);
 		assert.equal((await end(first, second)).depth, 4);
 		assert.equal((await end(second)).depth, 0);
