@@ -8,6 +8,10 @@
  * conversion. Beside it, in notes/<wallet id>/, the stand-in leaves what it was
  * given and asked, and reads says.json at every turn, so that a test can change
  * its answers while it runs. box() puts an app over them.
+ *
+ * An answer is a result, a refusal ({ status, error }), 'silence' or 'exit'.
+ * { then: 'silence' } or { then: 'exit' } does what is asked first, so that
+ * only the answer is lost.
  */
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
@@ -23,6 +27,8 @@ const markers = require('../engine');
 const SAYS = 'says.json';
 const REGTEST = '0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206';
 const MAINNET = '000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f';
+const ASSET = 'a5'.repeat(32);
+const STARTED = Date.now();
 
 function json(file, otherwise) {
 	try {
@@ -77,6 +83,8 @@ function engine(root, { module = true, refusesAlone = false, real } = {}) {
 		},
 		environment: (id) => json(path.join(notes(id), 'environment.json')),
 		asked: (id) => lines(path.join(notes(id), 'asked')),
+		/** The transactions that reached the network, one line for each time. */
+		sent: (id) => lines(path.join(notes(id), 'sent')),
 		starts: (id) => lines(path.join(notes(id), 'starts')).length,
 		inits: () => lines(path.join(notes(''), 'inits')).map((line) => JSON.parse(line))
 	};
@@ -108,13 +116,22 @@ function cli({ root, real }) {
 	if (refusal && stays) setInterval(() => {}, 1000);
 	if (refusal) return refuse('START_FAILED', refusal);
 	process.on('SIGTERM', () => setTimeout(() => process.exit(0), says().ending ?? 0));
-	http.createServer((req, res) => {
-		const route = req.method + ' ' + req.url.split('?')[0];
+	http.createServer(async (req, res) => {
+		const { pathname, searchParams } = new URL(req.url, 'http://stand-in');
+		const route = req.method + ' ' + pathname;
 		fs.appendFileSync(path.join(own, 'asked'), req.method + ' ' + req.url + '\n');
-		req.resume();
-		const answer = { ...usual(), ...says() }[route] ?? (req.method === 'GET' ? [] : {});
-		if (answer === 'silence') return;
-		if (answer === 'exit') process.exit(1);
+		let body = '';
+		for await (const chunk of req) body += chunk;
+		const said = says()[route];
+		const lose = (how) => {
+			if (how === 'exit') process.exit(1);
+			return how === 'silence';
+		};
+		if (lose(said)) return;
+		const does = coins(own, says())[route];
+		const answer = (said?.then ? undefined : said) ?? does?.(body ? JSON.parse(body) : Object.fromEntries(searchParams)) ??
+			usual()[route] ?? (req.method === 'GET' ? [] : {});
+		if (lose(said?.then)) return;
 		const { status = 200, error } = answer;
 		res.writeHead(error ? status : 200, { 'Content-Type': 'application/json' });
 		res.end(JSON.stringify(error ? { ok: false, error } : { ok: true, result: answer }));
@@ -122,11 +139,13 @@ function cli({ root, real }) {
 		print({ ok: true, result: { message: 'Node started' } }));
 }
 
+/** What the daemon and its asset module answer when a test says nothing, in the shapes of the module's own types. */
 function usual() {
 	const nodeId = '02' + crypto.createHash('sha256').update(process.env.BEIGNET_ALIAS).digest('hex');
+	const peer = process.env.CHICORY_ASSET_PRIMARY ?? null;
 	const info = { role: 'wallet', ready: true, reason: null, network: process.env.BEIGNET_NETWORK, converts: true,
-		primary: { peer: process.env.CHICORY_ASSET_PRIMARY ?? null, connected: false, converts: null, reason: null },
-		backup: { state: 'unknown' }, failing: [] };
+		primary: { peer, connected: false, converts: null, reason: peer ? 'PEER_UNREACHABLE' : 'NO_PRIMARY' },
+		backup: { state: 'unknown' }, failing: [], now: STARTED };
 	return {
 		'GET /health': { status: 'ready', uptime: 1, blockHeight: 101, electrumConnected: true, peerCount: 0,
 			channelCount: 0, readyChannelCount: 0 },
@@ -135,7 +154,64 @@ function usual() {
 		'GET /x/assets/info': process.env.BEIGNET_EXTENSIONS ? info
 			: { status: 404, error: { code: 'NOT_FOUND', message: 'No route: GET /x/assets/info' } },
 		'GET /x/assets/state': { unit: null, channel: null, assetBalance: null, onChain: { assets: [], reason: null },
-			send: { maxUnits: '0', reason: 'NO_CHANNEL' }, receive: { maxUnits: '0', reason: 'NO_CHANNEL' }, othersClosing: 0, conversion: null }
+			send: { maxUnits: '0', reason: 'NO_CHANNEL' }, receive: { maxUnits: '0', reason: 'NO_CHANNEL' }, othersClosing: 0, conversion: null },
+		'GET /x/assets/assets': peer ? [{ assetId: ASSET, shortId: ASSET.slice(0, 6) + '\u{2026}' + ASSET.slice(-6), name: 'Regtest dollars',
+			ticker: 'TUSD', decimals: 2, source: 'issuer', bid: null, ask: null, priceAt: null, now: STARTED }]
+			: { status: 409, error: { code: 'NO_PRIMARY', message: 'This wallet has no primary, so there is nobody to ask.' } }
+	};
+}
+
+/**
+ * The coins that a test puts in says.json as `coins: [{ sats, height }]`, and the
+ * engine's sweeps of them. A sweep is one signed transaction: `prepare` keeps
+ * it, `submit` sends that one, however often it is asked, and another request is
+ * another one. With `network: false` nothing that is sent arrives, and `mined`
+ * is what a block has taken in.
+ */
+function coins(own, { coins: all = [], network = true, mined = false, age = 0 }) {
+	const file = path.join(own, 'sweeps.json');
+	const kept = () => json(file, {});
+	const refuse = (code, status = 400) => ({ status, error: { code, message: 'The engine says ' + code } });
+	const shown = ({ inputs, ...sweep }) => ({ ...sweep, status: sweep.status === 'submitted' && mined ? 'confirmed' : sweep.status });
+	const keep = (sweep) => {
+		fs.writeFileSync(file, JSON.stringify({ ...kept(), [sweep.requestId]: sweep }));
+		return shown(sweep);
+	};
+	const holds = (sweep, { txid }) => sweep.inputs.includes(txid);
+	const listed = () => all.map(({ sats, height = 100 }, i) => ({ txid: String(i).padStart(64, 'c'), vout: 0, valueSats: sats, height }))
+		.filter((coin) => !Object.values(kept()).some((sweep) => sweep.broadcastAccepted && holds(sweep, coin)))
+		.map((coin) => ({ ...coin, address: 'bcrt1qcoin', frozen: Object.values(kept()).some((sweep) => sweep.status !== 'cancelled' && holds(sweep, coin)) }));
+	return {
+		'GET /utxos': listed,
+		'POST /address/new': () => ({ address: 'bcrt1qdeposit' + all.length }),
+		'POST /address/validate': ({ address }) => ({ address, valid: address.startsWith('bcrt1') }),
+		'GET /fees/estimates': () => ({ fast: 4, normal: 2, slow: 1, minimum: 1, timestamp: 1 }),
+		'POST /onchain/sweep/prepare'({ requestId, address, satsPerVbyte, inputOutpoints, debitSats, maxFeeSats }) {
+			if (kept()[requestId]) return shown(kept()[requestId]);
+			const inputs = inputOutpoints.map(({ txid }) => txid);
+			const spent = listed().filter(({ txid, frozen }) => inputs.includes(txid) && !frozen);
+			if (spent.length !== inputs.length) return refuse('SWEEP_INPUT_UNAVAILABLE');
+			if (spent.reduce((sum, { valueSats }) => sum + valueSats, 0) !== debitSats) return refuse('SWEEP_QUOTE_EXPIRED');
+			const sweep = { requestId, address, status: 'preparing', debitSats, createdAt: Date.now() - age, inputs };
+			keep(sweep);
+			const feeSats = 110 * satsPerVbyte;
+			if (feeSats > maxFeeSats || debitSats - feeSats < 294) return refuse('SEND_FAILED');
+			const txid = crypto.createHash('sha256').update(requestId).digest('hex');
+			return keep({ ...sweep, status: 'prepared', txid, feeSats, amountSats: debitSats - feeSats });
+		},
+		'POST /onchain/sweep/submit'({ requestId }) {
+			const { error, ...sweep } = kept()[requestId] ?? {};
+			if (!sweep.txid || sweep.status === 'cancelled') return refuse('SWEEP_NOT_PREPARED', 409);
+			if (!network) return keep({ ...sweep, status: 'submitted', error: 'no answer' });
+			fs.appendFileSync(path.join(own, 'sent'), sweep.txid + '\n');
+			return keep({ ...sweep, status: 'submitted', broadcastAccepted: true });
+		},
+		'POST /onchain/sweep/cancel'({ requestId }) {
+			const sweep = kept()[requestId];
+			if (!sweep) return refuse('NOT_FOUND', 404);
+			return sweep.status === 'submitted' ? refuse('SWEEP_ALREADY_SUBMITTED', 409) : keep({ ...sweep, status: 'cancelled' });
+		},
+		'GET /onchain/sweep': ({ requestId }) => kept()[requestId] ? shown(kept()[requestId]) : refuse('NOT_FOUND', 404)
 	};
 }
 
