@@ -39,6 +39,7 @@ function bench(says = {}) {
 		memory = {};
 		late = [];
 		own.rt.proc = {};
+		own.rt.startedAt = Date.now();
 	};
 
 	/** The app starts on what is on the disk, and its daemon with it. */

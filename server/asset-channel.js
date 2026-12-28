@@ -33,7 +33,9 @@ const ARRIVING_BLOCKS = 6;
 const OPENINGS = 3;
 const PAYMENTS = 5;
 const OPEN_AGAIN_MS = 120000;
+// How long an opening may take, and how long what a new daemon takes up again of it.
 const HANGS_MS = 600000;
+const RESUMES_MS = 120000;
 const PAY_AGAIN_MS = 60000;
 const CLOSE_AGAIN_MS = 30000;
 const SEND_AGAIN_MS = 60000;
@@ -49,7 +51,10 @@ const CLAIM_VBYTES = 160;
 const over = ({ state }) => OVER.has(state);
 const funded = ({ state, fundingTxid }) => !!fundingTxid && state !== 'AWAITING_TX_SIGNATURES';
 const home = ({ end }) => end?.depth > 0;
-const hangs = ({ opening }) => Date.now() - (opening?.at ?? 0) > HANGS_MS;
+const hangs = ({ opening }, { startedAt }) => {
+	const at = opening?.at ?? 0;
+	return Date.now() - at > HANGS_MS || (startedAt > at && Date.now() - startedAt > RESUMES_MS);
+};
 const reserveOf = (sizeSats) => Math.max(Math.ceil(sizeSats / 100), MIN_RESERVE_SATS);
 const closeFee = (rate) => Math.ceil(CLOSE_VBYTES * rate);
 /** An upper bound, for an address of any kind. */
@@ -224,8 +229,9 @@ class AssetChannel {
 
 	/** A channel that nobody leaves: an opening that hangs is given up, and an open one gets its reserve. */
 	async _live(now, { step }) {
-		const { rec, rt: { asset }, live } = now;
-		if (step === 'opening') return { act: live.isOpener && hangs(rec) ? () => this._giveUp(now) : undefined };
+		const { rec, rt, live } = now;
+		const { asset } = rt;
+		if (step === 'opening') return { act: live.isOpener && hangs(rec, rt) ? () => this._giveUp(now) : undefined };
 		if (step !== 'open') return {};
 		const dueSats = reserveOf(live.capacitySats);
 		if (live.remoteBalanceSats >= dueSats) return {};
@@ -380,10 +386,10 @@ class AssetChannel {
 
 	/** The way out of a channel that stands. */
 	_closing(now, channel, rate) {
-		const { rec, rt: { asset }, away } = now;
+		const { rec, rt, away } = now;
 		const { step, blocks, payments } = channel;
 		if (step === 'asset' || step === 'trouble') return { waits: step.toUpperCase() };
-		if (step === 'opening') return { waits: 'OPENING', act: away || hangs(rec) ? () => this._giveUp(now) : undefined };
+		if (step === 'opening') return { waits: 'OPENING', act: away || hangs(rec, rt) ? () => this._giveUp(now) : undefined };
 		if (step === 'confirming') return { waits: 'BLOCKS', blocks };
 		if (step === 'waiting') return { waits: 'PRIMARY' };
 		if (step === 'closing') return { waits: 'CLOSING' };
@@ -392,7 +398,7 @@ class AssetChannel {
 		const { heldSats, count } = whole(now, channel);
 		const result = arrives(heldSats, closeFee(rate) + sendFee(count, rate));
 		if (result.aboutSats < rec.leaving.leastSats) return { waits: 'LESS', why: whyLess(rec, heldSats), now: result };
-		return { waits: 'CLOSING', act: this._due(asset, 'close', CLOSE_AGAIN_MS, () => this._close(now)) };
+		return { waits: 'CLOSING', act: this._due(rt.asset, 'close', CLOSE_AGAIN_MS, () => this._close(now)) };
 	}
 
 	async _close({ rec, live: { channelId } }) {

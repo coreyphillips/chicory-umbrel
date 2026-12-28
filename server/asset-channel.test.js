@@ -344,6 +344,16 @@ test('when the channel opens', async (t) => {
 		assert.equal(own.calls(OPEN).length, 1);
 	});
 
+	await t.test('a new daemon has two minutes to take it up again', async () => {
+		const own = await funded({ opens: 'unsigned' });
+		for (let i = 0; i < 2; i++) await own.step();
+		own.boot();
+		for (let i = 0; i < 2; i++) await own.step(MINUTE);
+		assert.deepEqual([own.calls(OPEN).length, own.calls('POST /channel/forceclose').length], [1, 0]);
+		await own.step();
+		assert.deepEqual([own.calls(OPEN).length, own.calls('POST /channel/forceclose').length], [2, 1]);
+	});
+
 	await t.test('one that is signed at the last moment is not given up', async () => {
 		const own = await funded({ opens: 'unsigned' });
 		own.before = (what) => { if (what === 'POST /peer/disconnect') delete own.says.opens; };
