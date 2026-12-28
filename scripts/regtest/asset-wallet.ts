@@ -1,16 +1,29 @@
-// The life of an asset wallet in the packaged app: made, stopped, started and removed.
+// The life of an asset wallet in the packaged app: made, stopped and started, its channel opened from a deposit,
+// everything taken out again, and removed. The app is killed in the middle of each step, and at the end every sat
+// is accounted for by the chain.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const manager = new URL(process.env.REGTEST_MANAGER_URL ?? '');
 assert.equal(manager.hostname, '127.0.0.1', 'Only the isolated loopback manager is accepted.');
 const container = process.env.REGTEST_MANAGER_CONTAINER ?? '';
 assert.ok(container, 'Supply the container of the packaged manager.');
 
+const bitcoin = process.env.REGTEST_BITCOIN_CONTAINER ?? '';
+assert.ok(bitcoin, 'Supply the container of the chain.');
+
+const docker = (...args: string[]) => execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1 << 28 }).trim();
+function rpc(method: string, ...params: unknown[]) {
+  const text = docker('exec', bitcoin, 'bitcoin-cli', '-datadir=/data', '-regtest', '-rpcwallet=chicory-test', method, ...params.map(String));
+  try { return JSON.parse(text); } catch { return text; }
+}
+const mine = (blocks = 1) => rpc('-generate', blocks);
+
 const OWNER = { 'Content-Type': 'application/json', 'x-chicory-asset-wallet': '1', 'x-chicory-remove-wallet': '1' };
 async function request(method: string, path: string, body?: unknown) {
   // Docker may publish the web port anew when the container starts again.
-  manager.port = execFileSync('docker', ['port', container, '3000'], { encoding: 'utf8' }).trim().split(':').at(-1)!;
+  manager.port = docker('port', container, '3000').split(':').at(-1)!;
   const response = await fetch(new URL(path, manager), { method, headers: OWNER, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   return { status: response.status, ...(await response.json()) };
 }
@@ -70,18 +83,180 @@ assert.deepEqual([stopped.running, stopped.ready, stopped.reason.code], [false, 
 await refused('NOT_READY', 'GET', daemon + '/balance');
 await result('POST', own + '/start');
 await ready();
-execFileSync('docker', ['restart', container], { stdio: 'ignore' });
+docker('restart', container);
 await until('the manager', () => result('GET', '/api/config'), Boolean, 60000);
 await ready();
 assert.equal((await read())['/info'].nodeId, nodeId);
 assert.equal((await result('POST', own + '/recovery-phrase')).mnemonic, mnemonic);
 pass('Stopped and started, and started with the app: the same wallet');
 
-await refused('NAME_MISMATCH', 'DELETE', '/api/wallets/' + made.wallet.id, {});
-await until('its first sync', () => request('DELETE', '/api/wallets/' + made.wallet.id, { name }), answer => answer.ok);
-await refused('NOT_FOUND', 'GET', own);
-assert.deepEqual((await result('GET', '/api/asset-wallets')).wallets, []);
-const logs = spawnSync('docker', ['logs', container], { encoding: 'utf8' });
-assert.match(logs.stdout, /recovery phrase shown/);
-assert.ok(!(logs.stdout + logs.stderr).includes(mnemonic));
-pass('Removed with its name typed, and its words are not in the log');
+// Its primary runs from the same image, on the same chain.
+const inspect = (format: string) => JSON.parse(docker('inspect', '-f', `{{json ${format}}}`, container));
+const [network] = Object.keys(inspect('.NetworkSettings.Networks'));
+const electrum = Object.fromEntries(inspect('.Config.Env').filter((line: string) => line.startsWith('DEFAULT_ELECTRUM_'))
+  .map((line: string) => line.replace('DEFAULT_', 'BEIGNET_').split('=')));
+const primary = network.replace(/_default$/, '') + '-primary';
+const DAEMON = 'http://127.0.0.1:2112';
+/** Asks the primary's own API, which no other container reaches. */
+function ofPrimary(method: string, route: string, body?: unknown) {
+  const ask = `fetch('${DAEMON}${route}',{method:'${method}',headers:{'Content-Type':'application/json',Authorization:'Bearer regtest'},` +
+    `body:${body === undefined ? 'undefined' : JSON.stringify(JSON.stringify(body))}}).then(r=>r.text()).then(t=>console.log(t))`;
+  const answer = JSON.parse(docker('exec', primary, 'node', '-e', ask));
+  assert.equal(answer.ok, true, `${method} ${route} of the primary: ${JSON.stringify(answer.error)}`);
+  return answer.result;
+}
+async function startPrimary() {
+  const env = {
+    ...electrum, HOME: '/data', BEIGNET_DATA_DIR: '/data/primary', BEIGNET_API_TOKEN: 'regtest', BEIGNET_NETWORK: 'regtest', BEIGNET_DAEMON_HOST: '127.0.0.1',
+    BEIGNET_DAEMON_PORT: '2112', BEIGNET_LISTEN_PORT: '9735', BEIGNET_FORWARDING_ENABLED: 'true', BEIGNET_EXTENSIONS: '/opt/beignet/assets/primary.js',
+  };
+  const module = '/opt/beignet/assets/primary.js';
+  const cli = 'node /opt/beignet/node_modules/beignet/dist/cli/cli.js';
+  docker('volume', 'create', primary);
+  docker('create', '--init', '--name', primary, '--network', network, '--network-alias', 'primary.test', '-v', primary + ':/data', '--entrypoint', 'sh',
+    ...Object.entries(env).flatMap(([key, value]) => ['-e', `${key}=${value}`]), inspect('.Config.Image'), '-c',
+    // The engine loads no module that somebody else could write.
+    `chown 0:0 ${module} && chmod 0644 ${module} && { [ -d /data/primary ] || ${cli} init --network regtest --asset-conversion >/dev/null; } && exec ${cli} start`);
+  docker('cp', fileURLToPath(new URL('asset-primary.cjs', import.meta.url)), `${primary}:${module}`);
+  docker('start', primary);
+  await until('the primary', async () => ofPrimary('GET', '/x/assets/info'), info => info.ready);
+  const offer = { assetId: '5a'.repeat(32), spreadPpm: 10000, maxUnitsOut: '1000', maxUnitsIn: '1000', dailyUnits: '1000' };
+  ofPrimary('POST', '/x/assets/primary/offers', { offers: [offer] });
+  return ofPrimary('GET', '/info').nodeId + '@primary.test:9735';
+}
+
+const coins = () => result('GET', own + '/coins');
+const lines = () => { const { stdout, stderr } = spawnSync('docker', ['logs', container], { encoding: 'utf8', maxBuffer: 1 << 28 }); return (stdout + stderr).split('\n'); };
+/** Ends the app as a power cut does, as soon as it says that it does this, and starts it again. */
+async function killAt(line: string, act: () => unknown) {
+  const count = () => lines().filter(each => each.includes(line)).length;
+  const before = count();
+  await act();
+  await until(`"${line}" in the log`, async () => count(), now => now > before);
+  docker('kill', container);
+  docker('start', container);
+  await ready();
+}
+/** What the wallet owns, once the server says that it is so. */
+const settled = (what: string, okay: (page: any) => unknown) => until(what, coins, page => !!okay(page), 240000);
+const blocks = async (count: number) => {
+  for (let i = 0; i < count; i++) { mine(); await new Promise(resolve => setTimeout(resolve, 1000)); }
+};
+const feeOf = (txid: string) => Math.round(rpc('getrawtransaction', txid, 2, rpc('getblockhash', heightOf(txid))).fee * 1e8);
+const heightOf = (txid: string) => rpc('getblockcount') - rpc('getrawtransaction', txid, 1).confirmations + 1;
+/** The transaction in a block that spends this one's output to the channel, whose size is known. */
+function spenderOf(txid: string): string {
+  for (let height = heightOf(txid); height <= rpc('getblockcount'); height++) {
+    const { tx } = rpc('getblock', rpc('getblockhash', height), 2);
+    const spender = tx.find(({ vin }: any) => vin.some((input: any) => input.txid === txid));
+    if (spender) return spender.txid;
+  }
+  throw new Error('Nothing spends ' + txid);
+}
+
+try {
+  const uri = await startPrimary();
+  assert.equal((await result('PATCH', own, { primary: uri })).primary, uri);
+  await until('the primary to be connected', () => result('GET', own), state => state.module?.primary?.converts);
+  let page = await settled('its first look at the chain', () => true);
+  assert.deepEqual([page.confirmedSats, page.channel, page.opening], [0, null, null]);
+  pass('Its primary can switch, and the wallet waits for a deposit', { min: page.minSats, max: page.maxSats });
+
+  // The deposit becomes a channel by itself, once, though the app dies while it opens it.
+  const DEPOSIT = 300000;
+  const { address } = await result('POST', own + '/deposit-address');
+  const deposited = rpc('sendtoaddress', address, DEPOSIT / 1e8);
+  const { opening: plan } = await settled('the deposit', ({ opening }) => opening?.waits === 'BLOCK');
+  pass('Beforehand it says what the deposit becomes', plan);
+  await killAt('opening a channel', () => mine());
+  page = await settled('the channel', ({ channel }) => channel?.step === 'confirming');
+  assert.equal(page.channel.sizeSats, plan.amountSats);
+  const row = () => result('GET', daemon + '/channels').then(rows => rows.find(({ state }: any) => !['CLOSED', 'FORCE_CLOSED'].includes(state)));
+  const { fundingTxid } = await row();
+  await killAt('paying the primary its reserve', () => blocks(3));
+  page = await settled('the reserve', ({ channel }) => channel?.step === 'open' && !channel.reserve && channel.theirsSats > 0);
+  const reserveSats = page.channel.theirsSats;
+  assert.equal(reserveSats, plan.reserveSats);
+  assert.equal(ofPrimary('GET', '/payments?direction=INCOMING').length, 1);
+  assert.equal(spenderOf(deposited), fundingTxid);
+  pass('Killed while it opened and while it paid the reserve: one channel, one payment', { channel: page.channel, beside: page.confirmedSats });
+
+  // What comes later is not the channel's, and goes back.
+  const LATER = 50000;
+  const back = rpc('getnewaddress');
+  rpc('sendtoaddress', address, LATER / 1e8);
+  mine();
+  await settled('a later deposit', ({ freeSats }) => freeSats === LATER);
+  const { sending: later } = await result('POST', own + '/sending', { address: back });
+  assert.equal(later.amountSats + later.feeSats, LATER);
+  await result('POST', own + '/sending/confirm', { requestId: later.requestId });
+  await refused('WALLET_HAS_CHANNELS', 'DELETE', '/api/wallets/' + made.wallet.id, { name });
+  mine();
+  await settled('its confirmation', ({ sending, freeSats }) => sending?.status === 'confirmed' && freeSats === 0);
+  assert.equal(Math.round(rpc('getreceivedbyaddress', back) * 1e8), later.amountSats);
+  pass('A later deposit was sent back beside the channel', { arrived: later.amountSats });
+
+  // Out: one press, then the primary is away for a while, and the app dies while it closes and while it sends.
+  const to = rpc('getnewaddress');
+  const { leaving: review } = await result('POST', own + '/leaving', { address: to });
+  assert.equal(review.heldSats - review.openSats - review.closeSats - review.sendSats, review.aboutSats);
+  docker('stop', primary);
+  await settled('the primary to be missed', ({ channel }) => channel.step === 'waiting');
+  await result('POST', own + '/leaving/confirm', { requestId: review.requestId, leastSats: review.leastSats });
+  await settled('the wait for the primary', ({ leaving }) => leaving.waits === 'PRIMARY' && !leaving.force);
+  await killAt('closing the channel', () => docker('start', primary));
+  await settled('the close', ({ channel }) => channel?.step === 'closed' || channel === null);
+  await killAt('sending all coins', () => mine());
+  const { sending: sent } = await settled('the last transaction', ({ leaving, sending }) => leaving?.waits === 'SENT' && sending?.status === 'sent');
+  mine();
+  page = await settled('the end', ({ leaving, sending }) => !leaving && sending?.status === 'confirmed');
+  assert.deepEqual([page.confirmedSats, page.arrivingSats, page.channel, page.opening.waits], [0, 0, null, 'ENDED']);
+  const arrived = Math.round(rpc('getreceivedbyaddress', to) * 1e8);
+  assert.equal(arrived, sent.amountSats);
+  assert.ok(arrived >= review.leastSats, 'less arrived than was agreed to');
+  const fees = [fundingTxid, spenderOf(fundingTxid), sent.txid].map(feeOf);
+  assert.equal(arrived + reserveSats + fees[0] + fees[1] + fees[2], DEPOSIT, 'some sats are missing');
+  pass('Killed while it closed and while it sent: everything arrived once, and every sat is accounted for',
+    { deposited: DEPOSIT, arrived, agreedLeast: review.leastSats, expected: review.aboutSats, reserve: reserveSats, fees: { open: fees[0], close: fees[1], send: fees[2] } });
+
+  // Money that comes now stays on the chain, until somebody asks for another channel. This one the primary ends alone.
+  const SECOND = 200000;
+  rpc('sendtoaddress', address, SECOND / 1e8);
+  mine();
+  await settled('a second deposit', ({ confirmedSats }) => confirmedSats === SECOND);
+  await blocks(2);
+  assert.deepEqual([(await coins()).channel, (await coins()).opening.waits], [null, 'ENDED']);
+  await result('POST', own + '/channel');
+  await settled('another channel', ({ channel }) => channel?.step === 'confirming');
+  await blocks(3);
+  const { channel: other } = await settled('its reserve', ({ channel }) => channel?.step === 'open' && !channel.reserve && channel.theirsSats > 0);
+  const { channelId, fundingTxid: second } = await row();
+  const last = rpc('getnewaddress');
+  const { leaving: again } = await result('POST', own + '/leaving', { address: last });
+  ofPrimary('POST', '/channel/forceclose', { channelId });
+  await result('POST', own + '/leaving/confirm', { requestId: again.requestId, leastSats: again.leastSats });
+  await settled('the end by the primary', ({ channel }) => channel?.step === 'forced');
+  await refused('CHANNEL_CLOSING', 'DELETE', '/api/wallets/' + made.wallet.id, { name });
+  await until('the last transaction of all', async () => { mine(); return coins(); }, ({ leaving, sending }) => !leaving && sending?.address === last, 240000);
+  const { sending: end } = await coins();
+  assert.equal(Math.round(rpc('getreceivedbyaddress', last) * 1e8), end.amountSats);
+  assert.ok(end.amountSats >= again.leastSats);
+  const ended = spenderOf(second);
+  // Both anchors stay on the chain, where nobody needs them.
+  const anchors = rpc('getrawtransaction', ended, 1).vout.filter(({ value }: any) => Math.round(value * 1e8) === 330).length * 330;
+  assert.equal(end.amountSats + other.theirsSats + anchors + feeOf(second) + feeOf(ended) + feeOf(end.txid), SECOND, 'some sats are missing');
+  pass('Ended by the primary alone while the money was on its way out: it came home and arrived', { deposited: SECOND, arrived: end.amountSats, agreedLeast: again.leastSats });
+
+  await refused('NAME_MISMATCH', 'DELETE', '/api/wallets/' + made.wallet.id, {});
+  await refused('CHANNEL_CLOSING', 'DELETE', '/api/wallets/' + made.wallet.id, { name });
+  await blocks(6);
+  await until('the end of its channels to be settled', () => request('DELETE', '/api/wallets/' + made.wallet.id, { name }), answer => answer.ok);
+  await refused('NOT_FOUND', 'GET', own);
+  assert.deepEqual((await result('GET', '/api/asset-wallets')).wallets, []);
+  assert.ok(lines().some(line => line.includes('recovery phrase shown')));
+  assert.ok(!lines().join('\n').includes(mnemonic));
+  pass('Removed with its name typed, six blocks after its last channel, and its words are not in the log');
+} finally {
+  spawnSync('docker', ['rm', '-f', primary]);
+  spawnSync('docker', ['volume', 'rm', primary]);
+}
