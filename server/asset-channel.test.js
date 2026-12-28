@@ -906,6 +906,7 @@ test('the way out', async (t) => {
 		await minutes(90);
 		await none('a fee that nobody knows');
 		delete own.says.estimated;
+		await own.step(MINUTE);
 		await own.step(600 * MINUTE);
 		await none('a machine that slept');
 		const { leaving, channel } = await own.until((page) => page.leaving.force, { steps: 6 });
