@@ -3,8 +3,11 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type Browser, type Locator, type Page } from '@playwright/test';
 import { answers, config, wallet as bitcoinWallet } from './held-channel.ts';
-import { coins, depositAddress, electrum, failing, Host, node, PHRASE, sending, TO, wallet } from '../web/platform/assetWallet.fixture.ts';
-import { words } from '../web/platform/assetWallet.ts';
+import { channelFace, leavingFace } from '../web/platform/assetChannel.ts';
+import {
+  agreed, beside, channel, coins, depositAddress, electrum, failing, Host, node, opening, PHRASE, plan, review, sending, TO, wallet,
+} from '../web/platform/assetWallet.fixture.ts';
+import { words, type Coins } from '../web/platform/assetWallet.ts';
 import { decodeQrPixels } from '../web/platform/decodeQrImage.ts';
 
 /*
@@ -123,6 +126,12 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     const heading = (name: string) => dialog.getByRole('heading', { name, exact: true });
     const field = (name: string) => dialog.getByRole('textbox', { name });
     const says = (text: string) => expect(dialog.getByText(text, { exact: true }).first()).toBeVisible();
+    /** Holds what has the focus, or what is under the mouse, until the page has taken it, however slow the machine is. */
+    const hold = async (device: { down(): Promise<void>; up(): Promise<void> }, taken: () => Promise<unknown>) => {
+      await device.down();
+      try { await taken(); } finally { await device.up(); }
+    };
+    const enter = { down: () => page.keyboard.down('Enter'), up: () => page.keyboard.up('Enter') };
     const show = (one: ReturnType<typeof wallet>, its: Host['coins'] = coins({ confirmedSats: 0 })) => {
       host.overview = { ...host.overview, wallets: [one] };
       host.coins = its;
@@ -228,15 +237,17 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     assert.deepEqual([host.of('POST phrase-saved'), host.of('POST deposit-address')], [[], []], 'a tap says nothing');
     // Its request is lost: they are not written down for the server, so they are asked for again.
     host.next.set('POST phrase-saved', 'lost request');
-    await button(recovery.saved).click({ delay: 1100 });
-    await expect(alert).toHaveText(words.problems.LOST as string);
+    await button(recovery.saved).hover();
+    await hold(page.mouse, () => expect(alert).toHaveText(words.problems.LOST as string));
     await expect(heading(recovery.pending)).toBeVisible();
     // They leave in a copy that keeps the width of the window they were in.
     await expect(word).toHaveCount(0);
     await sound('words-lost');
     await button(recovery.reveal).press('Enter');
-    await button(recovery.saved).press('Enter', { delay: 1100 });
-    await expect(heading(words.primary.title)).toBeFocused();
+    await expect(word).toBeVisible();
+    await button(recovery.saved).focus();
+    await expect(button(recovery.saved)).toBeFocused();
+    await hold(enter, () => expect(heading(words.primary.title)).toBeFocused());
     await expect(heading(recovery.heading)).toBeVisible();
     await expect(other.getByRole('heading', { name: words.primary.title })).toBeVisible();
 
@@ -307,7 +318,7 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     await expect(dialog.getByRole('listitem')).toHaveCount(0);
     await sound('primary-away');
     show(wallet({ module: { primary: { ...node, converts: false } } }));
-    await says(words.primary.cannot);
+    await says(`${words.primary.cannot} ${words.primary.other}`);
     await sound('primary-cannot-switch');
 
     // What arrives, and what is not known.
@@ -320,6 +331,138 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     await says(words.deposit.unknown);
     await expect(code).toHaveCount(0);
     await sound('deposit-unknown');
+    show(wallet(), 'SERVER_AWAY');
+    await says(words.reasons.ELECTRUM_UNREACHABLE);
+    await says(words.deposit.unknown);
+    await sound('deposit-server-away');
+
+    // The channel says beforehand what it will do, and then where the money is. The address is there until it opens.
+    const deposit = { confirmedSats: 0, arrivingSats: 300000 };
+    const later = { confirmedSats: 300000, arrivingSats: 50000 };
+    const there = { confirmedSats: 300000 };
+    const reserve = (status: NonNullable<NonNullable<Coins['channel']>['reserve']>['status']) =>
+      beside({ channel: channel('open', { reserve: { sats: plan.reserveSats, status } }) });
+    for (const [name, its] of [
+      ['before', coins({ confirmedSats: 0 })],
+      ['block', coins({ ...deposit, opening: opening('BLOCK', plan) })],
+      ['arriving', coins({ ...later, opening: opening('ARRIVING', { ...plan, amountSats: 324490, feeSats: 510, blocks: 4 }) })],
+      ['now', coins({ ...there, opening: opening('NOW', plan) })],
+      ['again', coins({ ...there, opening: opening('AGAIN', { ...plan, tries: 1 }) })],
+      ['fee-high', coins({ ...there, opening: opening('FEE_HIGH', { feeSats: 24500, mostSats: 15000 }) })],
+      ...(['PRIMARY_AWAY', 'PRIMARY_CANNOT', 'PRIMARY_SILENT', 'NO_OFFERS', 'NO_FEE', 'SENDING', 'REVIEW', 'FAILED', 'ENDED'] as const)
+        .map(waits => [waits.toLowerCase().replaceAll('_', '-'), coins({ ...there, opening: opening(waits) })] as const),
+      ['opening', beside({ ...there, freeSats: 0, channel: channel('opening', { oursSats: plan.amountSats, theirsSats: 0 }) })],
+      ['confirming', beside({ confirmedSats: 0, arrivingSats: 25000, channel: channel('confirming', { oursSats: plan.amountSats, theirsSats: 0, blocks: 0 }) })],
+      ['reserve-due', reserve('due')], ['reserve-paying', reserve('paying')], ['reserve-failed', reserve('failed')], ['reserve-asks', reserve('asks')],
+      ['open', beside()],
+      ['payment', beside({ channel: channel('open', { payments: 1 }) })],
+      ['coins-beside', beside({ confirmedSats: 95000, freeSats: 70000 })],
+      ['waiting', beside({ channel: channel('waiting') })],
+      ['closing', beside({ channel: channel('closing') })],
+      ['closed', beside({ channel: channel('closed', { owedSats: 271493 }) })],
+      ['forced', beside({ channel: channel('forced', { owedSats: 270709 }) })],
+      ['end-unknown', beside({ channel: channel('closed', { owedSats: null }) })],
+      ['trouble', beside({ freeSats: 25000, channel: channel('trouble') })],
+      ['asset', beside({ channel: channel('asset') })],
+    ] as [string, Coins][]) {
+      show(wallet(), its);
+      await says(channelFace(its)!.says);
+      await expect(code).toHaveCount(its.channel ? 0 : 1);
+      await expect(heading(words.leaving.title)).toHaveCount(its.channel ? 1 : 0);
+      await expect(button(words.primary.change)).toHaveCount(its.channel ? 0 : 1);
+      await sound('channel-' + name);
+    }
+    show(wallet(), coins({ opening: opening('ENDED') }));
+    await button(words.channel.another).press('Enter');
+    await says(words.channel.waits.NOW);
+    await expect(heading(words.channel.title)).toBeFocused();
+
+    // Out again: what arrives first, and then one press, whose answer is lost.
+    const { leaving: out } = words;
+    const where = field(words.sending.label);
+    show(wallet(), beside());
+    await says(out.how);
+    host.next.set('POST leaving', { code: 'BAD_ADDRESS' });
+    await where.fill('bc1qmainnet');
+    await where.press('Enter');
+    await expect(alert).toHaveText('This is not a bitcoin address on regtest.');
+    await sound('leaving-refused');
+    await where.fill(TO);
+    await where.press('Enter');
+    await says(leavingFace(beside({ leaving: review() }))!.says);
+    await expect(heading(out.title)).toBeFocused();
+    await expect(other.getByRole('button', { name: out.confirm })).toBeVisible();
+    await sound('leaving-review');
+    await button(out.cancel).press('Enter');
+    await says(out.how);
+    await where.fill(TO);
+    await button(out.see).press('Enter');
+    await expect(button(out.confirm)).toBeVisible();
+    const honest = host.answer;
+    host.answer = (route, ...rest) => {
+      const result = honest.call(host, route, ...rest);
+      return route === 'GET coins' ? 'NOT_SYNCED' : result;
+    };
+    host.next.set('POST leaving/confirm', 'lost answer');
+    await page.setViewportSize(PHONE);
+    await button(out.confirm).press('Enter');
+    await expect(alert).toHaveText(words.unknown('agree'));
+    await expect(heading(out.title)).toBeFocused();
+    await expect(alert).toBeInViewport({ ratio: 1 });
+    await sound('leaving-unknown');
+    host.answer = honest;
+    await says(out.waits.CLOSING);
+    await expect(alert).toHaveCount(0);
+    assert.equal(host.of('POST leaving/confirm').length, 1);
+    const less = (why: string) => agreed('LESS', { why, now: { aboutSats: 290000, leastSats: 283150 } });
+    const alone = { force: { aboutSats: 294029, leastSats: 292349 } };
+    for (const [name, its] of [
+      ['opening', beside({ ...there, freeSats: 0, channel: channel('opening'), leaving: agreed('OPENING') })],
+      ['held', coins({ ...there, leaving: agreed('HELD') })],
+      ['blocks', beside({ channel: channel('confirming', { blocks: 0 }), leaving: agreed('BLOCKS', { blocks: 0 }) })],
+      ['payment', beside({ channel: channel('open', { payments: 1 }), leaving: agreed('PAYMENT') })],
+      ['primary', beside({ channel: channel('waiting'), leaving: agreed('PRIMARY') })],
+      ['no-fee', beside({ leaving: agreed('NO_FEE') })],
+      ['closing', beside({ channel: channel('closing'), leaving: agreed('CLOSING') })],
+      ['closed', beside({ channel: channel('closed', { owedSats: 271493 }), leaving: agreed('CLOSED') })],
+      ['forced', beside({ channel: channel('forced', { owedSats: 270709 }), leaving: agreed('FORCED') })],
+      ['end-unknown', beside({ channel: channel('closed', { owedSats: null }), leaving: agreed('UNKNOWN') })],
+      ['trouble', beside({ freeSats: 25000, channel: channel('trouble'), leaving: agreed('TROUBLE') })],
+      ['earlier', coins({ confirmedSats: 271493, sending: sending('sent'), leaving: agreed('EARLIER') })],
+      ['sending', coins({ confirmedSats: 296493, leaving: agreed('SENDING') })],
+      ['refused-last', coins({ confirmedSats: 296493, leaving: agreed('REFUSED') })],
+      ['sent', coins({ confirmedSats: 0, sending: { ...sending('sent'), amountSats: 296113, feeSats: 380 }, leaving: agreed('SENT') })],
+      ['offered', coins({ confirmedSats: 0, sending: sending('waiting'), leaving: agreed('SENT') })],
+      ['not-worth', coins({ confirmedSats: 900, leaving: agreed('NOT_WORTH') })],
+      ['less-fee', beside({ leaving: less('FEE') })], ['less-spent', beside({ leaving: less('SPENT') })],
+      ['less-forced', coins({ confirmedSats: 295709, leaving: less('FORCED') })],
+      ['less-dear', beside({ leaving: agreed('LESS', { why: 'FEE', now: { aboutSats: 32253, leastSats: 0 } }) })],
+      ['alone-closing', beside({ channel: channel('closing'), leaving: agreed('CLOSING', alone) })],
+      ['alone', beside({ channel: channel('waiting'), leaving: agreed('PRIMARY', alone) })],
+    ] as [string, Coins][]) {
+      show(wallet(), its);
+      const { says: text, stop, force } = leavingFace(its)!;
+      await says(text);
+      await expect(code).toHaveCount(0);
+      await expect(heading(words.sending.title)).toHaveCount(0);
+      await expect(button(out.stop)).toHaveCount(stop ? 1 : 0);
+      await expect(button(out.alone.press)).toHaveCount(force ? 1 : 0);
+      await sound('leaving-' + name);
+    }
+    await button(words.remove.title).press('Enter');
+    await says(words.remove.channel);
+    await expect(button(words.remove.remove)).toHaveCount(0);
+    await sound('removal-not-with-a-channel');
+    await button(words.remove.title).press('Enter');
+    await button(out.alone.press).press('Enter');
+    await says(out.waits.FORCED);
+    assert.deepEqual(host.bodies.findLast(({ route }: any) => route === 'POST leaving/force'),
+      { route: 'POST leaving/force', body: { requestId: 'l1', leastSats: 292349 } });
+    show(wallet(), beside({ leaving: less('FEE') }));
+    await button(out.accept(283150)).press('Enter');
+    await says(out.waits.CLOSING);
+    await button(out.stop).press('Enter');
+    await says(out.how);
 
     // Sent back: the fee first, and then once, though the answer is lost.
     show(wallet(), coins());

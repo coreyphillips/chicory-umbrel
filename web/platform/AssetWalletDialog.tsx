@@ -2,7 +2,7 @@ import type { FormEvent, ReactNode } from 'react';
 import React, { useEffect, useId, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { problemText, words } from './assetWallet';
-import type { ActName, WalletFace } from './assetWallet';
+import type { ActName, Value, WalletFace } from './assetWallet';
 import { focusBrowserNode } from './browserFocus';
 import { copyText } from './clipboard';
 import { useAssetWallet } from './useAssetWallet';
@@ -17,7 +17,7 @@ type Page = ReturnType<typeof useAssetWallet>;
 
 /** A button of this page. While something is under way it keeps the focus and does nothing. */
 function Press({ page, act, value, ready = true, look = 'primary', type = 'button', children }: {
-  page: Page; act: ActName; value?: string; ready?: boolean;
+  page: Page; act: ActName; value?: Value; ready?: boolean;
   look?: 'primary' | 'danger' | 'link'; type?: 'button' | 'submit'; children: ReactNode;
 }) {
   const { pending, online } = page;
@@ -41,6 +41,30 @@ function Outcome({ page: { pending, problem }, network, acts }: { page: Page; ne
 function Part({ title, children }: { title: string; children: ReactNode }) {
   const id = useId();
   return <section aria-labelledby={id}><h3 id={id} tabIndex={-1}>{title}</h3>{children}</section>;
+}
+
+function Figures({ figures }: { figures: [label: string, value: string][] }) {
+  return figures.length ? <dl aria-live="polite">
+    {figures.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+  </dl> : null;
+}
+
+const Notes = ({ notes }: { notes: string[] }) => <>{notes.map(note => <p key={note}>{note}</p>)}</>;
+
+function AddressForm({ page, act, how, children }: { page: Page; act: ActName; how?: string; children: ReactNode }) {
+  const [address, setAddress] = useState('');
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    void page.run(act, address);
+  }
+  return <form onSubmit={submit}>
+    {how && <p>{how}</p>}
+    <label>{words.sending.label}
+      <input autoCapitalize="none" autoCorrect="off" autoComplete="off" spellCheck={false} value={address}
+        onChange={event => setAddress(event.target.value.trim())} />
+    </label>
+    <Press page={page} act={act} type="submit" ready={!!address}>{children}</Press>
+  </form>;
 }
 
 function Phrase({ page, face: { wallet, phrase } }: { page: Page; face: WalletFace }) {
@@ -97,7 +121,7 @@ function Primary({ page, network, primary, editing, onEdit }: {
   page: Page; network: string; primary: NonNullable<WalletFace['primary']>;
   editing: boolean; onEdit: (editing: boolean) => void;
 }) {
-  const { offers, uri } = primary;
+  const { offers, uri, free } = primary;
   const text = words.primary;
   return <Part title={text.title}>
     <p role="status" data-wrong={primary.wrong}>{primary.says}</p>
@@ -113,7 +137,7 @@ function Primary({ page, network, primary, editing, onEdit }: {
       <p>{words.bitcoinOnly}</p>
     </>}
     {uri && !editing
-      ? <button type="button" className="host-dialog-link" onClick={() => onEdit(true)}>{text.change}</button>
+      ? free && <button type="button" className="host-dialog-link" onClick={() => onEdit(true)}>{text.change}</button>
       : <PrimaryForm page={page} suggested={uri ? '' : page.other?.primary ?? ''} onDone={() => onEdit(false)}>
         {uri && <button type="button" className="host-dialog-link" onClick={() => onEdit(false)}>{text.keep}</button>}
       </PrimaryForm>}
@@ -144,30 +168,65 @@ function Address({ address }: { address: string }) {
   </>;
 }
 
+function Channel({ page, network, channel }: { page: Page; network: string; channel: WalletFace['channel'] }) {
+  return <Part title={words.channel.title}>
+    {channel?.about && <p>{channel.about}</p>}
+    <p role="status" data-wrong={channel?.wrong}>{channel?.says}</p>
+    {channel && <>
+      <Figures figures={channel.figures} />
+      <Notes notes={channel.notes} />
+      {channel.press && <Press page={page} act="channel">{channel.press}</Press>}
+    </>}
+    <Outcome page={page} network={network} acts={['channel']} />
+  </Part>;
+}
+
 function Deposit({ deposit }: { deposit: NonNullable<WalletFace['deposit']> }) {
   const text = words.deposit;
+  const { title, says, address, seeks, confirmed, arriving, note } = deposit;
+  return <Part title={title}>
+    {says && <p>{says}</p>}
+    {address && <Address address={address} />}
+    {seeks && <p>{text.seeking}</p>}
+    <Figures figures={[...(confirmed ? [[text.confirmed, confirmed] as [string, string]] : []), ...(arriving ? [[text.arriving, arriving] as [string, string]] : [])]} />
+    {note && <p>{note}</p>}
+  </Part>;
+}
+
+const LEAVES: ActName[] = ['leave', 'agree', 'stay', 'force'];
+
+/** The way out of the channel. While nobody knows what the wallet holds there is only what became of the press. */
+function TakeOut({ page, network, leaving }: { page: Page; network: string; leaving: WalletFace['leaving'] }) {
+  const text = words.leaving;
   return <Part title={text.title}>
-    {deposit.says && <p>{deposit.says}</p>}
-    {deposit.address ? <Address address={deposit.address} /> : deposit.confirmed && <p>{text.seeking}</p>}
-    <dl aria-live="polite">
-      {deposit.confirmed && <div><dt>{text.confirmed}</dt><dd>{deposit.confirmed}</dd></div>}
-      {deposit.arriving && <div><dt>{text.arriving}</dt><dd>{deposit.arriving}</dd></div>}
-    </dl>
-    {deposit.note && <p>{deposit.note}</p>}
+    <p role="status" data-wrong={leaving?.wrong}>{leaving?.says}</p>
+    {leaving && <>
+      {leaving.address && <p>{words.sending.label}<br /><code>{leaving.address}</code></p>}
+      {leaving.steps.length > 0 && <ol>{leaving.steps.map(step => <li key={step}>{step}</li>)}</ol>}
+      <Figures figures={leaving.figures} />
+      <Notes notes={leaving.notes} />
+      {leaving.txid && <p>{words.sending.transaction}<br /><code>{leaving.txid}</code></p>}
+      {leaving.agree && <Press page={page} act="agree" value={leaving.agree.value}>{leaving.agree.label}</Press>}
+      {leaving.force && <>
+        <Notes notes={leaving.force.notes} />
+        <Press page={page} act="force" value={leaving.force.value} look="danger">{text.alone.press}</Press>
+      </>}
+      {leaving.stop && <>
+        {leaving.stop.says && <p>{leaving.stop.says}</p>}
+        <Press page={page} act="stay" value={leaving.stop.requestId} look="link">{leaving.stop.label}</Press>
+      </>}
+      {leaving.form && <AddressForm page={page} act="leave">{text.see}</AddressForm>}
+    </>}
+    <Outcome page={page} network={network} acts={LEAVES} />
   </Part>;
 }
 
 const SENDS: ActName[] = ['review', 'send', 'cancel'];
 
 function SendBack({ page, network, sending }: { page: Page; network: string; sending: WalletFace['sending'] }) {
-  const [address, setAddress] = useState('');
   // While nobody knows what the wallet holds there is only what became of the press.
-  const { form, says, last } = sending ?? { form: false, says: '', last: null };
+  const { form, how, says, last } = sending ?? { form: false, how: '', says: '', last: null };
   const text = words.sending;
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    void page.run('review', address);
-  }
   return <Part title={text.title}>
     <p role="status">{says}</p>
     {last && <>
@@ -177,20 +236,14 @@ function SendBack({ page, network, sending }: { page: Page; network: string; sen
         <Press page={page} act="send" value={last.requestId}>{text.send}</Press>
         <Press page={page} act="cancel" value={last.requestId} look="link">{text.cancel}</Press>
       </> : <p>{text.transaction}<br /><code>{last.txid}</code></p>}
+      {(last.status === 'waiting' || last.status === 'sent') && <p>{words.channel.slow}</p>}
     </>}
-    {form && <form onSubmit={submit}>
-      {last && <p>{text.how}</p>}
-      <label>{text.label}
-        <input autoCapitalize="none" autoCorrect="off" autoComplete="off" spellCheck={false} value={address}
-          onChange={event => setAddress(event.target.value.trim())} />
-      </label>
-      <Press page={page} act="review" type="submit" ready={!!address}>{text.see}</Press>
-    </form>}
+    {form && <AddressForm page={page} act="review" how={last ? how : undefined}>{text.see}</AddressForm>}
     <Outcome page={page} network={network} acts={SENDS} />
   </Part>;
 }
 
-function Removal({ page, face: { wallet, removable }, open, onOpen }: {
+function Removal({ page, face: { wallet, kept }, open, onOpen }: {
   page: Page; face: WalletFace; open: boolean; onOpen: (open: boolean) => void;
 }) {
   const [typed, setTyped] = useState('');
@@ -201,14 +254,14 @@ function Removal({ page, face: { wallet, removable }, open, onOpen }: {
   }
   return <div className="asset-wallet-removal">
     <button type="button" className="host-dialog-link" aria-expanded={open} onClick={() => { setTyped(''); onOpen(!open); }}>{text.title}</button>
-    {open && (removable ? <form onSubmit={submit}>
+    {open && (kept ? <p>{kept}</p> : <form onSubmit={submit}>
       <p>{text.loses}</p>
       <label>{text.name(wallet.name)}
         <input autoCapitalize="none" autoCorrect="off" autoComplete="off" spellCheck={false} value={typed}
           onChange={event => setTyped(event.target.value)} />
       </label>
       <Press page={page} act="remove" look="danger" type="submit" ready={typed === wallet.name}>{text.remove}</Press>
-    </form> : <p>{text.notNow}</p>)}
+    </form>)}
     {open && <Outcome page={page} network={wallet.network} acts={['remove']} />}
   </div>;
 }
@@ -226,7 +279,8 @@ function AssetWalletPage({ id, network, onClose }: { id: string; network: string
   const usable = face.kind === 'wallet' && !!face.primary;
   const offered = face.kind === 'before' && face.makes;
   const last = page.pending?.name ?? page.problem?.act;
-  const sends = usable && !!last && SENDS.includes(last);
+  /** A part stays while one of its presses is not settled, so that what became of it is in sight. */
+  const stays = (acts: ActName[]) => usable && !!last && acts.includes(last);
   if (face.kind === 'wallet' && !had) setHad(true);
   if (face.kind !== 'wallet' && form) setForm(null);
 
@@ -264,9 +318,10 @@ function AssetWalletPage({ id, network, onClose }: { id: string; network: string
   if (face.kind !== 'wallet') acts.push('remove', 'saved');
   else {
     if (form !== 'removal') acts.push('remove');
-    if (!face.primary) acts.push('primary');
-    if (!face.sending && !sends) acts.push(...SENDS);
+    if (!usable) acts.push('primary', 'channel', ...LEAVES, ...SENDS);
   }
+  // Drawn anew once the list can be read again, so that an old answer is gone.
+  const phrase = face.kind === 'wallet' && <Phrase key={`${face.phrase} ${page.unreadable}`} page={page} face={face} />;
   return <dialog className="host-wallet-dialog asset-wallet" ref={dialog} aria-labelledby="asset-wallet-title" onCancel={onCancel}
     onFocus={({ target }) => { focused.current = { node: target, part: target.closest('section, .asset-wallet-removal') }; }}>
     <header><h2 id="asset-wallet-title" ref={title} tabIndex={-1}>{words.title}</h2>
@@ -285,11 +340,13 @@ function AssetWalletPage({ id, network, onClose }: { id: string; network: string
     {offered && <Press page={page} act="make">{words.make}</Press>}
     {face.kind === 'before' && !offered && <p>{problemText('make', 'ASSETS_UNAVAILABLE', network)}</p>}
     {face.kind === 'wallet' && <React.Fragment key={face.wallet.id}>
-      {face.phrase === 'first' && <Phrase page={page} face={face} />}
+      {face.phrase === 'first' && phrase}
       {face.primary && <Primary page={page} network={network} primary={face.primary} editing={form === 'primary'} onEdit={editing => openForm(editing ? 'primary' : null)} />}
+      {(face.channel || stays(['channel'])) && <Channel page={page} network={network} channel={face.channel} />}
       {face.deposit && <Deposit deposit={face.deposit} />}
-      {(face.sending || sends) && <SendBack page={page} network={network} sending={face.sending} />}
-      {face.phrase === 'again' && <Phrase page={page} face={face} />}
+      {(face.leaving || stays(LEAVES)) && <TakeOut page={page} network={network} leaving={face.leaving} />}
+      {(face.sending || stays(SENDS)) && <SendBack page={page} network={network} sending={face.sending} />}
+      {face.phrase === 'again' && phrase}
       <Removal page={page} face={face} open={form === 'removal'} onOpen={open => openForm(open ? 'removal' : null)} />
     </React.Fragment>}
   </dialog>;

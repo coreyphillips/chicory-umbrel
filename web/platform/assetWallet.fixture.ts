@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import type { AssetWalletState, Coins, Offer, Sending } from './assetWallet.ts';
+import type { Channel, Leaving, Opening } from './assetChannel.ts';
+import type { AssetWalletState, Coins, Sending } from './assetWallet.ts';
 
 /* What the tests put in place of Chicory's server, for the asset wallet's page and for nothing else. */
 const PATH = '/api/asset-wallets';
@@ -21,9 +22,24 @@ export const wallet = (over: Partial<AssetWalletState> = {}): AssetWalletState =
 export const failing = (code: string, over: Partial<AssetWalletState> = {}): AssetWalletState =>
   wallet({ ready: false, running: false, module: null, reason: { code, message: 'The server says ' + code, retrying: true }, ...over });
 export const coins = (over: Partial<Coins> = {}): Coins =>
-  ({ confirmedSats: 150000, arrivingSats: 0, minSats: 100000, maxSats: 1025000, sending: null, ...over });
+  ({ confirmedSats: 150000, arrivingSats: 0, freeSats: over.confirmedSats ?? 150000, minSats: 100000, maxSats: 1025000, keptSats: 25000,
+    sending: null, channel: null, opening: null, leaving: null, ...over });
 export const sending = (status: Sending['status'], requestId = 'r1'): Sending =>
   ({ requestId, address: TO, amountSats: 149780, feeSats: 220, txid: 'ab'.repeat(32), status });
+
+
+/** What a deposit of 300,000 sats becomes. */
+export const plan = { amountSats: 274650, feeSats: 350, keptSats: 25000, reserveSats: 2797, laterSats: 0 };
+export const opening = (waits: Opening['waits'], over: Partial<Opening> = {}): Opening => ({ waits, tries: 0, ...over });
+/** Of one in trouble the engine lists nothing on either side. */
+export const channel = (step: Channel['step'], over: Partial<Channel> = {}): Channel =>
+  ({ step, sizeSats: 274650, oursSats: step === 'trouble' ? 0 : 271853, theirsSats: step === 'trouble' ? 0 : 2797, payments: 0, blocks: null, needed: 3, reserve: null, ...over });
+/** Of a wallet with that channel. */
+export const beside = (over: Partial<Coins> = {}): Coins => coins({ confirmedSats: 25000, freeSats: 0, channel: channel('open'), ...over });
+export const leaving = { requestId: 'l1', address: TO, leastSats: 295373 };
+export const review = (over = {}): Leaving =>
+  ({ ...leaving, status: 'review', heldSats: 296853, openSats: 0, closeSats: 360, sendSats: 380, aboutSats: 296113, ...over });
+export const agreed = (waits: Extract<Leaving, { status: 'agreed' }>['waits'], over = {}): Leaving => ({ ...leaving, status: 'agreed', waits, ...over });
 
 /** Chicory on an Umbrel, as far as the asset wallet's page asks it. It can lose a request or an answer. */
 export class Host {
@@ -62,7 +78,7 @@ export class Host {
       : Response.json({ ok: true, result });
   };
 
-  answer(route: string, id: string | undefined, body: Record<string, string>): unknown {
+  answer(route: string, id: string | undefined, body: Record<string, any>): unknown {
     const [one] = this.overview.wallets;
     const change = (over: Partial<AssetWalletState>) => {
       this.overview = { ...this.overview, wallets: [{ ...one, ...over }] };
@@ -88,6 +104,13 @@ export class Host {
       this.coins = { ...this.coins, confirmedSats: 0, sending: { ...this.coins.sending!, status: 'sent' } };
     }
     if (route === 'POST sending/cancel') this.coins = { ...this.coins, sending: null };
+    if (route === 'POST channel') this.coins = { ...this.coins, opening: opening('NOW', plan) };
+    if (route === 'POST leaving') this.coins = { ...this.coins, leaving: review() };
+    if (route.startsWith('POST leaving/')) assert.equal(body.requestId, this.coins.leaving?.requestId);
+    if (route === 'POST leaving/confirm') this.coins = { ...this.coins, leaving: agreed('CLOSING', { leastSats: body.leastSats }) };
+    if (route === 'POST leaving/cancel') this.coins = { ...this.coins, leaving: null };
+    if (route === 'POST leaving/force')
+      this.coins = { ...this.coins, channel: channel('forced', { owedSats: 270709 }), leaving: agreed('FORCED', { leastSats: body.leastSats }) };
     return this.coins;
   }
 }

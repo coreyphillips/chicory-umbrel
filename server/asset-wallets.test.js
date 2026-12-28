@@ -15,6 +15,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { ORDINARY, box, electrum, freePorts, until } = require('./fixtures/stand-in');
+const { locked, transaction } = require('./fixtures/stand-in-node');
 
 const PEER = '02' + '11'.repeat(32);
 const PRIMARY = PEER + '@127.0.0.1:9735';
@@ -291,13 +292,27 @@ test('asset wallets', { concurrency: 8 }, async (t) => {
 
 	t.test('removal waits until every channel is over and nothing is left', async (t) => {
 		const { own, id, says, remove, state, restart, reaches, standIn } = await ready(t);
-		const over = { state: 'CLOSED', closeStatus: { resolution: 'resolved' } };
+		const { chain } = own;
+		const deposit = chain.deposit(100000);
+		const funding = transaction([{ txid: deposit, vout: 0 }], [[locked('channel'), 90000]]);
+		const over = { channelId: 'c1', state: 'CLOSED', fundingTxid: funding.getId(), fundingOutputIndex: 0, localBalanceSats: 500 };
+		chain.send(funding);
+		chain.mine();
+		const refused = async (answers) => {
+			says(answers);
+			return code(await remove(id));
+		};
+		assert.deepEqual(await refused({ 'GET /channels': [over] }), [409, 'CHANNEL_CLOSING'], 'its engine says so, and the chain does not');
+		chain.send(transaction([{ txid: funding.getId(), vout: 0 }], [[locked('primary'), 80000]]));
+		chain.mine(5);
+		assert.deepEqual(await refused({ 'GET /channels': [over] }), [409, 'CHANNEL_CLOSING']);
+		chain.mine();
 		const held = { unit: null, channel: null, onChain: { assets: [], reason: null }, othersClosing: 0 };
 		const no = { status: 500, error: { code: 'X', message: 'x' } };
 		for (const [expected, answers] of [
 			['WALLET_HAS_CHANNELS', { 'GET /channels': [over, { state: 'NORMAL' }] }],
-			['WALLET_HAS_CHANNELS', { 'GET /channels': [{ state: 'CLOSED', closeStatus: { resolution: 'confirmed' } }] }],
-			['WALLET_HAS_CHANNELS', { 'GET /channels': [{ state: 'CLOSED' }] }],
+			...['ERRORED', 'AWAITING_REESTABLISH', 'SHUTTING_DOWN', 'x'].map((state) => ['WALLET_HAS_CHANNELS', { 'GET /channels': [{ state }] }]),
+			['CHANNELS_UNKNOWN', { 'GET /channels': [{ ...over, fundingTxid: 'ff'.repeat(32) }] }],
 			['CHANNELS_UNKNOWN', { 'GET /channels': no }],
 			['CHANNELS_UNKNOWN', { 'GET /channels': {} }],
 			['COINS_UNKNOWN', { 'POST /wallet/refresh': no }],
@@ -313,8 +328,7 @@ test('asset wallets', { concurrency: 8 }, async (t) => {
 			['WALLET_HAS_COINS', { 'GET /x/assets/state': { ...held, unit: 'aa', channel: { state: 'closing', held: false, closing: true } } }],
 			['WALLET_HAS_COINS', { 'GET /x/assets/state': { ...held, send: { maxUnits: null, reason: 'SEVERAL_CHANNELS' } } }]
 		]) {
-			says(answers);
-			assert.deepEqual(code(await remove(id)), [409, expected], JSON.stringify(answers));
+			assert.deepEqual(await refused(answers), [409, expected], JSON.stringify(answers));
 		}
 		const { ready: still } = await state(id);
 		assert.equal(still, true);
@@ -324,10 +338,10 @@ test('asset wallets', { concurrency: 8 }, async (t) => {
 		assert.deepEqual(code(await remove(id)), [409, 'CHANNELS_UNKNOWN']);
 		says({ 'GET /channels': [over], 'GET /balance': { onchain: 999 } });
 		await reaches(id, 'ready');
-		const asked = standIn.asked(id).length;
 		assert.equal((await remove(id)).status, 200);
-		const last = standIn.asked(id).slice(asked).filter((line) => ![MODULE, 'GET /health'].includes(line));
-		assert.deepEqual(last, ['GET /channels', 'POST /wallet/refresh', 'GET /balance', 'GET /x/assets/state'], 'the chain is read before the coins');
+		const last = standIn.asked(id).filter((line) => line !== MODULE).slice(-5);
+		assert.deepEqual(last, ['GET /channels', 'GET /transactions', 'POST /wallet/refresh', 'GET /balance', 'GET /x/assets/state'],
+			'the chain is read before the coins');
 		assert.deepEqual(own.records().map((rec) => rec.id), [ORDINARY.id]);
 	});
 

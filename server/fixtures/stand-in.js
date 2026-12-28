@@ -11,7 +11,8 @@
  *
  * An answer is a result, a refusal ({ status, error }), 'silence' or 'exit'.
  * As { then: ... } it comes after what was asked is done, so that only the
- * answer is lost, or not true.
+ * answer is lost, or not true. With `chain: true` its coins and its channel are
+ * on the chain of box().
  */
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
@@ -23,6 +24,7 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const markers = require('../engine');
+const { chainOf, coins, node, onDisk } = require('./stand-in-node');
 
 const SAYS = 'says.json';
 const REGTEST = '0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206';
@@ -116,6 +118,13 @@ function cli({ root, real }) {
 	if (refusal && stays) setInterval(() => {}, 1000);
 	if (refusal) return refuse('START_FAILED', refusal);
 	process.on('SIGTERM', () => setTimeout(() => process.exit(0), says().ending ?? 0));
+	const disk = onDisk(path.join(own, 'disk'));
+	const memory = {};
+	const answers = (route, body, name) => {
+		const said = says();
+		if (said.chain) return node({ disk, memory, chain: chainOf(onDisk(path.join(all, 'chain'))), says: said, peer: process.env.CHICORY_ASSET_PRIMARY ?? null })(route, body, name);
+		return coins({ disk, says: said, sent: (txid) => fs.appendFileSync(path.join(own, 'sent'), txid + '\n') })[route]?.(body);
+	};
 	http.createServer(async (req, res) => {
 		const { pathname, searchParams } = new URL(req.url, 'http://stand-in');
 		const route = req.method + ' ' + pathname;
@@ -123,7 +132,7 @@ function cli({ root, real }) {
 		let body = '';
 		for await (const chunk of req) body += chunk;
 		const said = says()[route];
-		const does = () => coins(own, says())[route]?.(body ? JSON.parse(body) : Object.fromEntries(searchParams)) ??
+		const does = () => answers(route, body ? JSON.parse(body) : Object.fromEntries(searchParams), req.headers['x-idempotency-key']) ??
 			usual()[route] ?? (req.method === 'GET' ? [] : {});
 		if (said?.then) does();
 		const answer = said?.then ?? said ?? does();
@@ -156,60 +165,6 @@ function usual() {
 		'GET /x/assets/assets': peer ? [{ assetId: ASSET, shortId: ASSET.slice(0, 6) + '\u{2026}' + ASSET.slice(-6), name: 'Regtest dollars',
 			ticker: 'TUSD', decimals: 2, source: 'issuer', bid: null, ask: null, priceAt: null, now: STARTED }]
 			: { status: 409, error: { code: 'NO_PRIMARY', message: 'This wallet has no primary, so there is nobody to ask.' } }
-	};
-}
-
-/**
- * The coins that a test puts in says.json as `coins: [{ sats, height }]`, and the
- * engine's sweeps of them. A sweep is one signed transaction: `prepare` keeps
- * it, `submit` sends that one, however often it is asked, and another request is
- * another one. With `network: false` nothing that is sent arrives, and `mined`
- * is what a block has taken in.
- */
-function coins(own, { coins: all = [], network = true, mined = false, age = 0 }) {
-	const file = path.join(own, 'sweeps.json');
-	const kept = () => json(file, {});
-	const refuse = (code, status = 400) => ({ status, error: { code, message: 'The engine says ' + code } });
-	const shown = ({ inputs, ...sweep }) => ({ ...sweep, status: sweep.status === 'submitted' && mined ? 'confirmed' : sweep.status });
-	const keep = (sweep) => {
-		fs.writeFileSync(file, JSON.stringify({ ...kept(), [sweep.requestId]: sweep }));
-		return shown(sweep);
-	};
-	const holds = (sweep, { txid }) => sweep.inputs.includes(txid);
-	const listed = () => all.map(({ sats, height = 100 }, i) => ({ txid: String(i).padStart(64, 'c'), vout: 0, valueSats: sats, height }))
-		.filter((coin) => !Object.values(kept()).some((sweep) => sweep.broadcastAccepted && holds(sweep, coin)))
-		.map((coin) => ({ ...coin, address: 'bcrt1qcoin', frozen: Object.values(kept()).some((sweep) => sweep.status !== 'cancelled' && holds(sweep, coin)) }));
-	return {
-		'GET /utxos': listed,
-		'POST /address/new': () => ({ address: 'bcrt1qdeposit' + all.length }),
-		'POST /address/validate': ({ address }) => ({ address, valid: address.startsWith('bcrt1') }),
-		'GET /fees/estimates': () => ({ fast: 4, normal: 2, slow: 1, minimum: 1, timestamp: 1 }),
-		'POST /onchain/sweep/prepare'({ requestId, address, satsPerVbyte, inputOutpoints, debitSats, maxFeeSats }) {
-			if (kept()[requestId]) return shown(kept()[requestId]);
-			const inputs = inputOutpoints.map(({ txid }) => txid);
-			const spent = listed().filter(({ txid, frozen }) => inputs.includes(txid) && !frozen);
-			if (spent.length !== inputs.length) return refuse('SWEEP_INPUT_UNAVAILABLE');
-			if (spent.reduce((sum, { valueSats }) => sum + valueSats, 0) !== debitSats) return refuse('SWEEP_QUOTE_EXPIRED');
-			const sweep = { requestId, address, status: 'preparing', debitSats, createdAt: Date.now() - age, inputs };
-			keep(sweep);
-			const feeSats = 110 * satsPerVbyte;
-			if (feeSats > maxFeeSats || debitSats - feeSats < 294) return refuse('SEND_FAILED');
-			const txid = crypto.createHash('sha256').update(requestId).digest('hex');
-			return keep({ ...sweep, status: 'prepared', txid, feeSats, amountSats: debitSats - feeSats });
-		},
-		'POST /onchain/sweep/submit'({ requestId }) {
-			const { error, ...sweep } = kept()[requestId] ?? {};
-			if (!sweep.txid || sweep.status === 'cancelled') return refuse('SWEEP_NOT_PREPARED', 409);
-			if (!network) return keep({ ...sweep, status: 'submitted', error: 'no answer' });
-			fs.appendFileSync(path.join(own, 'sent'), sweep.txid + '\n');
-			return keep({ ...sweep, status: 'submitted', broadcastAccepted: true });
-		},
-		'POST /onchain/sweep/cancel'({ requestId }) {
-			const sweep = kept()[requestId];
-			if (!sweep) return refuse('NOT_FOUND', 404);
-			return sweep.status === 'submitted' ? refuse('SWEEP_ALREADY_SUBMITTED', 409) : keep({ ...sweep, status: 'cancelled' });
-		},
-		'GET /onchain/sweep': ({ requestId }) => kept()[requestId] ? shown(kept()[requestId]) : refuse('NOT_FOUND', 404)
 	};
 }
 
@@ -270,11 +225,11 @@ function stopAtWrite({ at, count }) {
 	if (count) process.on('exit', () => fs.writeFileSync(count, String(n)));
 }
 
-/** An Electrum server that knows which chain it is on and how high it is. */
-async function electrum(t, { chain = 'regtest', height = 101 } = {}) {
+/** An Electrum server that knows which chain it is on, and what is on it. */
+async function electrum(t, { chain = 'regtest', blocks } = {}) {
 	const results = {
 		'server.version': ['Stand-in 1.0', '1.4'],
-		'blockchain.headers.subscribe': { height, hex: '' },
+		'blockchain.headers.subscribe': { height: 101, hex: '' },
 		'server.features': { genesis_hash: { regtest: REGTEST, mainnet: MAINNET }[chain] }
 	};
 	const sockets = new Set();
@@ -286,8 +241,8 @@ async function electrum(t, { chain = 'regtest', height = 101 } = {}) {
 		socket.on('data', (bytes) => {
 			const asked = (rest + bytes).split('\n');
 			rest = asked.pop();
-			for (const { id, method } of asked.map((line) => JSON.parse(line))) {
-				socket.write(JSON.stringify({ id, result: results[method] ?? null }) + '\n');
+			for (const { id, method, params } of asked.map((line) => JSON.parse(line))) {
+				socket.write(JSON.stringify({ id, result: blocks?.answer(method, params) ?? results[method] ?? null }) + '\n');
 			}
 		});
 	});
@@ -398,10 +353,11 @@ async function box(t, { ordinary = true, server = {}, env = {}, ...engineOptions
 	fs.mkdirSync(data);
 	if (ordinary) layOut(data);
 	const standIn = engine(path.join(root, 'engine'), engineOptions);
-	const { close, open, ...endpoint } = await electrum(t, server);
+	const chain = chainOf(onDisk(path.join(standIn.root, 'notes', 'chain')));
+	const { close, open, ...endpoint } = await electrum(t, { blocks: chain, ...server });
 	const port = await freePorts(t);
 	const own = {
-		root, data, standIn, endpoint, close, open,
+		root, data, standIn, chain, endpoint, close, open,
 		records: () => json(path.join(data, 'registry.json'), []),
 		folder: (id) => path.join(data, 'wallets', id),
 		async run() {

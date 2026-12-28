@@ -257,8 +257,12 @@ export async function checkHeldChannel(browser: Browser, origin: string) {
     // A request that nobody could pay is not given out, and says why: the hold, and nothing asked wrongly.
     await show('held');
     await home.getByRole('button', { name: 'Receive', exact: true }).click();
-    await page.getByLabel('Amount in sats').focus();
+    // A click like a person's: until there is one, a new scene still moves the focus to its own place.
+    const amount = page.getByLabel('Amount in sats');
+    await amount.click();
+    await expect(amount).toBeFocused();
     await page.keyboard.type('250000');
+    await expect(amount).toHaveText(/250,000/);
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
     await expect(page.getByLabel('Your channel is on hold, so this payment needs a new one.')).toBeVisible();
     await page.getByRole('button', { name: 'Create request', exact: true }).click();

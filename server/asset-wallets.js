@@ -13,6 +13,8 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
+const { AssetChannel } = require('./asset-channel');
+const { LEFTOVER_SATS } = require('./asset-close');
 const { AssetCoins } = require('./asset-coins');
 const { MAKES_ON, assetPaths, checkDisk, filesDigest, httpError, makeAssetWallet, remember } = require('./asset-maker');
 const { config } = require('./config');
@@ -35,8 +37,6 @@ const WELL_MS = 60000;
 const MODULE_TRIES = 3;
 const DEVICE_TRIES = 5;
 const REFUSED_EXIT_MS = 5000;
-// Less than this on chain is not worth the fee to move it.
-const LEFTOVER_SATS = 1000;
 
 const REASONS = {
 	STOPPED: 'This wallet is stopped.',
@@ -61,6 +61,7 @@ class AssetWallets {
 		this.making = new Map();
 		this.turns = new Map();
 		this.coins = new AssetCoins(this);
+		this.channel = new AssetChannel(this);
 		this.supported = assetWalletsAvailable();
 		this.refusesAlone = refusesWithoutModule();
 	}
@@ -216,11 +217,15 @@ class AssetWallets {
 		}, () => null);
 	}
 
-	/** Asks its daemon. Resolves with the answer, also when that is a refusal, and rejects when there is none. */
-	async call(rec, method, route, timeoutMs = 20000, body = undefined) {
+	/**
+	 * Asks its daemon. Resolves with the answer, also when that is a refusal, and
+	 * rejects when there is none. Under one `key` the daemon does a thing once.
+	 */
+	async call(rec, method, route, timeoutMs = 20000, body = undefined, key = undefined) {
 		const response = await fetch(`http://127.0.0.1:${rec.port}${route}`, {
 			method,
-			headers: { Authorization: `Bearer ${this.manager.token(rec.id)}`, ...(body && { 'Content-Type': 'application/json' }) },
+			headers: { Authorization: `Bearer ${this.manager.token(rec.id)}`, ...(body && { 'Content-Type': 'application/json' }),
+				...(key && { 'X-Idempotency-Key': key }) },
 			body: body && JSON.stringify(body),
 			signal: AbortSignal.timeout(timeoutMs)
 		});
@@ -318,7 +323,7 @@ class AssetWallets {
 	async _refuseIfChannels(rec, rt, what) {
 		if (!rt.asset.ready)
 			throw httpError(409, 'CHANNELS_UNKNOWN', `This wallet cannot be ${what}: its channels cannot be read while it is not running.`);
-		await this.manager._refuseIfChannels(rec, what);
+		await this.channel.refuseUnlessOver(rec, what);
 	}
 
 	async _refuseIfCoins(rec) {
@@ -495,6 +500,7 @@ class AssetWallets {
 				asset.keptAt = Date.now();
 				this._keep(rec, rt, proc).catch(() => {});
 			}
+			asset.stepping ??= this.channel.step(rec.id).finally(() => { asset.stepping = null; });
 		} else if (asset.info) {
 			this._say(rt, asset.info.failing?.some(({ step }) => step === 'start') ? 'MODULE_FAILED' : 'STARTING', undefined, true);
 		} else if (!said) {
@@ -548,7 +554,17 @@ function nothingKnown() {
 		// Whether its daemon was told to load the module, and the daemon whose module does not run.
 		loader: false,
 		without: null,
-		failed: { code: null, times: 0 }
+		failed: { code: null, times: 0 },
+		// Of its coins and its channel, what others said last, and what its daemon was told to do.
+		fee: { at: -Infinity, rate: null },
+		offers: { at: -Infinity, some: null },
+		ends: new Map(),
+		called: null,
+		heldSince: null,
+		freed: null,
+		paid: {},
+		did: {},
+		stuck: {}
 	};
 }
 

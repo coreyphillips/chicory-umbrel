@@ -183,10 +183,26 @@ An asset wallet is a second kind of wallet, whose one channel can hold an
 asset. The manager makes one on regtest only, beside a bitcoin wallet. Its page
 is **Settings > Asset wallet**, which is there only on a network where the
 manager has such a wallet or can make one. The page makes the wallet, shows its
-recovery phrase, names the node it works with, takes a deposit, sends all coins
-back and removes it. It opens no channel yet. Its coins lie where BIP 84 puts
-them, in account 0: deposits at `m/84'/1'/0'/0/n` and change at
-`m/84'/1'/0'/1/n`, with coin type 0 in place of 1 on mainnet.
+recovery phrase, names the node it works with, takes a deposit, takes the money
+out again and removes it. Its channel holds bitcoin only so far. Its coins lie
+where BIP 84 puts them, in account 0: deposits at `m/84'/1'/0'/0/n` and change
+at `m/84'/1'/0'/1/n`, with coin type 0 in place of 1 on mainnet.
+
+Once 100,000 sats are confirmed and the node can switch, the wallet opens its
+first channel by itself. All goes in but the fee and 25,000 sats, which stay
+for later fees. Then it pays the node a hundredth of the channel, without which
+the channel could not hold an asset. **Take the money out** closes
+the channel and sends everything to one address, over hours and restarts. The
+owner agrees to the least that arrives; with less nothing is sent before the
+owner agrees again. When the node does not answer for an hour, the page offers
+to end the channel alone.
+
+`server/asset-channel.js` does one step at a time. It writes down what the owner
+agreed to and the name of the next call. Everything else it reads from the
+engine and the chain before each step, so the app can stop anywhere. The engine
+does not say when the end of such a channel is settled. The manager asks the
+wallet's Bitcoin server for the transaction that ended it
+(`server/asset-close.js`), and removes no wallet before that has six blocks.
 
 The wallet runs with a module whose two packages, `ts-tap` and
 `@ts-tap/beignet`, are not on npm. Put their tarballs into `vendor/` before the
@@ -214,7 +230,14 @@ to make one on a disk where files do not keep these. Give `/data` a named
 volume.
 
 The check makes a wallet, reads what the owner's page may read, stops it,
-starts it, restarts the container and removes it. Without the module, or while
+starts it and restarts the container. It starts the node that the wallet works
+with from the same image, and removes it at the end. Then it makes deposits on
+the chain of `REGTEST_BITCOIN_CONTAINER`, kills the app while it opens the
+channel, pays the node, closes and sends, and lets the node end a second channel
+alone. The chain accounts for every sat before the wallet is removed. All of it
+takes about six minutes.
+
+Without the module, or while
 the module does not run, the wallet's channels are not watched. The manager
 says so in `GET /api/asset-wallets` and does not start the wallet without it on
 Beignet 0.47.11.
