@@ -17,6 +17,7 @@ const { box, until } = require('./fixtures/stand-in');
 const { chainOf, coinsOn, inMemory, locked, numbered, ours, transaction } = require('./fixtures/stand-in-node');
 
 const MINUTE = 60000;
+const OPEN = 'POST /channel/open-v2';
 const DEPOSIT = 300000;
 
 const reserved = ({ channel }) => channel?.step === 'open' && channel.theirsSats > 0;
@@ -90,7 +91,6 @@ async function started(says, record = {}) {
 test('when the channel opens', async (t) => {
 	mock.timers.enable({ apis: ['Date'], now: 1e12 });
 	t.after(() => mock.timers.reset());
-	const OPEN = 'POST /channel/open-v2';
 	/** A wallet with one confirmed deposit. */
 	const funded = async (says, sats = DEPOSIT, record = {}) => {
 		const own = await started(says, record);
@@ -540,6 +540,20 @@ test('the way out', async (t) => {
 		assert.deepEqual(await none.review(), { error: 'NO_CHANNEL' });
 	});
 
+	await t.test('while a payment of an ended channel is still out, no coin is taken from its claim', async () => {
+		const own = await opened({ pays: 'PENDING' });
+		own.pays(own.disk().openings[0].id, 1000, 'PENDING');
+		own.says.ends = 'force';
+		await own.step();
+		await own.until(({ channel }) => { own.chain.mine(); return !channel; }, { steps: 10 });
+		own.says.opens = 'leaks';
+		await own.again();
+		assert.equal(own.calls(OPEN).length, 2);
+		// The engine picks its coins anew at each block, also one that this opening had taken.
+		for (let i = 0; i < 30; i++) await own.step(MINUTE);
+		assert.equal(own.calls('POST /utxo/unfreeze').length, 0);
+	});
+
 	await t.test('a coin that pays for claiming a payment is not sent away, nor waited for', async () => {
 		const own = await started({ closes: 'refused' });
 		// It is there when the channel opens, which has enough without it.
@@ -611,6 +625,26 @@ test('the way out', async (t) => {
 		await own.send(sending.requestId);
 		await own.block();
 		emptied(own, HELD - 1000);
+	});
+
+	await t.test('a coin that falls out of its block at the last moment is waited for', async () => {
+		const own = await opened();
+		await agreed(own);
+		await own.step();
+		const { end } = own.disk().openings[0];
+		// The first look finds the money home, and the second one is for the last transaction.
+		let looks = 0;
+		own.after = (what) => {
+			if (what === 'POST /wallet/refresh' && ++looks === 2) own.chain.hold(end);
+		};
+		await own.block();
+		await own.step(MINUTE);
+		assert.deepEqual([looks, own.calls(PREPARE).length, (await own.page()).leaving.waits], [2, 0, 'CLOSED']);
+		own.chain.hold(end, false);
+		await own.block();
+		await own.block();
+		emptied(own, HELD - 1000);
+		assert.equal(own.calls(PREPARE).length, 1);
 	});
 
 	await t.test('a channel that has gone further than this disk is left alone, and holds back no coins', async () => {

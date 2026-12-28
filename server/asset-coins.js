@@ -129,7 +129,8 @@ class AssetCoins {
 	async _sign(rec, rt, { address, leastSats, satsPerVbyte, beside = false, leaving }) {
 		await this._look(rec, rt);
 		const coins = free((await this._ask(rec, 'GET', '/utxos')).filter(({ height }) => height > 0), beside);
-		if (!coins.length) throw httpError(409, 'NO_COINS', 'This wallet has no confirmed coins to send.');
+		// Fewer than at the last look is a block that was taken back. The next look says what is there then.
+		if (sum(coins) <= leastSats) throw httpError(409, 'NO_COINS', 'This wallet has no confirmed coins to send.');
 		const requestId = crypto.randomUUID();
 		this.assets._save(rec, { sending: requestId, sends: coins.map(pointOf), ...(leaving && { leaving: { ...leaving, sending: requestId } }) });
 		const debitSats = sum(coins);

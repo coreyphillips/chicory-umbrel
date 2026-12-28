@@ -174,7 +174,7 @@ function coins({ disk, chain, says: { coins: all = [], network = true, unfit = f
 		'GET /fees/estimates': () => ({ fast: 2 * rate, normal: rate, slow: 1, minimum: 1, timestamp: Date.now() - estimated }),
 		'POST /onchain/sweep/prepare'({ requestId, address, satsPerVbyte, inputOutpoints, debitSats, maxFeeSats }) {
 			if (kept()[requestId]) return shown(kept()[requestId]);
-			if (!(maxFeeSats < debitSats) || unfit) return refuse('INVALID_PARAMS', 400);
+			if (!(maxFeeSats >= 0 && maxFeeSats < debitSats) || unfit) return refuse('INVALID_PARAMS', 400);
 			const inputs = inputOutpoints.map(({ txid, vout }) => txid + vout);
 			const spent = listed().filter((coin) => inputs.includes(coin.txid + coin.vout) && !coin.frozen);
 			if (spent.length !== inputs.length) return refuse('SWEEP_INPUT_UNAVAILABLE');

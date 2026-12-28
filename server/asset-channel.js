@@ -81,10 +81,13 @@ const hangs = ({ opening }, { startedAt }, resumesMs = RESUMES_MS) => {
 };
 /**
  * The coins that are still held for an opening that came to nothing. The engine freezes others too, for a sending and
- * for the fee of claiming a payment, and those are not this app's to free.
+ * for the fee of claiming a payment, and those are not this app's to free. It picks the latter anew at each block, also
+ * among these, as long as a payment of a channel that is over is out.
  */
-const heldInVain = ({ opening }, { rows, coins, sweep }) =>
-	(opening?.takes && rows.length === opening.after && !active(sweep) ? coins.filter((coin) => coin.frozen && opening.takes.includes(pointOf(coin))) : []);
+const heldInVain = ({ opening }, { rows, ends, coins, sweep }) => {
+	if (!opening?.takes || rows.length !== opening.after || active(sweep) || ends.some(({ row }) => row.htlcCount)) return [];
+	return coins.filter((coin) => coin.frozen && opening.takes.includes(pointOf(coin)));
+};
 const reserveOf = (sizeSats) => Math.max(Math.ceil(sizeSats / 100), MIN_RESERVE_SATS);
 const closeFee = (rate) => Math.ceil(CLOSE_VBYTES * rate);
 const claimFee = (rate) => Math.ceil(CLAIM_VBYTES * Math.max(MIN_CLAIM_RATE, CLAIM_RATE * rate));
@@ -422,8 +425,9 @@ class AssetChannel {
 
 	/**
 	 * A daemon that ends while it talks about an opening forgets that, and not
-	 * the coins that it holds for it. The next one lets them go only when it
-	 * opens another channel.
+	 * the coins that it holds for it. The next one lets them go when it opens
+	 * another channel, and else at the first block after ten minutes. So nothing
+	 * is lost where this cannot tell what a coin is held for.
 	 */
 	_frees(now) {
 		const { rec, rt } = now;
