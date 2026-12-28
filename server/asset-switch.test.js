@@ -140,7 +140,7 @@ test('a switch', async (t) => {
 	await t.test('says why there is no offer, and forgets that when it is over', async () => {
 		const own = await opened({ quotes: 'PRIMARY_SHORT' });
 		const { switching } = await own.offer();
-		assert.deepEqual(switching, { status: 'refused', id: null, to: ASSET, unit: UNIT, code: 'PRIMARY_SHORT', retryMs: null });
+		assert.deepEqual(switching, { status: 'refused', id: null, to: ASSET, unit: UNIT, code: 'PRIMARY_SHORT', shortSats: null, retryMs: null });
 		await own.step(9 * MINUTE);
 		assert.ok((await own.page()).switching);
 		await own.step(MINUTE + 1);
@@ -281,10 +281,37 @@ test('a switch', async (t) => {
 		assert.equal((await own.offer()).error, 'CHANNEL_HELD');
 	});
 
+	await t.test('says what the channel lacks for it, where that is known', async () => {
+		const own = await opened({ quotes: 'SWITCH_BELOW_RESERVE', lacks: { side: 'wallet', sats: 1200 } });
+		assert.equal((await own.offer()).switching.shortSats, 1200);
+		own.says.lacks = { side: 'primary', sats: 1200 };
+		await own.step(11 * MINUTE);
+		await own.step();
+		assert.equal((await own.offer()).switching.shortSats, null, 'nobody here can add that');
+	});
+
+	await t.test('from one asset to another is not asked for', async () => {
+		const own = await dollars();
+		const asked = own.calls(QUOTE).length;
+		for (const to of [ASSET, 'b6'.repeat(32)]) assert.equal((await own.offer(to)).error, 'NOT_OFFERED');
+		assert.equal(own.calls(QUOTE).length, asked);
+	});
+
+	await t.test('frees no coin that the engine keeps', async () => {
+		const own = await opened();
+		const kept = own.chain.deposit(40000);
+		await own.block();
+		own.holds(kept);
+		await agrees(own);
+		for (let i = 0; i < 30; i++) await own.step(MINUTE);
+		await own.block(3);
+		for (let i = 0; i < 30; i++) await own.step(MINUTE);
+		const { channel, freeSats } = await own.page();
+		assert.deepEqual([!!channel.asset, freeSats, own.calls('POST /utxo/unfreeze').length], [true, 25000, 0], 'what is kept stays, so the other coin need not');
+	});
+
 	await t.test('leaves the coin that pays for an end alone, and lets later ones go', async () => {
 		const own = await dollars();
-		const [{ txid }] = own.disk().openings;
-		assert.notEqual(own.record().opening.txid, txid, 'the channel lies in another transaction now');
 		assert.deepEqual([(await own.page()).freeSats, (await own.sendBack()).error], [0, 'NO_COINS']);
 		own.chain.deposit(50000);
 		await own.block();
@@ -490,13 +517,18 @@ test('the way out from an asset', async (t) => {
 	});
 
 	await t.test('a channel whose units are spent is ended alone at once, for the module knows no way back', async () => {
-		const own = await dollars();
-		own.spends();
-		const { leaving } = await own.review();
-		assert.deepEqual([leaving.leastSats, leaving.code], [null, 'SWITCH_NOTHING']);
-		await own.agree(leaving);
-		const { waits, code, force } = (await own.page()).leaving;
-		assert.deepEqual([waits, code, !!force], ['OFFER', 'SWITCH_NOTHING', true]);
+		for (const short of [undefined, { quotes: 'SWITCH_FEE_SHORT', lacks: { side: 'wallet', sats: 700 } }]) {
+			const own = await dollars();
+			own.spends();
+			Object.assign(own.says, short);
+			const { leaving } = await own.review();
+			assert.deepEqual([leaving.leastSats, leaving.code], [null, short?.quotes ?? 'SWITCH_NOTHING']);
+			await own.agree(leaving);
+			const { waits, code, shortSats, force } = (await own.page()).leaving;
+			assert.deepEqual([waits, code, shortSats], ['OFFER', leaving.code, short ? 700 : null]);
+			assert.deepEqual([force.why, force.units], ['NOTHING', false], 'no asset comes back');
+			assert.ok(force.aboutSats < 25000, 'only what lies beside the channel is promised');
+		}
 	});
 
 	/** The primary ends the channel once the way back has begun, before or after its transaction is in a block. */

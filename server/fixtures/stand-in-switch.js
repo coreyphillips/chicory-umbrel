@@ -7,8 +7,8 @@
  * itself with the primary and the blocks, and the channel's money is on the
  * other side once its transaction has three of them.
  *
- * In `says`, `quotes` is why the primary gives no offer, `price` how much less
- * it pays, `starts` what a start answers and `turns` what becomes of a switch
+ * In `says`, `quotes` is why the primary gives no offer, `lacks` which side has
+ * too little for one and how much, `price` how much less it pays, `starts` what a start answers and `turns` what becomes of a switch
  * where it does not simply work. With `knows: false` nothing can be read of a
  * switch, and with `decides: false` nobody ever says which side of one came
  * back.
@@ -34,7 +34,7 @@ const refuse = (code, details, status = 409) =>
 
 /** `node` is the stand-in's daemon, with what this needs of its channel. */
 function switches({ now, chain, says, node: { live, here, inFlight, save, transaction, locked } }) {
-	const { primary = false, quotes, price = 1, starts, turns, knows = true, decides = true, estimated = 0 } = says;
+	const { primary = false, quotes, lacks, price = 1, starts, turns, knows = true, decides = true, estimated = 0 } = says;
 	now.turns ??= [];
 	now.onChain ??= 0;
 	const goesOn = ({ phase }) => ['agreeing', 'confirming', 'stuck'].includes(phase);
@@ -101,7 +101,8 @@ function switches({ now, chain, says, node: { live, here, inFlight, save, transa
 		if (open()) return refuse(open().held ? 'CHANNEL_HELD' : 'SWITCH_IN_PROGRESS');
 		if (!primary) return refuse('PEER_UNREACHABLE', undefined, 503);
 		if (inFlight(opening)) return refuse('SWITCH_BUSY');
-		if ((to === BITCOIN) !== isAsset(opening) || opening.spent) return refuse('SWITCH_NOTHING');
+		const none = quotes === 'SWITCH_FEE_SHORT' ? quotes : 'SWITCH_NOTHING';
+		if ((to === BITCOIN) !== isAsset(opening) || opening.spent) return refuse(none, lacks && { needs: lacks });
 		const holds = opening.units || here(opening);
 		const last = now.quote?.expiresAt > at && !now.turns.some(({ id }) => id === now.quote.quoteId) ? now.quote : null;
 		if (last) return last.to === to && last.holds === holds ? shown(last) : refuse('SWITCH_BUSY', { retryAt: last.expiresAt });
@@ -109,7 +110,7 @@ function switches({ now, chain, says, node: { live, here, inFlight, save, transa
 		const day = Math.floor(at / DAY_MS);
 		now.day = now.day?.day === day ? now.day : { day, given: 0 };
 		if (quotes === 'PRIMARY_DAILY_LIMIT' || now.day.given >= QUOTES) return refuse('PRIMARY_DAILY_LIMIT', { retryAt: (day + 1) * DAY_MS });
-		if (quotes) return refuse(quotes);
+		if (quotes) return refuse(quotes, lacks && { needs: lacks });
 		now.day.given++;
 		const sats = here(opening) - KEPT_SATS;
 		const units = Math.floor(((sats - FEE_SATS) / SATS_FOR_A_UNIT) * 0.99 * price);

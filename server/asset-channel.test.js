@@ -280,6 +280,25 @@ test('when the channel opens', async (t) => {
 		}
 	});
 
+	await t.test('the smallest coins stay beside it, whichever its opening left, and all others can be sent back', async () => {
+		const own = bench();
+		await own.step();
+		for (const sats of [25000, 600000, 500000]) own.chain.deposit(sats);
+		await own.block();
+		await own.block(3);
+		const { channel, confirmedSats, freeSats } = await own.until((page) => page.channel?.step === 'open' && page.channel.theirsSats);
+		assert.equal(channel.sizeSats, 1000000);
+		assert.ok(freeSats > 95000 && confirmedSats === freeSats + 25000, JSON.stringify([confirmedSats, freeSats]));
+		const { sending } = await own.sendBack();
+		assert.equal(sending.amountSats + sending.feeSats, freeSats, 'the change of the opening goes');
+		await own.send(sending.requestId);
+		await own.block();
+		// Two small ones do as well as the one, which can go then.
+		for (const sats of [15000, 12000]) own.chain.deposit(sats);
+		const page = await own.block();
+		assert.deepEqual([page.confirmedSats, page.freeSats], [52000, 25000]);
+	});
+
 	await t.test('the next try waits for them, also when others would do', async () => {
 		const own = await funded({ opens: 'leaks' });
 		await own.step();
