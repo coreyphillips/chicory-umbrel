@@ -126,6 +126,12 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     const heading = (name: string) => dialog.getByRole('heading', { name, exact: true });
     const field = (name: string) => dialog.getByRole('textbox', { name });
     const says = (text: string) => expect(dialog.getByText(text, { exact: true }).first()).toBeVisible();
+    /** Holds what has the focus, or what is under the mouse, until the page has taken it, however slow the machine is. */
+    const hold = async (device: { down(): Promise<void>; up(): Promise<void> }, taken: () => Promise<unknown>) => {
+      await device.down();
+      try { await taken(); } finally { await device.up(); }
+    };
+    const enter = { down: () => page.keyboard.down('Enter'), up: () => page.keyboard.up('Enter') };
     const show = (one: ReturnType<typeof wallet>, its: Host['coins'] = coins({ confirmedSats: 0 })) => {
       host.overview = { ...host.overview, wallets: [one] };
       host.coins = its;
@@ -231,15 +237,15 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     assert.deepEqual([host.of('POST phrase-saved'), host.of('POST deposit-address')], [[], []], 'a tap says nothing');
     // Its request is lost: they are not written down for the server, so they are asked for again.
     host.next.set('POST phrase-saved', 'lost request');
-    await button(recovery.saved).click({ delay: 1100 });
-    await expect(alert).toHaveText(words.problems.LOST as string);
+    await button(recovery.saved).hover();
+    await hold(page.mouse, () => expect(alert).toHaveText(words.problems.LOST as string));
     await expect(heading(recovery.pending)).toBeVisible();
     // They leave in a copy that keeps the width of the window they were in.
     await expect(word).toHaveCount(0);
     await sound('words-lost');
     await button(recovery.reveal).press('Enter');
-    await button(recovery.saved).press('Enter', { delay: 1100 });
-    await expect(heading(words.primary.title)).toBeFocused();
+    await button(recovery.saved).focus();
+    await hold(enter, () => expect(heading(words.primary.title)).toBeFocused());
     await expect(heading(recovery.heading)).toBeVisible();
     await expect(other.getByRole('heading', { name: words.primary.title })).toBeVisible();
 
