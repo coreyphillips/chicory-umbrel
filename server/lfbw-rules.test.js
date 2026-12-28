@@ -316,16 +316,19 @@ test('re-normalizing against the same primary keeps setup state; a new primary s
 		primaryWalletId: 'p1',
 		primaryUri: null,
 		initialChannelOpened: true,
+		startingOffer: ['c1'],
 		setup: 'ready',
 		setupError: null,
 		setupAt: '2026-09-01T00:00:00.000Z'
 	};
 	const same = normalize({ enabled: true, primaryWalletId: 'p1', trusted: false }, { existing });
 	assert.equal(same.initialChannelOpened, true, 'a first open must never run twice');
+	assert.deepEqual(same.startingOffer, ['c1'], 'nor while its first offer may still arrive');
 	assert.equal(same.setup, 'ready');
 	assert.equal(same.trusted, false, 'while the edited field takes');
 	const moved = normalize({ enabled: true, primaryUri: `${PK2}@lsp.example:9735` }, { existing });
 	assert.equal(moved.initialChannelOpened, false);
+	assert.equal(moved.startingOffer, undefined);
 	assert.equal(moved.setup, 'pending');
 });
 

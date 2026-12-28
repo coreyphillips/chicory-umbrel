@@ -1,5 +1,5 @@
 import { palette } from '../design/palette';
-import { space, type as typography } from '../theme';
+import { MIN_TARGET, space, type as typography } from '../theme';
 import type { Scene, StageState } from './scene';
 
 /**
@@ -83,8 +83,17 @@ export const HOME = {
 // space around the figures contract so recent activity remains reachable.
 export const TIGHT_HOME = { threshold: 240, figureSize: 48, gap: 6, rowTop: 8, rowBottom: 8 } as const;
 
-export function tightHome(room: number): boolean {
-  return room < TIGHT_HOME.threshold;
+/**
+ * The tile of a channel on hold, under the vessel for as long as it lasts
+ * (`HoldTile`): its pill, and the target around it, the least a control gets.
+ * In a short window the pill is `compact`, and its target reaches over the
+ * gaps above and below it.
+ */
+export const HOLD_TILE = { height: 36, target: MIN_TARGET, compact: 24 } as const;
+
+/** Whether `room` points are too few for Home at full size, with its `tile` when one is drawn. */
+export function tightHome(room: number, tile = false): boolean {
+  return room < TIGHT_HOME.threshold + (tile ? HOME.gap + HOLD_TILE.target : 0);
 }
 
 /** The most the hero's figures grow with the text size (REDESIGN.md 3.3). */
@@ -288,14 +297,16 @@ export function buildBeats(arrival: Arrival): BuildBeats {
  * points below the system status bar's.
  *
  * Home normally uses half the canvas or 380 points. Short windows reserve
- * the grip, a section heading and a recent payment below the controls.
+ * the grip, a section heading and a recent payment below the controls, and
+ * the shortest give some of that to the `tile` of a channel on hold.
  * Compact leaves the status row and a little air. Gone is past the
  * bottom edge, far enough that the sheet's rounded corners are gone too.
  */
-export function stops(height: number, insets: { top: number }): Stops {
+export function stops(height: number, insets: { top: number }, tile = false): Stops {
   const usualHome = Math.max(insets.top + 380, 0.5 * height);
   const minimumHome = insets.top + STATUS_ROW + heroBox(1, 1, true) + HOME.vessel +
-    TIGHT_HOME.gap + TIGHT_HOME.rowTop + HOME.row + TIGHT_HOME.rowBottom;
+    TIGHT_HOME.gap + TIGHT_HOME.rowTop + HOME.row + TIGHT_HOME.rowBottom +
+    (tile ? TIGHT_HOME.gap + HOLD_TILE.compact : 0);
   return {
     full: insets.top,
     compact: insets.top + 72,

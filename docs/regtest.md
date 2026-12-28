@@ -249,7 +249,7 @@ also under QEMU.
 
 One data volume went from the published 0.1.13 image, which runs Beignet
 0.46.2, to this image and back to 0.1.13. Its four wallets kept their
-channels, balances, payments and Activity, and two of them paid each other on
+channels, balances, payments and Activity, and one of them paid another on
 each engine.
 
 A second run opened one data folder with 0.46.2, with 0.47.11 and with 0.46.2
@@ -275,10 +275,32 @@ paid on the other. On each engine the wallets then paid and were paid, took a
 deposit into a channel and paid an address out of one. The way back was made
 with two payments under way and every transaction confirmed.
 
+## Channel on hold results on December 27, 2026
+
+Four deposits went into a channel before they confirmed, and the coins of each
+were then spent by another transaction that was mined instead. The wallets ran
+on Beignet 0.47.11 behind one manager, and their primary, a shop and a payer
+behind a second one. The wallet page was open in a browser along the way, at
+390 by 844 and at 1360 by 900.
+
+| The cancelled deposit | What followed |
+| --- | --- |
+| 60,000 sats that another wallet paid to a request of this app, into a channel with 100,000 | Up to the fifth confirmation of the other spend the total stayed, and the page said that the deposit was being checked. At the sixth, 100,000 sats were on hold, and the total had fallen by the deposit alone. A restart of the manager changed nothing. A force close, started once on the page, spent the channel's earlier funding. After 144 blocks 99,637 sats came back, for the 363 sats in fees that the page had estimated. They moved into a new channel, which paid an invoice. |
+| 50,000 sats that the wallet had moved in from an address, and then used for a Lightning payment and an address payment | The channel was on hold with no way out. The page said why and offered no close. The address payment became cancelled. A later deposit stayed on chain, and the page said so. |
+| 60,000 sats taken in on 0.46.2, and cancelled while the manager was down for the update | The whole channel was on hold after the start on 0.47.11, and the page said that the amount still included the deposit. With the signature that the primary exported (`POST /channel/export-earlier-signature`) and the wallet imported (`POST /channel/import-earlier-signature`), 100,000 sats were on hold and could be force closed. |
+| 50,000 sats, where the block with the other spend was then replaced by one with the deposit | The hold ended. The balance and the transfer in Activity were back within seconds, and the channel paid an invoice. |
+
+During a hold a payment, a request and emptying the wallet were refused with
+the hold as the reason. The engine has made its invoice by the time a request
+is refused, so Activity shows it as waiting until it expires.
+
+The 13 checks passed on the same manager afterwards, and no new wallet refused
+its starting channel.
+
 ## Going back to Beignet 0.46.2
 
 Beignet 0.46.2 opens the wallets of 0.47.11 again. It opens them in the states
-below too, without a warning, but there it counts money that cannot be spent,
+below too, without a warning, but there it can count money that cannot be spent,
 and drops a record that a later update does not bring back.
 
 Each deposit into a channel and each address payment out of one gives the

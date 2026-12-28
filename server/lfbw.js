@@ -551,6 +551,8 @@ function normalizeLfbw(input, { network, selfId, getRecord, available, irohAvail
 	return {
 		...block,
 		initialChannelOpened: samePrimary ? !!existing.initialChannelOpened : false,
+		// The wallet's channels when the starting one was offered, until that arrives.
+		...(samePrimary && existing.startingOffer ? { startingOffer: existing.startingOffer } : {}),
 		setup: samePrimary ? existing.setup || 'pending' : 'pending',
 		setupError: samePrimary ? existing.setupError || null : null,
 		setupAt: samePrimary ? existing.setupAt || null : null,

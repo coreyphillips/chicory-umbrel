@@ -15,6 +15,7 @@ const { probeSocksConnect } = require('./socks-probe');
 const { TorHealth } = require('./tor-health');
 const { EventEmitter } = require('node:events');
 const { subscribeToEvents } = require('./node-events');
+const { HeldSplices } = require('./held-splices');
 const { ChannelEventLog } = require('./channel-events');
 const { DirectFundingFallbackLog } = require('./direct-funding-fallbacks');
 const { ActionLogCursor, PrintedStepReader, DirectFundingSteps, formatStep } = require('./df-steps');
@@ -86,6 +87,9 @@ const CHECKPOINT_REBUILD_POLL_MS = 500;
 const SETUP_RETRY_MS = [5000, 15000, 30000];
 const PRIMARY_RELINK_WAIT_MS = 30000;
 const PRIMARY_RELINK_POLL_MS = 250;
+// A new wallet's starting channel: how long its primary waits for the wallet
+// to see a block before it offers one, and then for the wallet to list it.
+const STARTING_CHANNEL_MS = { tip: 60000, arrival: 15000, poll: 500 };
 // A daemon holding for a guardian restore answers /health with 503 until
 // the restore runs, which can be never if nobody asks for it. The startup
 // poll keeps watching it at this pace instead of giving up; a local GET
@@ -181,6 +185,7 @@ class WalletManager {
 		// separately from runtime state so it is readable while a wallet is
 		// stopped and survives runtime resets.
 		this.channelLogs = new Map();
+		this.heldSpliceLogs = new Map();
 		// Direct fundings that degraded into an ordinary payment, kept the same
 		// way and for the same reason (see direct-funding-fallbacks.js).
 		this.fallbackLogs = new Map();
@@ -2173,6 +2178,7 @@ class WalletManager {
 						rt.lfbwUnpaired = null;
 					}
 					if (name === 'splice:complete') rt.lfbwSplice = null;
+					void this._noteHeldSplice(id, name, data);
 				}
 				// A direct funding from a payer this wallet has not paired with
 				// arrives as a splice that waits for confirmations; the Overview
@@ -2636,6 +2642,7 @@ class WalletManager {
 		this.registry.remove(id);
 		this.runtime.delete(id);
 		this.channelLogs.delete(id);
+		this.heldSpliceLogs.delete(id);
 		this.fallbackLogs.delete(id);
 	}
 
@@ -3816,21 +3823,7 @@ class WalletManager {
 					id,
 					`lightning-first: opening a ${lf.initialChannelSats} sat${lf.trusted ? ' zero-conf' : ''} channel from "${primary.rec.name}"`
 				);
-				// Marked opened before the call resolves: a retry after a
-				// timeout must never open a second starting channel.
-				lf.initialChannelOpened = true;
-				// That flag is the whole of the guard, so an archive taken
-				// before it was set would open the starting channel a second
-				// time on a restore: the backup is stale from here.
-				rec.updatedAt = nowIso();
-				this.registry.upsert(rec);
-				await this._daemonCall(primary.rec, 'POST', '/channel/connect-and-open', {
-					pubkey: rec.nodeId,
-					host: '127.0.0.1',
-					port: this.listenPort(rec),
-					amountSats: lf.initialChannelSats,
-					trusted: lf.trusted === true
-				});
+				await this._openStartingChannel(rec, primary);
 			}
 
 			if (first) {
@@ -3885,6 +3878,58 @@ class WalletManager {
 			finish();
 		}
 		return this.publicRecord(id);
+	}
+
+	/**
+	 * Has the primary open the starting channel, and returns once the wallet
+	 * lists it. A new wallet refuses every channel until it has seen a block,
+	 * and the primary's call has answered before a refusal reaches it. So the
+	 * offer waits for that block, and one that leaves no channel behind fails
+	 * the setup, whose retry offers again.
+	 */
+	async _openStartingChannel(rec, primary) {
+		const lf = rec.lfbw;
+		const wait = this.startingChannelMs || STARTING_CHANNEL_MS;
+		const within = async (ms, ready) => {
+			const deadline = Date.now() + ms;
+			while (!(await ready())) {
+				if (Date.now() >= deadline) return false;
+				await sleep(wait.poll);
+			}
+			return true;
+		};
+		const channels = async () =>
+			(await this._daemonCall(rec, 'GET', '/channels'))
+				.filter((row) => row.peerPubkey === primary.pubkey && !['CLOSED', 'FORCE_CLOSED', 'ERRORED'].includes(row.state))
+				.map((row) => row.channelId);
+		const arrived = async () => (await channels()).some((channelId) => !lf.startingOffer.includes(channelId));
+		if (!(await within(wait.tip, async () => (await this._daemonCall(rec, 'GET', '/info')).blockHeight > 0)))
+			throw new Error('the wallet has not seen a block yet, so it cannot take its starting channel');
+		const late = lf.startingOffer && (await arrived());
+		// On the record, since a channel that comes late can outlive this manager too.
+		lf.startingOffer ??= await channels();
+		// Marked opened before the call resolves: a retry after a timeout
+		// must never open a second starting channel.
+		lf.initialChannelOpened = true;
+		// That flag is the whole of the guard, so an archive taken before it
+		// was set would open the starting channel a second time on a restore:
+		// the backup is stale from here.
+		rec.updatedAt = nowIso();
+		this.registry.upsert(rec);
+		if (!late) {
+			await this._daemonCall(primary.rec, 'POST', '/channel/connect-and-open', {
+				pubkey: rec.nodeId,
+				host: '127.0.0.1',
+				port: this.listenPort(rec),
+				amountSats: lf.initialChannelSats,
+				trusted: lf.trusted === true
+			});
+			if (!(await within(wait.arrival, arrived))) {
+				lf.initialChannelOpened = false;
+				throw new Error(`the wallet refused the starting channel from "${primary.rec.name}"`);
+			}
+		}
+		delete lf.startingOffer;
 	}
 
 	/**
@@ -5048,6 +5093,29 @@ class WalletManager {
 			);
 		}
 		return this.channelLogs.get(id);
+	}
+
+	/** The wallet's cancelled splices, see held-splices.js. */
+	heldSplices(id) {
+		if (!this.heldSpliceLogs.has(id))
+			this.heldSpliceLogs.set(id, new HeldSplices(this.paths(id).base, { warn: (m) => this._log(id, m) }));
+		return this.heldSpliceLogs.get(id);
+	}
+
+	/**
+	 * A channel that is held on a splice that can no longer confirm, or is held
+	 * no longer. Remembered here because nobody may be watching: from the event
+	 * at once, and from the channel's row for what was taken in on top of it.
+	 */
+	async _noteHeldSplice(id, name, data) {
+		const held = name === 'splice:funding-conflicted';
+		if ((!held && name !== 'splice:funding-conflict-cleared') || !data?.channelId || !data.spliceTxid) return;
+		this._log(id, `channel ${data.channelId} ${held
+			? 'is on hold: a splice it had taken in at zero confirmations can no longer confirm'
+			: 'is no longer on hold: the splice confirmed after all'}`);
+		const splices = this.heldSplices(id);
+		splices.learn([{ channelId: data.channelId, fundingTxid: data.spliceTxid, ...(held ? { fundingConflict: data } : {}) }]);
+		await this._daemonCall(this.registry.get(id), 'GET', '/channels').then((rows) => splices.learn(rows)).catch(() => {});
 	}
 
 	// Durable channel history, oldest first, optionally for one channel.

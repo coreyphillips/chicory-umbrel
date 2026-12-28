@@ -19,7 +19,7 @@
     "test:regtest:browser": "node scripts/regtest/browser-payment.ts"
   },
   "dependencies": {
-    "@beignet/wallet-core": "github:coreyphillips/beignet-wallet-core#e7fa65401de49a6eb8e0f9edab92d36478a4a03f",
+    "@beignet/wallet-core": "github:coreyphillips/beignet-wallet-core#169406b2a2a98afcd7215a6cf81678972f2bd5c9",
     "@coreyphillips/paykit-discovery": "https://codeload.github.com/coreyphillips/paykit-discovery/tar.gz/16ee1577ed6468b26ad8f511238da8a43d43a18a",
     "@nuintun/qrcode": "5.1.0",
     "@zxing/browser": "^0.1.5",

@@ -83,6 +83,7 @@ export function ReceiveScene({
                   receiveTargetOfflineAvailable(snapshot)
                 }
                 primaries={snapshot.primaries}
+                hold={snapshot.fundingHold?.state}
                 disabled={stale && !opening}
                 opening={opening}
                 hidden={view.hidden}

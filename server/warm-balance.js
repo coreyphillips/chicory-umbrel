@@ -5,6 +5,7 @@ const { browserOrigin } = require('./browser-origin');
 const MAX_ENTRIES = 256;
 const TTL_MS = 30 * 60 * 1000;
 const sums = ['totalSats', 'availableSats', 'pendingSats', 'receivableSats'];
+const isSum = value => Number.isSafeInteger(value) && value >= 0;
 
 /** A short-lived read-only view for the tab that last confirmed these figures. */
 function mountWarmBalances(api, manager, strictGuard, now = Date.now) {
@@ -32,14 +33,16 @@ function mountWarmBalances(api, manager, strictGuard, now = Date.now) {
     })
     .put((req, res) => {
       const { balance, updatedAt } = req.body ?? {};
+      // What a channel on hold keeps comes with the sums only while there is one.
+      const held = balance?.heldSats === undefined ? [] : ['heldSats'];
       if (!Number.isSafeInteger(updatedAt) || updatedAt <= 0 || !balance ||
-          !sums.every(name => Number.isSafeInteger(balance[name]) && balance[name] >= 0))
+          ![...sums, ...held].every(name => isSum(balance[name])))
         return res.status(400).json({ ok: false, error: { code: 'INVALID_PARAMS', message: 'Invalid wallet figures.' } });
       const key = res.locals.balanceKey;
       const old = entries.get(key);
       if (!old || now() - old.receivedAt >= TTL_MS || old.view.updatedAt <= updatedAt) {
         entries.delete(key);
-        const view = { updatedAt, balance: Object.fromEntries(sums.map(name => [name, balance[name]])) };
+        const view = { updatedAt, balance: Object.fromEntries([...sums, ...held].map(name => [name, balance[name]])) };
         entries.set(key, { receivedAt: now(), view });
         if (entries.size > MAX_ENTRIES) entries.delete(entries.keys().next().value);
       }

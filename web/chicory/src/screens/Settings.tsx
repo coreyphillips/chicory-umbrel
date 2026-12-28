@@ -41,6 +41,8 @@ import { durations, springs } from '../motion/tokens';
 import { useMotionPrefs } from '../motion/useMotionPrefs';
 import { EmptyWallet } from '../scenes/settings/EmptyWallet';
 import { ChannelRecoveryPanel } from '../scenes/settings/ChannelRecovery';
+import { HeldChannel } from '../scenes/settings/HeldChannel';
+import { holdValue } from '../scenes/settings/heldChannelModel';
 import {
   recoveryAdapterOf,
   recoveryNeedsAttention,
@@ -979,7 +981,8 @@ function About({ engine, step }: { engine: string | null; step: number }) {
  * Network & servers holds, so that row opens to show it; a wallet emptying,
  * or one whose emptying has not been confirmed (REDESIGN.md rule 4), opens
  * Empty wallet as the engine says it can empty one, as it was always shown
- * on the page before.
+ * on the page before. Home's tile of a channel on hold opens the page on
+ * Channel recovery (`row`), where that is explained and ended.
  *
  * The page is one flat list of keyed items (`hubItems`), each a row of its
  * group's card by where it sits, so an item moves as itself and everything
@@ -1005,6 +1008,7 @@ export function SettingsScreen({
   connecting = false,
   refreshing = false,
   stale = false,
+  row,
 }: {
   snapshot: WalletSnapshot;
   client: WalletAdapter;
@@ -1038,6 +1042,8 @@ export function SettingsScreen({
   refreshing?: boolean;
   /** The balance is too old to spend against. */
   stale?: boolean;
+  /** The row it opens on, for what led here (`Scene`). */
+  row?: HubRow;
 }) {
   // null while the wallet is being asked; '' when it reports no version.
   const [engineVersion, setEngineVersion] = useState<string | null>(null);
@@ -1051,7 +1057,7 @@ export function SettingsScreen({
   // The row open now, one at a time, and the row a screen reader goes back
   // to as what it opened closes itself.
   const [open, setOpen] = useState<HubRow | null>(() =>
-    switchError ? 'network' : null,
+    switchError ? 'network' : row ?? null,
   );
   const [back, setBack] = useState<HubRow | null>(null);
   const toggle = useCallback((id: HubRow) => {
@@ -1233,8 +1239,14 @@ export function SettingsScreen({
     };
   }, [recoveryAdapter, snapshot.wallet.id, snapshot.updatedAt]);
   const channelRecovery = !!recoveryAdapter;
+  // A restore that needs its owner comes first in the row, then a channel on
+  // hold after a cancelled transfer.
+  const hold = holdValue(snapshot.fundingHold);
   const recoveryAttention = recoveryNeedsAttention(recoveryInfo);
-  const recoveryValue = !recoveryInfo
+  const recoveryHold = recoveryAttention ? null : hold;
+  const recoveryValue = recoveryHold
+    ? recoveryHold.words
+    : !recoveryInfo
     ? undefined
     : recoveryAttention
       ? recoveryInfo.importPending
@@ -1290,11 +1302,13 @@ export function SettingsScreen({
             id="channelRecovery"
             {...at}
             glyph="shield"
-            tone={recoveryAttention ? 'honey' : undefined}
+            tone={recoveryAttention || recoveryHold ? 'honey' : undefined}
             label="Channel recovery"
             value={recoveryValue}
             look={
-              recoveryAttention
+              recoveryHold
+                ? recoveryHold.look
+                : recoveryAttention
                 ? recoveryInfo?.importPending
                   ? 'working'
                   : 'stopped'
@@ -1302,16 +1316,25 @@ export function SettingsScreen({
                   ? 'live'
                   : null
             }
-            attention={recoveryAttention}
+            attention={recoveryAttention || !!recoveryHold}
             open={open === 'channelRecovery'}
             back={back === 'channelRecovery'}
             onToggle={toggle}
           >
             {open === 'channelRecovery' ? (
-              <ChannelRecoveryPanel
-                adapter={recoveryAdapter}
-                onRefresh={onRead ?? onRefresh}
-              />
+              <View style={styles.stack}>
+                <HeldChannel
+                  hold={snapshot.fundingHold}
+                  adapter={recoveryAdapter}
+                  unit={unit}
+                  symbol={symbol}
+                  onRefresh={onRead ?? onRefresh}
+                />
+                <ChannelRecoveryPanel
+                  adapter={recoveryAdapter}
+                  onRefresh={onRead ?? onRefresh}
+                />
+              </View>
             ) : null}
           </DisclosureRow>
         ) : null;

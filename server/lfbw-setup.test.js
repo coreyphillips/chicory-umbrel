@@ -5,7 +5,8 @@
  *
  * The lightning-first setup sequence, held against a recording daemon: the
  * calls it makes and their order for an internal and an external primary,
- * that a starting channel is opened once and never again, that a failure
+ * that a starting channel is opened once and never again, that one the wallet
+ * refused is offered again and never passed over in silence, that a failure
  * lands in the record rather than a throw, and that two setups of one
  * wallet cannot overlap.
  */
@@ -39,6 +40,9 @@ function harness({ wallet, primary, running = ['w1', 'p1'], answers = {} } = {})
 	m.torCircuitOk = null;
 	m.calls = [];
 	m.restarts = [];
+	// The channels of w1. The primary's offer adds one, unless w1 refuses it.
+	m.channels = [];
+	m.startingChannelMs = { tip: 200, arrival: 60, poll: 5 };
 	m._waitDaemonHealthy = async () => {};
 	m._restartWallet = async (id) => {
 		m.restarts.push(id);
@@ -50,10 +54,16 @@ function harness({ wallet, primary, running = ['w1', 'p1'], answers = {} } = {})
 		if (typeof answers[key] === 'function') return answers[key](body);
 		if (answers[key] !== undefined) return answers[key];
 		if (path === '/info') return { nodeId: rec.id === 'w1' ? PK_W : PK_P, blockHeight: 100 };
+		if (path === '/channels') return rec.id === 'w1' ? [...m.channels] : [];
+		if (path === '/channel/connect-and-open') m.channels.push(startingChannel(m.channels.length));
 		return {};
 	};
 	return { m, records };
 }
+
+const startingChannel = (n) => ({ channelId: String(n).repeat(64), peerPubkey: PK_P, state: 'NORMAL', htlcUsable: true });
+const offers = (m) => m.calls.filter((c) => c.path === '/channel/connect-and-open').length;
+const completed = (m) => m.logs.some((line) => /setup complete/.test(line));
 
 const walletRec = (lf = {}) => ({
 	id: 'w1',
@@ -156,6 +166,94 @@ test('the starting channel is opened from the primary exactly once, even across 
 	await m.setupLfbw('w1');
 	assert.equal(m.calls.filter((c) => c.path === '/channel/connect-and-open').length, 1);
 });
+
+test('the primary offers the starting channel only once the wallet has seen a block', async () => {
+	// Until then the wallet refuses every channel, and the primary's call has
+	// answered before that refusal reaches it.
+	let height = 0;
+	let asked = 0;
+	const { m, records } = harness({
+		wallet: walletRec({ initialChannelSats: 200000 }),
+		primary: primaryRec(),
+		answers: {
+			'w1 GET /info': () => {
+				if (++asked === 4) height = 100;
+				return { nodeId: PK_W, blockHeight: height };
+			},
+			'p1 POST /channel/connect-and-open': () => {
+				if (height > 0) m.channels.push(startingChannel(1));
+				return { state: 'SENT_OPEN' };
+			}
+		}
+	});
+	const out = await m.setupLfbw('w1');
+	assert.equal(out.lfbw.setup, 'ready', out.lfbw.setupError);
+	assert.equal(m.channels.length, 1, 'the wallet has the channel');
+	assert.equal(offers(m), 1);
+	assert.equal(records.w1.lfbw.initialChannelOpened, true);
+	assert.equal(completed(m), true);
+});
+
+test('a wallet that never sees a block says so, and is offered nothing', async () => {
+	const { m, records } = harness({
+		wallet: walletRec({ initialChannelSats: 200000 }),
+		primary: primaryRec(),
+		answers: { 'w1 GET /info': { nodeId: PK_W, blockHeight: 0 } }
+	});
+	const out = await m.setupLfbw('w1');
+	assert.equal(out.lfbw.setup, 'failed');
+	assert.match(out.lfbw.setupError, /has not seen a block/);
+	assert.equal(offers(m), 0);
+	assert.equal(records.w1.lfbw.initialChannelOpened, false, 'the retry offers it');
+	assert.equal(completed(m), false);
+});
+
+test('a starting channel the wallet refused is offered again, and one refused for good is never logged as complete', async () => {
+	let refusals = 2;
+	const { m, records } = harness({
+		wallet: walletRec({ initialChannelSats: 200000 }),
+		primary: primaryRec(),
+		answers: {
+			'p1 POST /channel/connect-and-open': () => {
+				if (refusals-- <= 0) m.channels.push(startingChannel(1));
+				return { state: 'SENT_OPEN' };
+			}
+		}
+	});
+	for (const offered of [1, 2]) {
+		const out = await m.setupLfbw('w1');
+		assert.equal(out.lfbw.setup, 'failed');
+		assert.match(out.lfbw.setupError, /refused the starting channel/);
+		assert.equal(offers(m), offered);
+		assert.equal(records.w1.lfbw.initialChannelOpened, false);
+		assert.equal(completed(m), false);
+	}
+	const out = await m.setupLfbw('w1');
+	assert.equal(out.lfbw.setup, 'ready', out.lfbw.setupError);
+	assert.deepEqual([offers(m), m.channels.length, records.w1.lfbw.initialChannelOpened], [3, 1, true]);
+});
+
+for (const meanwhile of ['nothing happens', 'the manager restarts'])
+	test(`a starting channel that shows up after its setup gave up on it is not opened twice, when ${meanwhile}`, async () => {
+		const { m, records } = harness({
+			// A channel from before is not the one that was offered.
+			wallet: walletRec({ initialChannelSats: 200000 }),
+			primary: primaryRec(),
+			answers: { 'p1 POST /channel/connect-and-open': () => ({ state: 'SENT_OPEN' }) }
+		});
+		m.channels.push(startingChannel(1));
+		assert.equal((await m.setupLfbw('w1')).lfbw.setup, 'failed');
+		if (meanwhile === 'the manager restarts') {
+			// Only what the registry wrote down is left.
+			records.w1 = JSON.parse(JSON.stringify(records.w1));
+			m.runtime.clear();
+			for (const id of ['w1', 'p1']) m.runtimeState(id).proc = { pid: 2 };
+		}
+		m.channels.push(startingChannel(2));
+		assert.equal((await m.setupLfbw('w1')).lfbw.setup, 'ready');
+		assert.deepEqual([offers(m), records.w1.lfbw.initialChannelOpened], [1, true]);
+		assert.ok(!('startingOffer' in records.w1.lfbw), 'the list of the channels before the offer has done its work');
+	});
 
 test('a starting-channel call that throws still counts as opened, so a retry cannot open twice', async () => {
 	const { m, records } = harness({

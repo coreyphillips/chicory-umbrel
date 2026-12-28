@@ -9,6 +9,7 @@ import type {
   CreatedWallet, CreateWalletInput, HostConfig, WalletRecord, WalletSnapshot,
 } from '@beignet/wallet-core';
 import { UmbrelWalletClient } from './walletClient.ts';
+import { warmBalanceRequest } from './warmBalance.ts';
 import type { SessionDependencies } from './useWalletSession.ts';
 
 registerHooks({
@@ -708,6 +709,35 @@ test('a returning wallet labels original figures and gates payment calls until a
   assert.deepEqual(writes, [100]);
   await assert.rejects(app.session.client!.quoteReceive(), /fixture quote/);
   assert.equal(quotes, 1);
+});
+
+test('what a channel on hold keeps is saved with the last figures, and only while there is some', async () => {
+  const host = new Host();
+  const saved: unknown[] = [];
+  const figures = { totalSats: 100, availableSats: 10, pendingSats: 0, receivableSats: 10_000 };
+  let heldSats: number | undefined = 90;
+  host.read = async () => ({ ...snapshot(record), balance: { ...figures, ...(heldSats ? { heldSats } : {}), closingSats: 5 } as WalletSnapshot['balance'] });
+  const app = await mount(host, [], {
+    createHostClient: () => host, createDemoClient: () => new DemoWalletClient(),
+    warmBalance: async (_wallet, view) => { if (view) saved.push(view.balance); return null; },
+  });
+  heldSats = undefined;
+  await act(async () => { await app.session.refresh(); });
+  assert.deepEqual(saved, [{ ...figures, heldSats: 90 }, figures]);
+});
+
+test('saved figures are read back with what was on hold, and refused when that is no amount', async () => {
+  const fetched = globalThis.fetch;
+  const balance = { totalSats: 100, availableSats: 10, pendingSats: 0, receivableSats: 10_000 };
+  const answer = async (saved: object) => {
+    globalThis.fetch = async () => new Response(JSON.stringify({ ok: true, result: { updatedAt: 7, balance: saved } }));
+    return warmBalanceRequest(record);
+  };
+  try {
+    assert.deepEqual(await answer(balance), { updatedAt: 7, balance });
+    assert.deepEqual(await answer({ ...balance, heldSats: 90 }), { updatedAt: 7, balance: { ...balance, heldSats: 90 } });
+    for (const heldSats of [-1, 0.5, '90', null]) assert.equal(await answer({ ...balance, heldSats }), null);
+  } finally { globalThis.fetch = fetched; }
 });
 
 test('late saved figures cannot replace a live reading, or appear after a lock', async () => {

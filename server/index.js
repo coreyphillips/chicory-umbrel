@@ -16,6 +16,7 @@ const { mountWarmBalances } = require('./warm-balance');
 const { mountBrowserWalletApi, atomicSave } = require('./browser-wallet');
 const { createWalletDrains } = require('./wallet-drain');
 const { createTransactionsRoute } = require('./dropped-transactions');
+const { mountHeldSplices } = require('./held-splices');
 
 // Cap on how much of a failed daemon response is buffered before logging it.
 // Error bodies are small; this only stops a large one from being held in memory.
@@ -130,6 +131,7 @@ async function main() {
 			.catch(() => next());
 	});
 
+	mountHeldSplices(app, manager);
 	mountRankedPrimaries(app, manager);
 
 	app.use('/wallets/:id/api', (req, res, next) => {

@@ -43,6 +43,7 @@ import { curves, durations, overlap, springs } from '../../motion/tokens';
 import { useMotionPrefs } from '../../motion/useMotionPrefs';
 import { ActionCircle } from '../../scenes/home/ActionCircle';
 import type { Point } from '../../scenes/home/ActionCircle';
+import { HoldTile } from '../../scenes/home/HoldTile';
 import {
   LAUNCH_DROP,
   PULL_TRIGGER,
@@ -57,7 +58,11 @@ import {
   vesselOpacity,
 } from '../../scenes/home/motion';
 import type { HeroFrame, Launch } from '../../scenes/home/motion';
-import { isTestNetwork } from '../../scenes/home/visual';
+import {
+  holdVisual,
+  isTestNetwork,
+  onHoldSats,
+} from '../../scenes/home/visual';
 import {
   HOME,
   TIGHT_HOME,
@@ -89,7 +94,8 @@ const ROW_HEIGHT = HOME.row;
  * and the three things you do with it (REDESIGN.md 6, Wallet health). There
  * are no words on it. The balance is the hero, the vessel under it says what
  * is waiting and why, and the action row is three circles: Send, Scan and
- * Receive.
+ * Receive. A channel on hold after a cancelled transfer has a tile of its own
+ * under the vessel for as long as it lasts (`HoldTile`).
  *
  * Tapping the hero rolls it from sats to `₿` to BTC and back to sats
  * (`nextFace`), and a long press hides it; a screen reader has both as
@@ -122,6 +128,7 @@ export function HomeScreen({
   onSend,
   onReceive,
   onScan,
+  onHold,
   onToggleUnit,
   onToggleHidden,
   onRefresh,
@@ -154,6 +161,8 @@ export function HomeScreen({
   onReceive: () => void;
   /** Opens the scan, growing from `origin`, where the circle is. */
   onScan?: (origin?: Point) => void;
+  /** Opens where a channel on hold is dealt with, for the tile that shows one. */
+  onHold?: () => void;
   onActivity: () => void;
   onDetail: (item: Activity) => void;
   onToggleUnit?: () => void;
@@ -238,15 +247,19 @@ export function HomeScreen({
   // pane around them does change, so it has all three read again: the circle
   // would otherwise fly from where it used to be, and the balance would rest
   // behind what the scene draws.
-  const [tight, setTight] = useState(false);
+  const [paneRoom, setPaneRoom] = useState<number | null>(null);
   const readPlaces = useCallback((event: LayoutChangeEvent) => {
-    setTight(tightHome(event.nativeEvent.layout.height));
+    setPaneRoom(event.nativeEvent.layout.height);
     readSend();
     readReceive();
     heroHolder.current?.measure((_x, y, _width, height) => frame.set({ y, height }));
   }, [readSend, readReceive, frame]);
   const test = isTestNetwork(snapshot.wallet.network);
   const { balance } = snapshot;
+  // A channel on hold after a cancelled transfer, or being checked for one:
+  // its part of the vessel, and the tile under it.
+  const hold = holdVisual(snapshot);
+  const tight = paneRoom !== null && tightHome(paneRoom, !!hold);
 
   // The stale gate shrinks the circles. It is kept here rather than in each
   // circle, which is drawn anew as the gate closes, so the change is seen.
@@ -618,6 +631,8 @@ export function HomeScreen({
                   availableSats={balance.availableSats}
                   pendingSats={balance.pendingSats}
                   totalSats={balance.totalSats}
+                  heldSats={onHoldSats(snapshot)}
+                  hold={hold}
                   lfbw={snapshot.wallet.lfbw}
                   connected={snapshot.primary.connected}
                   unit={unit}
@@ -628,6 +643,18 @@ export function HomeScreen({
                 />
               </Reanimated.View>
             </Reanimated.View>
+            {hold ? (
+              <Reanimated.View style={vesselStyle}>
+                <HoldTile
+                  hold={hold}
+                  unit={unit}
+                  symbol={symbol}
+                  masked={hidden}
+                  compact={tight}
+                  onOpen={whileLive(onHold)}
+                />
+              </Reanimated.View>
+            ) : null}
           </Reanimated.View>
           {/* Each circle sits in a slot as tall as the row, so the three
               share one top edge and VoiceOver, which orders what shares a
@@ -815,7 +842,8 @@ const styles = StyleSheet.create({
     width: '100%',
     alignSelf: 'center',
   },
-  // The balance and its vessel, centred in what the action row leaves.
+  // The balance and its vessel, with the tile of a channel on hold under them,
+  // centred in what the action row leaves.
   middle: { flex: 1, justifyContent: 'center', gap: HOME.gap },
   // Scaled from its top edge, so the mini strip hangs from where it rises to.
   hero: {
