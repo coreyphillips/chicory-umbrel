@@ -337,10 +337,10 @@ test('when the channel opens', async (t) => {
 		}
 	});
 
-	await t.test('it waits for coins that the engine still holds', async () => {
+	await t.test('it waits while the engine keeps the coins for something else', async () => {
 		const own = await funded({ frozen: true });
 		await own.step(MINUTE);
-		assert.deepEqual([(await own.page()).opening, own.calls(OPEN).length], [{ waits: 'AGAIN', tries: 0 }, 0]);
+		assert.deepEqual([(await own.page()).opening, own.calls(OPEN).length], [null, 0]);
 		delete own.says.frozen;
 		await own.step(MINUTE);
 		assert.equal(own.calls(OPEN).length, 1);
@@ -376,18 +376,31 @@ test('when the channel opens', async (t) => {
 		}
 	});
 
-	await t.test('they are free again beside a channel that opened with others, too', async () => {
+	await t.test('the next try waits for them, also when others would do', async () => {
 		const own = await funded({ opens: 'leaks' });
 		await own.step();
 		own.chain.deposit(200000);
 		own.chain.mine();
 		delete own.says.opens;
-		await own.until(({ channel }) => channel, { ms: 20000, steps: 20 });
-		await own.block(3);
-		const { channel, freeSats } = await own.until(() => own.calls('POST /utxo/unfreeze').length, { steps: 12 });
-		assert.deepEqual([channel.step, channel.sizeSats < 200000, freeSats], ['open', true, DEPOSIT]);
-		const { sending } = await own.sendBack();
-		assert.equal(sending.amountSats + sending.feeSats, DEPOSIT);
+		let page;
+		for (let i = 0; i < 12 && !page?.channel; i++) {
+			await own.step(MINUTE);
+			page = await own.page();
+			if (!own.calls('POST /utxo/unfreeze').length) assert.deepEqual([page.opening.waits, page.freeSats, own.calls(OPEN).length], ['AGAIN', 200000, 1]);
+		}
+		assert.ok(page.channel.sizeSats > DEPOSIT + 200000 - 30000, 'none is left beside it');
+	});
+
+	await t.test('what the engine keeps for something else is not touched', async () => {
+		const own = await funded({ opens: 'leaks' });
+		await own.step();
+		const other = own.chain.deposit(200000);
+		own.chain.mine();
+		own.holds(other);
+		await own.until(({ opening }) => opening.waits === 'FAILED');
+		for (let i = 0; i < 30; i++) await own.step(MINUTE);
+		assert.deepEqual([own.calls(OPEN).length, own.calls('POST /utxo/unfreeze').some(({ given }) => given.txid === other)], [3, false]);
+		assert.equal((await own.page()).freeSats, DEPOSIT);
 	});
 
 	await t.test('what an opening holds is still counted after an earlier sending', async () => {
@@ -621,6 +634,30 @@ test('the way out', async (t) => {
 		assert.deepEqual(await small.review(), { error: 'NOT_WORTH' });
 		const none = await started();
 		assert.deepEqual(await none.review(), { error: 'NO_CHANNEL' });
+	});
+
+	await t.test('a coin that pays for claiming a payment is not sent away, nor waited for', async () => {
+		const own = await started({ closes: 'refused' });
+		// It is there when the channel opens, which has enough without it.
+		const claims = own.chain.deposit(20000);
+		own.chain.deposit(DEPOSIT);
+		await own.block();
+		await own.block(3);
+		await agreed(own);
+		own.says.ends = 'force';
+		await own.step();
+		own.holds(claims);
+		for (let i = 0; i < 4; i++) await own.block();
+		const { leaving } = await own.page();
+		await own.agree({ requestId: leaving.requestId, leastSats: leaving.now.leastSats });
+		for (let i = 0; i < 20; i++) await own.step(MINUTE);
+		await own.block();
+		const page = await own.page();
+		assert.deepEqual([page.leaving, page.confirmedSats, own.calls('POST /utxo/unfreeze').length], [null, 20000, 0]);
+		// Another channel, once it is asked for, does not take it either.
+		await own.again();
+		for (let i = 0; i < 20; i++) await own.step(MINUTE);
+		assert.equal(own.calls('POST /utxo/unfreeze').length, 0);
 	});
 
 	await t.test('no review counts the same money twice', async () => {

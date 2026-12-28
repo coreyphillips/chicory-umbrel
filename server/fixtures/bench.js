@@ -189,6 +189,11 @@ function bench(says = {}) {
 	};
 
 	own.disk = () => disk.read('node') ?? { openings: [], payments: [] };
+	/** The engine keeps this coin for something of its own, such as the fee of claiming a payment. */
+	own.holds = (txid, vout = 0) => {
+		const now = own.disk();
+		disk.write('node', { ...now, frozen: { ...now.frozen, [txid + vout]: Number.MAX_SAFE_INTEGER } });
+	};
 	/** What the app says to a removal. Its processes and its folder are not of this bench. */
 	own.remove = () => own.ask(async (assets) => {
 		await assets._turn('w', async (rec, rt) => {
