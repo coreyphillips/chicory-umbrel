@@ -13,7 +13,10 @@ import type { StatusWords } from './hubModel';
 const words = copy.settings.hold;
 
 /** What was cancelled, and how much when that is known. */
-type Cancelled = { kind: FundingHold['cancelled']['kind']; sats: number | null };
+type Cancelled = {
+  kind: FundingHold['cancelled']['kind'];
+  sats: number | null;
+};
 
 /** One held or checked channel. */
 export interface HeldChannelRow {
@@ -22,8 +25,10 @@ export interface HeldChannelRow {
   name: string | null;
   /** The wallet can close it by itself. */
   close: boolean;
-  /** Something comes back to the wallet with that. */
-  returns: boolean;
+  /** What is in it, or null where that is not known of this channel alone. */
+  sats: number | null;
+  /** What a close returns stays on chain, since another channel is on hold. */
+  stays: boolean;
   /** What can be done, or why nothing can. */
   words: string;
   /** Payments that were under way in it, which wait with it. */
@@ -36,9 +41,12 @@ export interface HeldPanel {
   title: string;
   /** Said once, above the channels; while checking each channel says it. */
   why: string | null;
-  figures: { label: string; sats: number }[];
+  /** `sats` is null while the engine has not said how much is on hold. */
+  figures: { label: string; sats: number | null }[];
   /** Set while the figure still counts what was cancelled. */
   includes: Cancelled | null;
+  /** Said where only some of the channels on hold can be closed. */
+  partly: string | null;
   channels: HeldChannelRow[];
 }
 
@@ -61,15 +69,16 @@ export function holdValue(hold: FundingHold | undefined): StatusWords | null {
 function rowWords(
   channel: FundingHold['channels'][number],
   kind: Cancelled['kind'],
-  returns: boolean,
+  sats: number | null,
 ): string {
   if (channel.state === 'checking')
     return words.checking(kind, channel.confirmations);
   if (channel.exit === 'close')
-    return returns ? words.exit(kind) : words.exitEmpty;
+    return sats === 0 ? words.exitEmpty : words.exit(kind);
   switch (channel.blockedBy) {
     case 'used-since':
     case 'not-kept':
+    case 'unproven':
     case 'earlier-unconfirmed':
       return words.blocked[channel.blockedBy](kind);
     default:
@@ -81,29 +90,48 @@ function rowWords(
 export function heldPanel(hold: FundingHold): HeldPanel {
   const checking = hold.state === 'checking';
   const named = hold.channels.length > 1;
-  const several = hold.channels.filter(c => c.state === 'held').length > 1;
+  const held = hold.channels.filter(c => c.state === 'held');
+  const several = held.length > 1;
   const { kind } = hold.cancelled;
   const sats = hold.cancelled.sats ?? null;
-  const returns = hold.sats > 0;
+  // The figure is of all that are on hold, and only 0 says that nothing is.
+  const within = several && hold.sats !== 0 ? null : hold.sats ?? null;
   return {
     glyph: checking ? 'checking' : 'onHold',
     title: checking ? words.checkingTitle : words.title(several),
     why: checking ? null : words.why(kind, several),
     figures: [
-      { label: checking ? words.checked : words.amount, sats: hold.sats },
+      ...(hold.sats !== 0
+        ? [
+            {
+              label: checking ? words.checked : words.amount,
+              sats: hold.sats ?? null,
+            },
+          ]
+        : []),
       ...(!checking && !hold.includesCancelled && sats !== null
-        ? [{ label: words.cancelled(kind), sats }]
+        ? [{ label: words.cancelled(kind, !!hold.sats), sats }]
         : []),
     ],
     includes: hold.includesCancelled ? { kind, sats } : null,
-    channels: hold.channels.map(channel => ({
-      channelId: channel.channelId,
-      name: named ? words.channel(shortId(channel.channelId)) : null,
-      close: channel.state === 'held' && channel.exit === 'close',
-      returns,
-      words: rowWords(channel, kind, returns),
-      waiting: channel.paymentsUnderWay ? words.waiting : null,
-    })),
+    partly:
+      hold.sats !== 0 &&
+      hold.exit === 'close' &&
+      held.some(channel => channel.exit !== 'close')
+        ? words.partly
+        : null,
+    channels: hold.channels.map(channel => {
+      const inIt = channel.state === 'held' ? within : null;
+      return {
+        channelId: channel.channelId,
+        name: named ? words.channel(shortId(channel.channelId)) : null,
+        close: channel.state === 'held' && channel.exit === 'close',
+        sats: inIt,
+        stays: named && !!hold.staysOnChain,
+        words: rowWords(channel, kind, inIt),
+        waiting: channel.paymentsUnderWay ? words.waiting : null,
+      };
+    }),
   };
 }
 
@@ -115,14 +143,21 @@ function about(blocks: number): string {
   return days === 1 ? 'about a day' : `about ${days} days`;
 }
 
-/** What a force close costs and how long it takes, as far as that is known. */
-export function closeTerms(quote: ForceCloseQuote | null): {
-  feeSats: number | null;
-  time: string;
-} {
+/**
+ * What a force close of `channel` costs, how long it takes and whether it
+ * returns anything, as far as that is known, and what to say of it.
+ */
+export function closeTerms(
+  channel: HeldChannelRow,
+  quote: ForceCloseQuote | null,
+): { words: string; returns: boolean; feeSats: number | null; time: string } {
   const blocks = quote?.delayBlocks ?? null;
+  const feeSats = quote?.feeSats ?? null;
+  const eaten = !!channel.sats && feeSats !== null && channel.sats <= feeSats;
   return {
-    feeSats: quote?.feeSats ?? null,
+    words: eaten ? words.eaten : channel.words,
+    returns: channel.sats !== 0 && !eaten,
+    feeSats,
     time: words.wait(blocks, blocks === null ? '' : about(blocks)),
   };
 }

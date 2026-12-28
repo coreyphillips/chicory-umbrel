@@ -12,13 +12,18 @@ import type { FundingHold, WalletRecord, WalletSnapshot } from '@beignet/wallet-
  * offers. With an engine that reports none of it, each answers as before.
  */
 
-// The app's models are plain modules once an import without an ending finds its file.
+// The app's models are plain modules once an import without an ending finds its
+// file, and what is drawn is left out.
+const LEFT_OUT: Record<string, string> = {
+  'react-native': 'export const Platform = { OS: "web", select: value => value.web ?? value.default };',
+  'react-native-reanimated': 'export const Easing = { bezier() {}, inOut() {} }; export const withSequence = 0, withSpring = 0, withTiming = 0;',
+  '../../glyphs/Bloom': 'export const PETALS = 0, PETAL_LENGTHS = [], petalAngle = () => 0;',
+  '../../glyphs/QrBloom': 'export const QR_CARD_GONE = 0;',
+};
 registerHooks({
   resolve(specifier, context, next) {
-    if (specifier === 'react-native') {
-      const web = 'export const Platform = { OS: "web", select: value => value.web ?? value.default };';
-      return { url: 'data:text/javascript,' + encodeURIComponent(web), shortCircuit: true };
-    }
+    if (specifier in LEFT_OUT)
+      return { url: 'data:text/javascript,' + encodeURIComponent(LEFT_OUT[specifier]), shortCircuit: true };
     if (specifier.startsWith('.') && context.parentURL?.includes('/web/chicory/src/') && !/\.tsx?$/.test(specifier)) {
       const file = ['.ts', '/index.ts'].map(ending => new URL(specifier + ending, context.parentURL)).find(url => existsSync(url));
       if (file) return next(file.href, context);
@@ -30,6 +35,7 @@ const { copy } = await import('../chicory/src/design/copy/index.ts');
 const {
   backdropVisual, holdVisual, onHoldSats, unreachableSats, vesselVisual,
 } = await import('../chicory/src/scenes/home/visual.ts');
+const { refusalLook } = await import('../chicory/src/scenes/receive/model.ts');
 const { amountTone, amountWords, failureTone, sendFailure } = await import('../chicory/src/scenes/send/model.ts');
 const { closeRefusal, closeTerms, heldPanel, holdValue } = await import('../chicory/src/scenes/settings/heldChannelModel.ts');
 const { HOLD_TILE, HOME, STATUS_ROW, TIGHT_HOME, heroBox, stops, tightHome } = await import('../chicory/src/stage/layout.ts');
@@ -53,6 +59,15 @@ const CHECKING: FundingHold = {
   state: 'checking', sats: 90_000, cancelled: { kind: 'deposit', sats: 60_000 },
   channels: [{ channelId: CHANNEL, state: 'checking', txid: DEPOSIT, conflictTxid: RIVAL, confirmations: 2 }],
 };
+/** Two channels on hold: one can be closed, and most of the money is in the other. */
+const MIXED: FundingHold = {
+  ...HELD, sats: 550_000, cancelled: { kind: 'payment', sats: 100_000 },
+  channels: [channel(), channel({ channelId: '44'.repeat(32), exit: 'none', blockedBy: 'used-since' })],
+};
+/** No other channel takes money in meanwhile. */
+const alone = (hold: FundingHold): FundingHold => ({ ...hold, staysOnChain: true });
+/** The engine has not said yet how much is held. */
+const { sats: _untold, ...UNTOLD } = HELD;
 const balance = (over: Partial<Balance> = {}): Balance => ({
   totalSats: 100_000, availableSats: 100_000, pendingSats: 0, receivableSats: 0, ...over,
 });
@@ -129,16 +144,30 @@ test('the figure of a held channel comes from the balance, also before the reaso
   assert.equal(holdVisual({ balance: held() }), null, 'the tile waits for the reason');
 });
 
-test('the vessel names each part, and what waits beside a channel on hold', () => {
+test('the vessel names each part, and money that stays on chain is not said to arrive', () => {
   assert.equal(copy.home.split(10_000, 5_000, 0, 90_000),
     '10,000 sats ready to send, 5,000 sats arriving, 90,000 sats on hold');
   assert.equal(copy.home.split(10_000, 0, 3_000, 90_000, true),
     '10,000 sats ready to send, 90,000 sats being checked, 3,000 sats out of reach');
-  assert.equal(copy.home.hold.waits(false), 'It stays on chain while the channel is on hold.');
-  assert.equal(copy.home.hold.waits(true), 'It stays on chain while the channel is being checked.');
+  assert.equal(copy.home.split(0, 5_000, 0, 90_000, false, true),
+    '0 sats ready to send, 5,000 sats on chain, 90,000 sats on hold');
   // The clock says the same wait, so only its words change.
   const waiting = vesselVisual(held({ totalSats: 130_000, pendingSats: 30_000 }), decided('wait', 'channel-pending'));
   assert.deepEqual([waiting.glyph, waiting.sheen], ['clock', 'slow']);
+});
+
+test('money on chain is said to stay there while no other channel takes it in', () => {
+  const waits = (fundingHold: FundingHold, sats: Balance) => holdVisual({ balance: sats, fundingHold })?.waits;
+  const onChain = held({ totalSats: 130_000, availableSats: 0, pendingSats: 40_000 });
+  assert.equal(waits(alone(HELD), onChain), 'It stays on chain while the channel is on hold.');
+  assert.equal(waits(alone(CHECKING), checking({ totalSats: 130_000, availableSats: 0, pendingSats: 40_000 })),
+    'It stays on chain while the channel is being checked.');
+  // Also when none of the held money is the wallet's.
+  assert.equal(waits(alone({ ...HELD, sats: 0 }), balance({ totalSats: 40_000, availableSats: 0, pendingSats: 40_000 })),
+    'It stays on chain while the channel is on hold.');
+  // A second channel takes it in, and nothing waits where nothing is on chain.
+  assert.equal(waits(HELD, onChain), null);
+  assert.equal(waits(alone(HELD), held({ availableSats: 0 })), null);
 });
 
 test('the tile has a glyph of its own for each hold, whispers why, and is heard with its figure', () => {
@@ -148,17 +177,19 @@ test('the tile has a glyph of its own for each hold, whispers why, and is heard 
     words: 'A deposit was cancelled. Close the channel to get this back.',
     label: '90,000 sats. A deposit was cancelled. Close the channel to get this back.',
     hidden: 'Amount hidden. A deposit was cancelled. Close the channel to get this back.',
-    why: 'A deposit was cancelled before it confirmed, because its coins were spent elsewhere. The channel that had taken it in is on hold. Force close it in Settings, Channel recovery to get the money back.',
+    why: 'A deposit was cancelled before it confirmed, because its coins were spent elsewhere. The channel that had taken it in is on hold. Force close it in Settings, Channel recovery to get the money back, less the network fees.',
+    waits: null,
   });
   const stuck = tile(STUCK);
   assert.equal(stuck?.words, 'A deposit was cancelled. This has to wait for now.');
   assert.match(stuck?.why ?? '', /cannot close it safely right now\. Settings, Channel recovery says why\.$/);
   assert.deepEqual(tile(CHECKING, checking()), {
     state: 'checking', glyph: 'checking', sats: 90_000,
-    words: 'Being checked. A deposit may not confirm.',
-    label: '90,000 sats. Being checked. A deposit may not confirm.',
-    hidden: 'Amount hidden. Being checked. A deposit may not confirm.',
-    why: 'Part of the balance is in a channel that takes no payments while a deposit is checked. Its coins may have been spent elsewhere. This settles by itself, usually within the hour.',
+    words: 'Being checked. A deposit will probably not confirm.',
+    label: '90,000 sats. Being checked. A deposit will probably not confirm.',
+    hidden: 'Amount hidden. Being checked. A deposit will probably not confirm.',
+    why: 'A channel takes no payments while a deposit is being checked. It will probably not confirm, because its coins were spent elsewhere. This is settled in about an hour.',
+    waits: null,
   });
   // What was cancelled is named as far as it is known.
   for (const kind of ['payment', 'transfer'] as const)
@@ -168,6 +199,45 @@ test('the tile has a glyph of its own for each hold, whispers why, and is heard 
   // None of the person's money in it: there is no figure to draw or to say.
   const empty = tile({ ...HELD, sats: 0 }, balance());
   assert.deepEqual([empty?.sats, empty?.label, empty?.hidden], [0, empty?.words, empty?.words]);
+});
+
+test('with several channels on hold only what a close returns is promised', () => {
+  const both = { ...MIXED, channels: [channel(), channel({ channelId: '44'.repeat(32) })] };
+  const tile = (fundingHold: FundingHold) =>
+    holdVisual({ balance: held({ totalSats: 560_000, heldSats: 550_000 }), fundingHold })!;
+  assert.equal(tile(MIXED).words, 'A payment was cancelled. Closing a channel gets back only a part of this.');
+  assert.equal(tile(MIXED).why, 'A payment was cancelled before it confirmed, because its coins were spent elsewhere. The channels that had taken it in are on hold, and a force close gets back only a part of the money. Settings, Channel recovery says which can be closed.');
+  assert.equal(tile(both).words, 'A payment was cancelled. Close the channels to get this back.');
+  assert.match(tile(both).why, /The channels that had taken it in are on hold\. Force close them in Settings, Channel recovery to get the money back, less the network fees\.$/);
+  assert.match(tile({ ...MIXED, exit: 'none', channels: MIXED.channels.map(c => ({ ...c, exit: 'none' as const })) }).why,
+    /are on hold, and the wallet cannot close them safely right now\./);
+  const only = 'This is in more than one channel, and a force close gets back only a part of it.';
+  assert.deepEqual([MIXED, both, HELD, STUCK].map(hold => heldPanel(hold).partly), [only, null, null, null]);
+  // One that is only being checked beside it can still be closed, or lifted.
+  const beside = { ...HELD, channels: [channel(), ...CHECKING.channels] };
+  assert.equal(heldPanel(beside).partly, null);
+  // What a close returns moves into a channel again, unless another one on hold keeps it out.
+  const stay = (hold: FundingHold) => heldPanel(hold).channels[0].stays;
+  assert.deepEqual([MIXED, both, beside].map(hold => stay(alone(hold))), [true, true, true]);
+  assert.deepEqual([alone(HELD), HELD, MIXED, both].map(stay), [false, false, false, false]);
+  const { after } = copy.settings.hold;
+  assert.equal(after('25,000 sats', true),
+    'This cannot be undone. The money returns to this wallet by itself. It stays on chain while another channel is on hold.');
+  assert.equal(after('25,000 sats', false),
+    'This cannot be undone. The money returns to this wallet by itself. With 25,000 sats or more, Chicory moves it into a channel again.');
+  assert.equal(after(null, true), 'This cannot be undone.');
+});
+
+test('a sum the engine has not told yet is not drawn or said as none', () => {
+  const tile = holdVisual({ balance: balance({ totalSats: 10_000, availableSats: 10_000 }), fundingHold: UNTOLD })!;
+  assert.deepEqual([tile.sats, tile.label, tile.hidden], [0, tile.words, tile.words], 'no amount');
+  assert.equal(tile.words, 'A deposit was cancelled. Close the channel to get this back.');
+  assert.match(tile.why, /to get the money back, less the network fees\.$/);
+  const { figures, channels: [only] } = heldPanel(UNTOLD);
+  assert.deepEqual(figures, [{ label: 'On hold', sats: null }, { label: 'Cancelled deposit', sats: 60_000 }]);
+  assert.equal(closeTerms(only, null).returns, true);
+  assert.doesNotMatch(only.words, /None of your money/);
+  assert.equal(onHoldSats({ balance: checking(), fundingHold: { ...CHECKING, sats: undefined } }), 0);
 });
 
 test('Home stays lit in honey while a channel is on hold or being checked', () => {
@@ -214,6 +284,41 @@ test('an amount that the held money would have covered is held, not more than th
   assert.equal(refused('INSUFFICIENT_FUNDS', undefined, balance({ availableSats: 10_000, pendingSats: 60_000 })), 'over-spendable');
 });
 
+test('during a hold no amount is said to be covered by money on chain that stays there', () => {
+  const stays = held({ totalSats: 130_000, availableSats: 0, pendingSats: 40_000 });
+  assert.equal(amountTone(20_000, stays, alone(HELD)), 'on-hold');
+  assert.equal(amountWords('on-hold', 20_000, stays, alone(HELD)),
+    '0 sats ready to send, 40,000 sats on chain, 90,000 sats on hold.');
+  // Also when none of the held money is the wallet's, and while the transfer is being checked.
+  const none = balance({ totalSats: 40_000, availableSats: 0, pendingSats: 40_000 });
+  assert.equal(amountTone(20_000, none, alone({ ...HELD, sats: 0 })), 'on-hold');
+  assert.equal(amountTone(50_000, none, alone({ ...HELD, sats: 0 })), 'over-total');
+  assert.equal(amountTone(20_000, none, alone({ ...CHECKING, sats: 0 })), 'being-checked');
+  // Where a second channel takes it in, it does arrive.
+  assert.equal(amountTone(20_000, stays, HELD), 'over-spendable');
+  assert.equal(amountTone(20_000, none), 'over-spendable');
+  assert.equal(amountWords('over-total', 50_000, { ...stays, availableSats: 5_000 }, HELD),
+    '5,000 sats ready to send, 40,000 sats arriving, 90,000 sats on hold.');
+  // Nor does a refusal say that waiting helps, with an amount or without one.
+  const refused = (amountSats: number | null, hold: FundingHold) => sendFailure(
+    Object.assign(new Error('x'), { code: 'INSUFFICIENT_FUNDS' }), { message: 'x', amountSats, balance: stays, hold }).glyphs;
+  for (const amount of [20_000, null]) {
+    assert.deepEqual(refused(amount, alone(HELD)), ['bang']);
+    assert.deepEqual(refused(amount, HELD), ['clock']);
+  }
+});
+
+test('Receive shows a request that nobody could pay as the hold, not as something asked wrongly', () => {
+  assert.deepEqual(refusalLook('RECEIVE_UNAVAILABLE', 'held'),
+    { tone: 'honey', glyph: 'onHold', haptic: 'warning', shake: false });
+  assert.equal(refusalLook('RECEIVE_UNAVAILABLE', 'checking').glyph, 'checking');
+  // Any other refusal keeps its look, and so does this one without a hold.
+  const bang = { tone: 'radish', glyph: 'bang', haptic: 'error', shake: true };
+  assert.deepEqual(refusalLook('RECEIVE_UNAVAILABLE'), bang);
+  assert.deepEqual(refusalLook('INVALID_AMOUNT', 'held'), bang);
+  assert.equal(refusalLook('PRIMARY_DOWN', 'held').glyph, 'unplug');
+});
+
 test('an amount past what can be sent names the held part of the balance', () => {
   assert.equal(amountWords('on-hold', 50_000, held()), '10,000 sats ready to send, 90,000 sats on hold.');
   assert.equal(amountWords('being-checked', 50_000, checking(), CHECKING), '10,000 sats ready to send, 90,000 sats being checked.');
@@ -242,9 +347,10 @@ test('Settings says why the channel is on hold, what is in it, and the way out',
       { label: 'Cancelled deposit, not in this amount', sats: 60_000 },
     ],
     includes: null,
+    partly: null,
     channels: [{
-      channelId: CHANNEL, name: null, close: true, returns: true,
-      words: 'Force close the channel to get this money back. Nothing has moved in it since the deposit, so the wallet can return to the state before it.',
+      channelId: CHANNEL, name: null, close: true, sats: 90_000, stays: false,
+      words: 'Force close this channel to get the money in it back, less the network fees. Nothing has moved in it since the deposit, so the wallet can return to the state before it.',
       waiting: null,
     }],
   });
@@ -274,9 +380,11 @@ test('without a way out Settings says why, offers nothing, and does not promise 
     'The wallet cannot close this channel by itself: the deposit was taken in by an older version, which did not keep what a close needs. Your primary node may be able to help: it can close the channel from its side, or export the missing signature for this wallet\u2019s engine.');
   assert.equal(row({ blockedBy: 'earlier-unconfirmed' }).words,
     'The wallet cannot close this channel yet: another transfer in it has to confirm first. Check again after that.');
+  assert.equal(row({ blockedBy: 'unproven' }).words,
+    `The wallet cannot close this channel yet: your primary node has not confirmed that this is its last state. Check again once it is connected. ${keep}`);
   for (const blockedBy of ['spent', 'other', undefined] as const)
     assert.equal(row({ blockedBy }).words, `The wallet cannot close this channel safely right now. ${keep}`);
-  for (const blockedBy of ['used-since', 'not-kept', 'earlier-unconfirmed', 'spent', 'other', undefined] as const) {
+  for (const blockedBy of ['used-since', 'not-kept', 'earlier-unconfirmed', 'spent', 'unproven', 'other', undefined] as const) {
     const { close, words } = row({ blockedBy });
     assert.equal(close, false);
     assert.doesNotMatch(words, /lost|get this money back|get them back/i);
@@ -285,16 +393,17 @@ test('without a way out Settings says why, offers nothing, and does not promise 
   assert.equal(heldPanel({ ...HELD, channels: [channel({ exit: undefined })] }).channels[0].close, false);
 });
 
-test('while a transfer is checked Settings says how far that is, and asks for nothing', () => {
+test('while a transfer is checked Settings says how far that is, and what most likely follows', () => {
   assert.deepEqual(heldPanel(CHECKING), {
     glyph: 'checking',
     title: 'Channel being checked',
     why: null,
     figures: [{ label: 'Being checked', sats: 90_000 }],
     includes: null,
+    partly: null,
     channels: [{
-      channelId: CHANNEL, name: null, close: false, returns: true,
-      words: 'A deposit into this channel may be cancelled: another transaction that spends the same coins has 2 of 6 confirmations. The channel takes no payments until this is settled, usually within the hour. There is nothing you need to do.',
+      channelId: CHANNEL, name: null, close: false, sats: null, stays: false,
+      words: 'This channel takes no payments while a deposit is being checked. It will probably not confirm, because its coins were spent elsewhere. The other transaction has 2 of 6 confirmations. This is settled in about an hour. If the deposit is cancelled then, the channel goes on hold, and this page says what ends that.',
       waiting: null,
     }],
   });
@@ -303,7 +412,7 @@ test('while a transfer is checked Settings says how far that is, and asks for no
     channels: [{ channelId: CHANNEL, state: 'checking', txid: DEPOSIT, conflictTxid: RIVAL }],
   };
   assert.equal(heldPanel(plain).channels[0].words,
-    'A transfer in this channel may be cancelled: another transaction spends the same coins. The channel takes no payments until this is settled, usually within the hour. There is nothing you need to do.');
+    'This channel takes no payments while a transfer is being checked. It will probably not confirm, because its coins were spent elsewhere. This is settled in about an hour. If the transfer is cancelled then, the channel goes on hold, and this page says what ends that.');
 });
 
 test('several channels are told apart, each with its own way out or reason', () => {
@@ -329,9 +438,10 @@ test('several channels are told apart, each with its own way out or reason', () 
 
 test('a channel on hold with none of the money in it is closed to end the hold, and nothing is said to return', () => {
   const empty: FundingHold = { ...HELD, sats: 0 };
-  const [only] = heldPanel(empty).channels;
+  const { figures, channels: [only] } = heldPanel(empty);
+  assert.deepEqual(figures, [{ label: 'Cancelled deposit', sats: 60_000 }], 'no line of 0');
   assert.equal(only.close, true);
-  assert.equal(only.returns, false);
+  assert.equal(closeTerms(only, { channelId: CHANNEL, feeSats: 363, delayBlocks: null }).returns, false);
   assert.equal(only.words, 'None of your money is in this channel. Force close it to end the hold.');
   const tile = holdVisual({ balance: balance(), fundingHold: empty })!;
   assert.equal(tile.sats, 0);
@@ -340,20 +450,38 @@ test('a channel on hold with none of the money in it is closed to end the hold, 
 });
 
 test('the terms of a close: an estimate, and a wait the peer set or about a day', () => {
-  const quote = (over = {}) => ({ channelId: CHANNEL, feeSats: 1_234, delayBlocks: null, ...over });
-  assert.deepEqual(closeTerms(quote()), { feeSats: 1_234, time: 'About a day after the close confirms' });
-  assert.deepEqual(closeTerms(quote({ delayBlocks: 144 })), { feeSats: 1_234, time: '144 blocks after the close confirms (about a day)' });
-  assert.equal(closeTerms(quote({ delayBlocks: 432 })).time, '432 blocks after the close confirms (about 3 days)');
-  assert.equal(closeTerms(quote({ delayBlocks: 18 })).time, '18 blocks after the close confirms (about 3 hours)');
-  assert.equal(closeTerms(quote({ delayBlocks: 4 })).time, '4 blocks after the close confirms (about an hour)');
-  assert.equal(closeTerms(quote({ feeSats: null })).feeSats, null);
+  const [only] = heldPanel(HELD).channels;
+  const terms = (over: Partial<ForceCloseQuote> | null, of = only) =>
+    closeTerms(of, over && { channelId: CHANNEL, feeSats: 1_234, delayBlocks: null, ...over });
+  const told = { words: only.words, returns: true };
+  assert.deepEqual(terms({}), { ...told, feeSats: 1_234, time: 'About a day after the close confirms' });
+  assert.deepEqual(terms({ delayBlocks: 144 }), { ...told, feeSats: 1_234, time: '144 blocks after the close confirms (about a day)' });
+  assert.equal(terms({ delayBlocks: 432 }).time, '432 blocks after the close confirms (about 3 days)');
+  assert.equal(terms({ delayBlocks: 18 }).time, '18 blocks after the close confirms (about 3 hours)');
+  assert.equal(terms({ delayBlocks: 4 }).time, '4 blocks after the close confirms (about an hour)');
   // Not asked yet, or not answered: the wait is still told.
-  assert.deepEqual(closeTerms(null), { feeSats: null, time: 'About a day after the close confirms' });
+  assert.deepEqual(terms({ feeSats: null }), terms(null));
+  assert.deepEqual(terms(null), { ...told, feeSats: null, time: 'About a day after the close confirms' });
+  assert.equal(copy.settings.hold.about('1,234 sats'), 'About 1,234 sats');
+});
+
+test('a close that costs all there is in the channel promises nothing back', () => {
+  const [only] = heldPanel({ ...HELD, sats: 300 }).channels;
+  const at = (feeSats: number | null, of = only) => closeTerms(of, { channelId: CHANNEL, feeSats, delayBlocks: null });
+  const eaten = 'The network fees would take all of the money in this channel. A force close only ends the hold.';
+  for (const fee of [300, 363]) assert.deepEqual([at(fee).words, at(fee).returns], [eaten, false]);
+  for (const fee of [299, null]) assert.deepEqual([at(fee).words, at(fee).returns], [only.words, true]);
+  // Of several channels on hold nobody says how much is in which one.
+  const [first] = heldPanel({ ...HELD, sats: 300, channels: [channel(), channel({ channelId: '44'.repeat(32) })] }).channels;
+  assert.equal(at(363, first).returns, true);
+  // Beside one that is only being checked the figure is of the one on hold.
+  const [one, other] = heldPanel({ ...HELD, sats: 300, channels: [channel(), ...CHECKING.channels] }).channels;
+  assert.deepEqual([at(363, one).words, one.sats, other.sats], [eaten, 300, null]);
 });
 
 test('a close that did not start says so, and one that is not known to have started does not say either', () => {
   const refused = closeRefusal(Object.assign(new Error('engine text'), { code: 'FORCE_CLOSE_FAILED' }));
-  assert.equal(refused, 'The wallet refused to close this channel. Nothing has changed. The reason is in Diagnostics.');
+  assert.equal(refused, 'The wallet did not close this channel. Nothing has changed. The reason is in Diagnostics.');
   assert.equal(closeRefusal(Object.assign(new Error('x'), { code: 'CHANNEL_NOT_FOUND' })), refused);
   const unknown = 'It is not known yet whether the force close started. Look here again in a moment before you try once more.';
   assert.equal(closeRefusal(Object.assign(new Error('x'), { code: 'RESULT_UNCERTAIN' })), unknown);

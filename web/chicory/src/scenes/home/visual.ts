@@ -117,9 +117,10 @@ export function onHoldSats({
   balance,
   fundingHold,
 }: Pick<WalletSnapshot, 'balance' | 'fundingHold'>): number {
-  if (fundingHold?.state !== 'checking') return Math.max(0, balance.heldSats ?? 0);
+  if (fundingHold?.state !== 'checking')
+    return Math.max(0, balance.heldSats ?? 0);
   const rest = balance.totalSats - balance.availableSats - balance.pendingSats;
-  return Math.max(0, Math.min(fundingHold.sats, rest));
+  return Math.max(0, Math.min(fundingHold.sats ?? 0, rest));
 }
 
 /**
@@ -128,6 +129,7 @@ export function onHoldSats({
  * and figure are all that is drawn. `words` are whispered, `label` is heard,
  * `hidden` stands in for it while amounts are masked, and `why` says it whole
  * where there is room: the vessel's value, the announcement and the log.
+ * `waits` is what the vessel says of money on chain that stays there for it.
  */
 export interface HoldVisual {
   state: FundingHold['state'];
@@ -137,6 +139,7 @@ export interface HoldVisual {
   label: string;
   hidden: string;
   why: string;
+  waits: string | null;
 }
 
 export function holdVisual(
@@ -147,24 +150,31 @@ export function holdVisual(
   const say = copy.home.hold;
   const { kind } = hold.cancelled;
   const sats = onHoldSats(snapshot);
-  const at =
-    hold.state === 'checking'
-      ? 'checking'
-      : hold.exit !== 'close'
-      ? 'none'
-      : hold.sats > 0
-      ? 'close'
-      : 'empty';
-  const words = say.words[at](kind);
+  const checking = hold.state === 'checking';
+  const held = hold.channels.filter(channel => channel.state === 'held');
+  const at = checking
+    ? 'checking'
+    : hold.exit !== 'close'
+    ? 'none'
+    : hold.sats === 0
+    ? 'empty'
+    : held.some(channel => channel.exit !== 'close')
+    ? 'part'
+    : 'close';
+  const words = say.words[at](kind, held.length > 1);
   const beside = (figure: string) => (sats > 0 ? `${figure}. ${words}` : words);
   return {
     state: hold.state,
-    glyph: hold.state === 'checking' ? 'checking' : 'onHold',
+    glyph: checking ? 'checking' : 'onHold',
     sats,
     words,
     label: beside(copy.amount.spoken(sats)),
     hidden: beside(copy.amount.hidden),
-    why: say.why[at](kind),
+    why: say.why[at](kind, held.length > 1),
+    waits:
+      hold.staysOnChain && snapshot.balance.pendingSats > 0
+        ? say.waits(checking)
+        : null,
   };
 }
 

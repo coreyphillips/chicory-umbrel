@@ -113,12 +113,21 @@ test('recovery adapter adopts capsule guardians, runs guardian restore, and quot
 });
 
 const HELD_CHANNEL = 'cd'.repeat(32);
-const answers = (rows: unknown, close?: () => Response) => {
+/** The wallet's host does not answer. */
+const GONE = Symbol('gone');
+const onHold = { channelId: HELD_CHANNEL, state: 'NORMAL', fundingConflict: { exit: 'earlier-funding-close' } };
+/** `rows` are the channels at each read, the last ones for good. */
+const answers = (rows: unknown, close?: () => Response, ...later: unknown[]) => {
   const calls: Array<{ path: string; method: string; body: unknown }> = [];
   const fakeFetch: typeof globalThis.fetch = async (input, init) => {
     const path = String(input);
     calls.push({ path, method: init?.method || 'GET', body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined });
-    if (path.endsWith('/api/channels')) return jsonResponse(rows);
+    if (path.endsWith('/api/channels')) {
+      const now = rows;
+      if (later.length) rows = later.shift();
+      if (now === GONE) throw new TypeError('fetch failed');
+      return jsonResponse(now);
+    }
     if (path.endsWith('/api/fees/estimates')) return jsonResponse({ fast: 12, normal: 5, slow: 2, minimum: 1 });
     if (path.endsWith('/api/channel/forceclose')) return close ? close() : jsonResponse({ forceClosed: true, commitmentTxid: 'ee'.repeat(32) });
     return jsonResponse({});
@@ -127,7 +136,7 @@ const answers = (rows: unknown, close?: () => Response) => {
 };
 
 test('a force close is estimated from the channel and the rates of the network, and started without waiving a risk', async () => {
-  const channel = { channelId: HELD_CHANNEL, isOpener: true, isAnchor: true, feeratePerKw: 2_500 };
+  const channel = { ...onHold, isOpener: true, isAnchor: true, feeratePerKw: 2_500 };
   const { client, calls } = answers([{ channelId: 'ab'.repeat(32), isOpener: false }, channel]);
   // The claim of its own output, about 121 vbytes, and as the one who opened
   // the channel its closing transaction and the two small outputs in it.
@@ -140,6 +149,7 @@ test('a force close is estimated from the channel and the rates of the network, 
   calls.length = 0;
   assert.deepEqual(await client.executeForceClose(HELD_CHANNEL), { txid: 'ee'.repeat(32) });
   assert.deepEqual(calls, [
+    { path: '/wallets/w-1/api/channels', method: 'GET', body: undefined },
     { path: '/wallets/w-1/api/channel/forceclose', method: 'POST', body: { channelId: HELD_CHANNEL } },
   ]);
 });
@@ -158,8 +168,26 @@ test('the one who did not open the channel pays for the claim only, and a delay 
 
 test('a force close that the engine refuses is an error, however it says so', async () => {
   const refused = () => new Response(JSON.stringify({ ok: false, error: { code: 'FORCE_CLOSE_FAILED', message: 'a later commitment was signed after the adoption' } }), { status: 400 });
-  await assert.rejects(() => answers([], refused).client.executeForceClose(HELD_CHANNEL), { code: 'FORCE_CLOSE_FAILED' });
-  await assert.rejects(() => answers([], () => jsonResponse({ forceClosed: false })).client.executeForceClose(HELD_CHANNEL), { code: 'FORCE_CLOSE_FAILED' });
+  await assert.rejects(() => answers([onHold], refused).client.executeForceClose(HELD_CHANNEL),
+    { code: 'FORCE_CLOSE_FAILED', message: 'a later commitment was signed after the adoption' });
+  await assert.rejects(() => answers([onHold], () => jsonResponse({ forceClosed: false })).client.executeForceClose(HELD_CHANNEL), { code: 'FORCE_CLOSE_FAILED' });
+});
+
+test('a channel is closed only while it is still on hold, whatever is on screen', async () => {
+  const { fundingConflict: _lifted, ...good } = onHold;
+  for (const rows of [[good], [], GONE]) {
+    const { client, calls } = answers(rows);
+    await assert.rejects(() => client.executeForceClose(HELD_CHANNEL), { code: 'FORCE_CLOSE_FAILED' });
+    assert.ok(!calls.some(c => c.method === 'POST'), 'nothing is asked for');
+  }
+});
+
+test('when the answer to a force close is lost, the channel itself says whether it started', async () => {
   const lost = () => { throw new TypeError('fetch failed'); };
-  await assert.rejects(() => answers([], lost).client.executeForceClose(HELD_CHANNEL), { code: 'RESULT_UNCERTAIN' });
+  const { client, calls } = answers([onHold], lost, [{ ...onHold, state: 'FORCE_CLOSED' }]);
+  assert.deepEqual(await client.executeForceClose(HELD_CHANNEL), { txid: undefined });
+  assert.equal(calls.filter(c => c.method === 'POST').length, 1);
+  // Not closed so far, or still nobody there: it is not known.
+  for (const after of [[onHold], GONE])
+    await assert.rejects(() => answers([onHold], lost, after).client.executeForceClose(HELD_CHANNEL), { code: 'RESULT_UNCERTAIN' });
 });

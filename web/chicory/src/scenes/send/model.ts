@@ -295,23 +295,30 @@ export function shortRequest(request: string): string {
 }
 
 /**
- * Whether money on its way would let `sats` go, once it lands. Only then does
- * waiting help: the gap between what can be sent and the total may be money
- * that never becomes spendable, such as the channel's reserve.
+ * Whether money on its way would let `sats` go, once it lands, or anything at
+ * all where no amount is known. Only then does waiting help: the gap between
+ * what can be sent and the total may be money that never becomes spendable,
+ * such as the channel's reserve, and what a channel on hold (`hold`) keeps on
+ * chain is not on its way.
  */
-export function arrivalCovers(sats: number, balance: Balance): boolean {
+export function arrivalCovers(
+  sats: number | null,
+  balance: Balance,
+  hold?: FundingHold,
+): boolean {
+  if (!(balance.pendingSats > 0) || hold?.staysOnChain) return false;
   return (
-    balance.pendingSats > 0 &&
-    sats <= balance.totalSats &&
-    sats <= balance.availableSats + balance.pendingSats
+    sats === null ||
+    (sats <= balance.totalSats &&
+      sats <= balance.availableSats + balance.pendingSats)
   );
 }
 
 /**
  * How an amount sits against the balance (REDESIGN.md 5, Keypad): honey,
  * with its clock, only while what is arriving would cover it, or with the
- * vessel's own glyph while what a channel on hold keeps (`hold`) would, and
- * radish past what can be sent when neither does.
+ * vessel's own glyph while what a channel on hold keeps (`hold`) would, on
+ * chain too, and radish past what can be sent when neither does.
  */
 export function amountTone(
   sats: number,
@@ -319,9 +326,9 @@ export function amountTone(
   hold?: FundingHold,
 ): AmountTone {
   if (!balance || !(sats > 0) || sats <= balance.availableSats) return 'plain';
-  if (arrivalCovers(sats, balance)) return 'over-spendable';
+  if (arrivalCovers(sats, balance, hold)) return 'over-spendable';
   const onHold = onHoldSats({ balance, fundingHold: hold });
-  return onHold > 0 &&
+  return (onHold > 0 || hold?.staysOnChain) &&
     sats <= balance.availableSats + balance.pendingSats + onHold
     ? heldTone(hold)
     : 'over-total';
@@ -360,6 +367,7 @@ export function amountWords(
     0,
     onHoldSats({ balance, fundingHold: hold }),
     hold?.state === 'checking',
+    !!hold?.staysOnChain,
   )}.`;
 }
 
@@ -566,13 +574,8 @@ export function sendFailure(
   if (code === 'INSUFFICIENT_FUNDS') {
     // Honey and a clock say waiting will help, so only while money on its
     // way would cover the amount; otherwise it is past what can be sent.
-    const { amountSats, balance } = context;
-    const waits =
-      !balance ||
-      (amountSats === null
-        ? balance.pendingSats > 0
-        : arrivalCovers(amountSats, balance));
-    return waits
+    const { amountSats, balance, hold } = context;
+    return !balance || arrivalCovers(amountSats, balance, hold)
       ? failure('amount', 'honey', ['clock'])
       : failure('amount', 'radish', ['bang']);
   }

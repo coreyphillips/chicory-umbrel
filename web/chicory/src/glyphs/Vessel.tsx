@@ -72,8 +72,8 @@ export interface VesselProps {
   totalSats?: number;
   /** What a channel on hold, or being checked, keeps of it (`onHoldSats`). */
   heldSats?: number;
-  /** Which of the two it is, and why, in words. */
-  hold?: Pick<HoldVisual, 'state' | 'why'> | null;
+  /** Which of the two it is, why, and what money on chain does meanwhile, in words. */
+  hold?: Pick<HoldVisual, 'state' | 'why' | 'waits'> | null;
   lfbw?: WalletRecord['lfbw'];
   /**
    * Whether the primary is connected. Only a disconnection says the money
@@ -107,13 +107,14 @@ export const WAIT_WORDS = copy.home.vesselWait;
 /**
  * What the vessel's look says, in words: each glyph and glass names its
  * wait, and plain glass is money on its way. Nothing while everything is
- * spendable. Beside a channel on `hold` a deposit does not wait for its own
- * confirmation but for the channel.
+ * spendable. `stays` is said instead of any of them, where a channel on hold
+ * keeps the money on chain (`HoldVisual.waits`).
  */
 export function vesselWords(
   visual: VesselVisual,
-  hold: HoldVisual['state'] | null = null,
+  stays: string | null = null,
 ): string | null {
+  if (stays) return stays;
   switch (visual.glyph) {
     case 'refresh':
       return WAIT_WORDS.failed;
@@ -126,9 +127,7 @@ export function vesselWords(
     case 'inflow':
       return WAIT_WORDS.unpaired;
     case 'clock':
-      return hold
-        ? copy.home.hold.waits(hold === 'checking')
-        : WAIT_WORDS.confirming;
+      return WAIT_WORDS.confirming;
     case 'sprout':
       return WAIT_WORDS.moving;
   }
@@ -170,17 +169,19 @@ const AWAY_TONES = {
 };
 
 /** The bars of a channel on hold, fainter while it is only being checked. */
-const HOLD_TONES: Record<HoldVisual['state'], { stroke: string; wash: string }> =
-  {
-    held: {
-      stroke: alpha(palette.honey, 0.85),
-      wash: alpha(palette.honey, 0.22),
-    },
-    checking: {
-      stroke: alpha(palette.honey, 0.45),
-      wash: alpha(palette.honey, 0.12),
-    },
-  };
+const HOLD_TONES: Record<
+  HoldVisual['state'],
+  { stroke: string; wash: string }
+> = {
+  held: {
+    stroke: alpha(palette.honey, 0.85),
+    wash: alpha(palette.honey, 0.22),
+  },
+  checking: {
+    stroke: alpha(palette.honey, 0.45),
+    wash: alpha(palette.honey, 0.12),
+  },
+};
 
 /** The pill's height, from nothing in flight to opened by a tap. */
 export const HEIGHTS = { hairline: 2, swollen: 8, open: 28 };
@@ -989,7 +990,7 @@ export function Vessel({
   const unplugged = visual.reach === 'unplugged' && !masked && !opened;
   // A hidden balance hides the wait with the split. The value names what
   // is on hold first, then what is out of reach, then why the rest waits.
-  const wait = masked ? null : vesselWords(visual, hold?.state);
+  const wait = masked ? null : vesselWords(visual, hold?.waits);
   const reachWords =
     masked || !away
       ? null
@@ -1016,6 +1017,7 @@ export function Vessel({
               away,
               heldSats,
               hold?.state === 'checking',
+              !!hold?.waits,
             )
       }
       accessibilityValue={words ? { text: words } : undefined}
@@ -1050,10 +1052,7 @@ export function Vessel({
           ) : null}
           {split && reduced && visual.fill !== 'seeds' && width > 0 ? (
             <View
-              style={[
-                styles.glass,
-                { left: segmentWidths(seam, width).solid },
-              ]}
+              style={[styles.glass, { left: segmentWidths(seam, width).solid }]}
             >
               <Hatch width={segmentWidths(seam, width).arriving} />
             </View>
@@ -1065,9 +1064,7 @@ export function Vessel({
           ) : null}
           {seeds && !opened && width > 0
             ? seedSpots(was.unreachable + was.onHold + was.solid).map(
-                (spot, k) => (
-                  <Seed key={k} k={k} at={spot * width} bob={bob} />
-                ),
+                (spot, k) => <Seed key={k} k={k} at={spot * width} bob={bob} />,
               )
             : null}
           <Reanimated.View style={[styles.solid, solidStyle]} />

@@ -571,9 +571,20 @@ export class UmbrelWalletClient extends WalletClient implements ChannelRecoveryA
    * the earlier funding only while that is provably safe, and refuses otherwise.
    */
   async executeForceClose(channelId: string): Promise<{ txid?: string }> {
-    const id = this.requireWalletId();
-    const res = (await this._request(`/wallets/${encodeURIComponent(id)}/api/channel/forceclose`, 'POST', {
-      channelId,
+    const api = `/wallets/${encodeURIComponent(this.requireWalletId())}/api`;
+    const row = async () => {
+      const rows = (await this._request(`${api}/channels`, 'GET', undefined, true)) as Record<string, any>[];
+      return Array.isArray(rows) ? rows.find(channel => channel?.channelId === channelId) : undefined;
+    };
+    // The page can be some seconds old, and a close is for good.
+    const held = await row().catch((cause: Error) => {
+      throw new WalletError(cause.message, 'FORCE_CLOSE_FAILED');
+    });
+    if (!held?.fundingConflict) throw new WalletError('This channel is not on hold any more.', 'FORCE_CLOSE_FAILED');
+    const res = (await this._request(`${api}/channel/forceclose`, 'POST', { channelId }).catch(async cause => {
+      // The answer can be lost once the close has started, and the channel then says so.
+      if ((await row().catch(() => undefined))?.state === 'FORCE_CLOSED') return { forceClosed: true };
+      throw cause;
     })) as Record<string, any>;
     if (res?.forceClosed !== true) {
       throw new WalletError('The wallet did not close this channel.', 'FORCE_CLOSE_FAILED');

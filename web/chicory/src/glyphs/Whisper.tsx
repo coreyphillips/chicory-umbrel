@@ -388,7 +388,10 @@ export function WhisperButton({
       onLongPress={
         active && whispers
           ? event =>
-              reveal(event.nativeEvent?.pageX || 0, event.nativeEvent?.pageY || 0)
+              reveal(
+                event.nativeEvent?.pageX || 0,
+                event.nativeEvent?.pageY || 0,
+              )
           : undefined
       }
       delayLongPress={DELAY_MS}

@@ -16,7 +16,6 @@ import { CHANNEL_FLOOR_SATS } from '../home/visual';
 import { errorCode } from '../send/model';
 import { amountText } from './EmptyWallet';
 import { closeRefusal, closeTerms, heldPanel } from './heldChannelModel';
-import type { HeldChannelRow } from './heldChannelModel';
 import { HoldConfirm } from './HoldConfirm';
 import { Body, Line, Note, Section } from './ui';
 
@@ -41,7 +40,10 @@ export function HeldChannel({
   onRefresh,
 }: {
   hold: FundingHold | undefined;
-  adapter: Pick<ChannelRecoveryAdapter, 'quoteForceClose' | 'executeForceClose'>;
+  adapter: Pick<
+    ChannelRecoveryAdapter,
+    'quoteForceClose' | 'executeForceClose'
+  >;
   unit: Unit;
   symbol: boolean;
   /** Reads the wallet again, which is what ends the hold on screen. */
@@ -51,9 +53,15 @@ export function HeldChannel({
   const [quotes, setQuotes] = useState<Record<string, ForceCloseQuote | null>>(
     {},
   );
-  const [starting, setStarting] = useState(false);
-  const [started, setStarted] = useState<HeldChannelRow[]>([]);
-  const [error, setError] = useState('');
+  // The channel whose close is on its way, those that were closed, and the
+  // last one that was not, or not for sure.
+  const [starting, setStarting] = useState<string | null>(null);
+  const [started, setStarted] = useState<{ id: string; returns: boolean }[]>(
+    [],
+  );
+  const [failed, setFailed] = useState<{ id: string; said: string } | null>(
+    null,
+  );
   // Counts the closes that did not start, each of which gives the hold back.
   const [attempt, setAttempt] = useState(0);
   const mounted = useRef(true);
@@ -82,15 +90,15 @@ export function HeldChannel({
     };
   }, [adapter, closable]);
 
-  async function close(channel: HeldChannelRow) {
+  async function close(id: string, returns: boolean) {
     if (starting) return;
-    setStarting(true);
-    setError('');
+    setStarting(id);
+    setFailed(null);
     try {
-      await adapter.executeForceClose(channel.channelId);
+      await adapter.executeForceClose(id);
       haptics.success();
-      announce(words.started(channel.returns), { assertive: true });
-      if (mounted.current) setStarted(old => [...old, channel]);
+      announce(words.started(returns), { assertive: true });
+      if (mounted.current) setStarted(old => [...old, { id, returns }]);
     } catch (reason) {
       haptics.error();
       recordDiagnostic({
@@ -99,15 +107,17 @@ export function HeldChannel({
         message: errorMessage(reason),
       });
       if (mounted.current) {
-        setError(closeRefusal(reason));
+        setFailed({ id, said: closeRefusal(reason) });
         setAttempt(count => count + 1);
       }
     }
-    if (mounted.current) setStarting(false);
+    if (mounted.current) setStarting(null);
     await onRefresh();
   }
 
   const amount = (sats: number) => amountText(sats, unit, symbol);
+  const onHold = (id: string) =>
+    !!hold?.channels.some(({ channelId }) => channelId === id);
   return (
     <>
       {panel ? (
@@ -117,10 +127,11 @@ export function HeldChannel({
             <Line
               key={label}
               label={label}
-              value={amount(sats)}
-              said={copy.amount.spoken(sats)}
+              value={sats === null ? words.unknown : amount(sats)}
+              said={sats === null ? undefined : copy.amount.spoken(sats)}
             />
           ))}
+          {panel.partly ? <Body>{panel.partly}</Body> : null}
           {panel.includes ? (
             <Body>
               {words.includes(
@@ -133,10 +144,10 @@ export function HeldChannel({
           ) : null}
           {panel.channels.map(channel => {
             const quote = quotes[channel.channelId];
-            const terms = closeTerms(quote ?? null);
-            const done = started.some(
-              ({ channelId }) => channelId === channel.channelId,
-            );
+            const terms = closeTerms(channel, quote ?? null);
+            const offered =
+              channel.close &&
+              !started.some(({ id }) => id === channel.channelId);
             return (
               <View
                 key={channel.channelId}
@@ -144,45 +155,49 @@ export function HeldChannel({
                 style={styles.channel}
               >
                 {channel.name ? <Body>{channel.name}</Body> : null}
-                <Body>{channel.words}</Body>
+                <Body>{terms.words}</Body>
                 {channel.waiting ? <Body>{channel.waiting}</Body> : null}
-                {!channel.close || done ? null : starting ? (
+                {offered && starting === channel.channelId ? (
                   <Note tone="pending">{words.starting}</Note>
-                ) : (
+                ) : null}
+                {offered && !starting ? (
                   <>
-                    {channel.returns ? (
-                      <>
-                        <Line
-                          label={words.fees}
-                          value={
-                            quote === undefined
-                              ? words.feesReading
-                              : terms.feeSats === null
-                              ? words.feesUnknown
-                              : amount(terms.feeSats)
-                          }
-                          said={
-                            terms.feeSats === null
-                              ? undefined
-                              : copy.amount.spoken(terms.feeSats)
-                          }
-                        />
-                        <Line label={words.time} value={terms.time} />
-                      </>
+                    {channel.sats !== 0 ? (
+                      <Line
+                        label={words.fees}
+                        value={
+                          quote === undefined
+                            ? words.feesReading
+                            : terms.feeSats === null
+                            ? words.unknown
+                            : words.about(amount(terms.feeSats))
+                        }
+                        said={
+                          terms.feeSats === null
+                            ? undefined
+                            : words.about(copy.amount.spoken(terms.feeSats))
+                        }
+                      />
+                    ) : null}
+                    {terms.returns ? (
+                      <Line label={words.time} value={terms.time} />
                     ) : null}
                     <Note tone="warning">
                       {words.after(
-                        channel.returns ? amount(CHANNEL_FLOOR_SATS) : null,
+                        terms.returns ? amount(CHANNEL_FLOOR_SATS) : null,
+                        channel.stays,
                       )}
                     </Note>
                     <HoldConfirm
                       key={attempt}
                       label={words.button}
                       hint={words.buttonHint}
-                      onCommit={() => void close(channel)}
+                      onCommit={() =>
+                        void close(channel.channelId, terms.returns)
+                      }
                     />
                   </>
-                )}
+                ) : null}
               </View>
             );
           })}
@@ -193,7 +208,11 @@ export function HeldChannel({
           {words.started(started.some(({ returns }) => returns))}
         </Note>
       ) : null}
-      {error ? <Note tone="error">{error}</Note> : null}
+      {!failed ? null : onHold(failed.id) ? (
+        <Note tone="error">{failed.said}</Note>
+      ) : (
+        <Note>{words.over}</Note>
+      )}
     </>
   );
 }
