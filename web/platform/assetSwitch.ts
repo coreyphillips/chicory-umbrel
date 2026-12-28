@@ -114,6 +114,7 @@ export const switchWords = {
   goesOn: 'The channel carries no payment until then. This goes on when you close this page, and when Chicory starts again.',
   chain: {
     title: 'On the chain',
+    unknown: 'Whether an asset of this wallet lies on the chain cannot be read now. The wallet keeps trying.',
     holds: 'This came back from a channel. It is still yours, and this version of Chicory cannot send it.',
     stays: 'The recovery words do not bring it back. Keep this wallet and the disk of this Umbrel. Sending it will need some bitcoin for the fee.',
   },
@@ -187,4 +188,14 @@ export function switchFace({ channel, switching, offers, leaving }: Coins): Swit
     notes: choices.length && retryMs !== null ? [text.later(retryMs)] : [],
     forget: id ? { id, label: text.read } : null,
   };
+}
+
+export type ChainFace = { says: string; figures: Figure[]; notes: string[] };
+
+/** What came back from a channel and is no bitcoin. */
+export function chainFace({ onChain }: Coins): ChainFace | null {
+  const { chain } = switchWords;
+  if (!onChain) return { says: chain.unknown, figures: [], notes: [] };
+  if (!onChain.length) return null;
+  return { says: chain.holds, figures: onChain.map(unit => [`${nameOf(unit)} ${unit.shortId}`, unitsText(unit.units, unit)]), notes: [chain.stays] };
 }
