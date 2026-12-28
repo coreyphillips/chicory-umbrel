@@ -334,6 +334,13 @@ test('when the channel opens', async (t) => {
 		}
 	});
 
+	await t.test('one that is signed at the last moment is not given up', async () => {
+		const own = await funded({ opens: 'unsigned' });
+		own.before = (what) => { if (what === 'POST /peer/disconnect') delete own.says.opens; };
+		await own.until(({ channel }) => channel?.step === 'confirming', { steps: 14 });
+		assert.equal(own.calls('POST /channel/forceclose').length, 0);
+	});
+
 	await t.test('it is tried again when the primary is back', async () => {
 		const own = await funded({ opens: 'talks' });
 		await own.step();
@@ -516,7 +523,7 @@ test('the way out', async (t) => {
 		const own = await opened();
 		for (const to of ['bc1qmainnet', '', undefined, { a: 1 }]) assert.deepEqual(await own.review(to ?? null), { error: 'BAD_ADDRESS' });
 		const { leaving } = await own.review();
-		for (const leastSats of [-1, 1.5, '1', null]) assert.deepEqual(await own.agree({ ...leaving, leastSats }), { error: 'BAD_AMOUNT' });
+		for (const leastSats of [-1, 1.5, '1', null, undefined]) assert.deepEqual(await own.agree({ ...leaving, leastSats }), { error: 'BAD_AMOUNT' });
 		for (const [code, says] of [['NO_FEE', { estimated: 31 * MINUTE }], ['NOT_WORTH', { rate: 400 }], ['CHANNEL_TROUBLE', { trouble: true }]]) {
 			own.says = { primary: true, ...says };
 			assert.deepEqual(await own.review(), code === 'NOT_WORTH' ? await own.page() : { error: code });

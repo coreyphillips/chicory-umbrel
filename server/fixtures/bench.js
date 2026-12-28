@@ -104,6 +104,7 @@ function bench(says = {}) {
 		if (life !== mine) throw new Stopped();
 		const at = note(what, given);
 		const fault = own.faults.get(at);
+		own.before?.(what);
 		for (const act of late.splice(0)) await act().catch(() => {});
 		const really = async () => {
 			own.events[at - 1].done = true;
