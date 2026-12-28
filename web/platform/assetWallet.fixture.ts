@@ -31,7 +31,6 @@ export const coins = (over: Partial<Coins> = {}): Coins =>
 export const sending = (status: Sending['status'], requestId = 'r1'): Sending =>
   ({ requestId, address: TO, amountSats: 149780, feeSats: 220, txid: 'ab'.repeat(32), status });
 
-
 /** What a deposit of 300,000 sats becomes. */
 export const plan = { amountSats: 274650, feeSats: 350, keptSats: 25000, reserveSats: 2797, laterSats: 0 };
 export const opening = (waits: Opening['waits'], over: Partial<Opening> = {}): Opening => ({ waits, tries: 0, ...over });
