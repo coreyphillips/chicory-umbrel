@@ -353,18 +353,22 @@ test('when the channel opens', async (t) => {
 		for (let i = 0; i < 2; i++) await own.step(MINUTE);
 		assert.deepEqual([own.calls(OPEN).length, own.calls('POST /channel/forceclose').length], [1, 0]);
 		await own.step();
-		assert.deepEqual([own.calls(OPEN).length, own.calls('POST /channel/forceclose').length], [2, 1]);
+		await own.step(MINUTE);
+		// This one lets the coins go by itself, and nothing is left to be waited for.
+		assert.deepEqual([OPEN, 'POST /channel/forceclose', 'POST /utxo/unfreeze'].map((call) => own.calls(call).length), [2, 1, 0]);
 	});
 
 	await t.test('the coins of a try that came to nothing are free again', async () => {
 		for (const opens of ['talks', 'leaks']) {
 			const own = await funded({ opens });
 			for (let tries = 1; tries <= 3; tries++) {
-				await own.until(() => own.calls(OPEN).length === tries, { steps: 4 });
+				// A new daemon keeps them from an opening for ten minutes, but from no sending.
+				await own.until(({ opening }) => own.calls(OPEN).length === tries || assert.equal(opening?.waits ?? 'AGAIN', 'AGAIN'), { steps: 12 });
 				// A daemon that ends in the middle of the talk knows of no opening, and the coins stay held.
 				if (opens === 'talks') own.boot();
-				await own.until(() => own.calls('POST /utxo/unfreeze').length === tries, { steps: 11 });
+				await own.until(() => own.calls('POST /utxo/unfreeze').length === tries, { steps: 12 });
 			}
+			assert.ok(!own.log.some((line) => line.includes('INSUFFICIENT_FUNDS')), own.log.join('\n'));
 			const { opening, confirmedSats } = await own.page();
 			assert.deepEqual([opening.waits, confirmedSats], ['FAILED', DEPOSIT]);
 			const { amountSats, feeSats } = (await own.sendBack()).sending;

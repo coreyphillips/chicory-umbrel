@@ -33,6 +33,8 @@ const ARRIVING_BLOCKS = 6;
 const OPENINGS = 3;
 const PAYMENTS = 5;
 const OPEN_AGAIN_MS = 120000;
+// Coins that this app had to free can be sent at once, but their daemon keeps them from the next opening for ten minutes.
+const FREED_AGAIN_MS = 660000;
 // How long an opening may take, and how long what a new daemon takes up again of it.
 const HANGS_MS = 600000;
 const RESUMES_MS = 120000;
@@ -317,7 +319,7 @@ class AssetChannel {
 		if (feeSats > mostSats) return waits('FEE_HIGH', { feeSats, mostSats });
 		if (!ready) return waits('BLOCK', plan);
 		if (blocks > 0) return waits('ARRIVING', { ...plan, blocks });
-		if (tries && !unheard && Date.now() - at < OPEN_AGAIN_MS) return waits('AGAIN', plan);
+		if (tries && !unheard && Date.now() - at < (asset.freed === rt.proc ? FREED_AGAIN_MS : OPEN_AGAIN_MS)) return waits('AGAIN', plan);
 		return { ...waits('NOW', plan), act: () => {
 			if (!unheard) this.assets._save(rec, { opening: {
 				key: crypto.randomUUID(), amountSats, feeratePerKw, feeSats, after, tries: tries + 1, at: Date.now()
@@ -357,9 +359,14 @@ class AssetChannel {
 	 */
 	_frees(now) {
 		const { rec, rt, coins } = now;
-		const { txid, vout: index } = coins.find(({ frozen }) => frozen) ?? {};
-		if (!txid || !inVain(rec, now) || !hangs(rec, rt, 0)) return undefined;
-		return this._due(rt.asset, 'free' + txid + index, SEND_AGAIN_MS, () => this._call(rec, 'POST', '/utxo/unfreeze', { txid, index }));
+		const { asset, proc } = rt;
+		const { txid, vout: index } = (inVain(rec, now) && hangs(rec, rt, 0) && coins.find(({ frozen }) => frozen)) || {};
+		asset.heldSince = txid ? (asset.heldSince ?? Date.now()) : null;
+		if (!txid || Date.now() - asset.heldSince < SEND_AGAIN_MS) return undefined;
+		return this._due(asset, 'free' + txid + index, SEND_AGAIN_MS, () => {
+			asset.freed = proc;
+			return this._call(rec, 'POST', '/utxo/unfreeze', { txid, index });
+		});
 	}
 
 	/** The way out, from wherever the money is. */

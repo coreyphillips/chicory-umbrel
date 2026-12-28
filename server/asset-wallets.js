@@ -560,6 +560,8 @@ function nothingKnown() {
 		offers: { at: -Infinity, some: null },
 		ends: new Map(),
 		called: null,
+		heldSince: null,
+		freed: null,
 		paid: {},
 		did: {},
 		stuckSince: null

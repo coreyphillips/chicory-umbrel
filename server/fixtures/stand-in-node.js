@@ -253,11 +253,10 @@ function node({ disk, memory, chain, says, peer }) {
 		if (!opening.state && opening.closing && primary && closes !== 'hangs') together(opening);
 		claim(opening);
 	}
-	save();
 
-	// What an opening takes is frozen on the disk, and this daemon knows of it until the opening ends.
+	// What an opening takes is frozen on the disk, and held in the memory of each daemon that finds it there.
 	const pledged = now.openings.filter(({ signed }) => !signed).flatMap(({ inputs }) => inputs);
-	const holds = (memory.holds ??= new Map());
+	const holds = (memory.holds ??= new Map(Object.entries(now.frozen)));
 	const release = (inputs) => inputs.forEach((input) => {
 		holds.delete(input);
 		delete now.frozen[input];
@@ -265,8 +264,9 @@ function node({ disk, memory, chain, says, peer }) {
 	// The answer that an opening has ended comes a moment before its coins are free.
 	const releasing = (memory.releasing ??= []);
 	while (releasing[0]?.at < Date.now()) release(releasing.shift().inputs);
+	save();
 	const own = coins({ disk, chain, says, pledged: [...pledged, ...Object.keys(now.frozen)] });
-	const free = () => own['GET /utxos']().filter(({ frozen }) => !frozen);
+	const free = () => own['GET /utxos']().filter(({ frozen, txid, vout }) => !frozen && !holds.has(txid + vout));
 	const openFee = (count, feerate) => Math.ceil(((320 * count + 380) * feerate) / 1000);
 	const routes = {
 		...own,
@@ -287,13 +287,12 @@ function node({ disk, memory, chain, says, peer }) {
 		'POST /channel/open-v2'({ pubkey, amountSats: sats, finalTaproot, fundingFeeratePerkw: feerate, commitmentFeeratePerkw }) {
 			if (!primary || pubkey !== peer || opens === 'refused') return refuse('CHANNEL_OPEN_FAILED');
 			if (finalTaproot !== true || !(feerate >= 253) || commitmentFeeratePerkw !== feerate || !(sats > 0)) return refuse('INVALID_PARAMS');
-			// Only here the engine lets go what was held for too long, also by a daemon before this one.
-			for (const [input, at] of Object.entries(now.frozen)) if (!holds.has(input)) holds.set(input, at);
+			// Only here the engine lets go what was held for too long.
 			release([...holds].filter(([input, at]) => Date.now() - at > HOLD_MS && !pledged.includes(input)).map(([input]) => input));
 			// As the engine picks them: the confirmed ones first, and of these the largest.
 			const inputs = [];
-			const there = coins({ disk, chain, says, pledged: [...pledged, ...holds.keys()] })['GET /utxos']().filter(({ frozen }) => !frozen);
-			for (const coin of there.sort((a, b) => (b.height > 0) - (a.height > 0) || b.valueSats - a.valueSats)) {
+			const there = coins({ disk, chain, says, pledged: [...pledged, ...holds.keys()] })['GET /utxos']();
+			for (const coin of there.filter(({ frozen }) => !frozen).sort((a, b) => (b.height > 0) - (a.height > 0) || b.valueSats - a.valueSats)) {
 				if (sum(inputs, ({ valueSats }) => valueSats) < sats + openFee(inputs.length, feerate)) inputs.push(coin);
 			}
 			const left = sum(inputs, ({ valueSats }) => valueSats) - sats - openFee(inputs.length, feerate);
