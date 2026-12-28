@@ -149,6 +149,26 @@ test("an asset wallet's coins", { concurrency: 8 }, async (t) => {
 		});
 	}
 
+	t.test('an act that is done is never refused, also when what it left cannot be read', async (t) => {
+		const wallet = await holding(t);
+		const blind = { 'GET /health': { electrumConnected: false } };
+		wallet.says(blind);
+		assert.deepEqual(code(await wallet.review()), [502, 'NO_ANSWER']);
+		wallet.says({});
+		const first = (await wallet.knows()).sending;
+		wallet.says(blind);
+		assert.deepEqual(code(await wallet.cancel(first.requestId)), [502, 'NO_ANSWER']);
+		wallet.says({});
+		assert.equal((await wallet.knows()).sending, null);
+
+		const { requestId, txid } = (await wallet.review()).body.result.sending;
+		wallet.says(blind);
+		assert.deepEqual(code(await wallet.send(requestId)), [502, 'NO_ANSWER']);
+		assert.deepEqual(wallet.sent(), [txid]);
+		wallet.says({});
+		assert.equal((await wallet.knows()).sending.status, 'sent');
+	});
+
 	t.test('nothing is signed under a name that could not be written down', async (t) => {
 		const wallet = await holding(t);
 		const inTheWay = path.join(wallet.own.data, 'registry.json.tmp');
