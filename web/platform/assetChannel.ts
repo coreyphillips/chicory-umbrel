@@ -74,7 +74,7 @@ export const channelWords = {
     BLOCK: `The wallet opens a channel by itself once enough of these coins are confirmed. ${block} With all of them:`,
     ARRIVING: ({ blocks = 0 }) =>
       `Some coins are still on their way. The wallet waits for them, but for no more than ${blocks === 1 ? 'one more block' : blocks + ' more blocks'}. Then it opens a channel with what is confirmed. ${block} With all of them:`,
-    AGAIN: 'The channel did not open. The wallet tries again by itself in a few minutes.',
+    AGAIN: 'The channel did not open. The wallet tries again by itself within about ten minutes.',
     ENDED: 'The last channel has ended. The wallet opens another one only when you ask for it.',
     FAILED: 'The channel did not open after three tries. The wallet tries again when you ask for it.',
     SENDING: 'The wallet opens no channel before the transaction it sent is confirmed.',
