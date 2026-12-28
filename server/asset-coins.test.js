@@ -73,7 +73,8 @@ test("an asset wallet's coins", { concurrency: 8 }, async (t) => {
 	t.test('what has arrived, once its daemon has seen the chain', async (t) => {
 		const wallet = await holding(t, [{ sats: 100000 }, { sats: 50000, height: 0 }, { sats: 20000, height: 7 }]);
 		assert.deepEqual((await wallet.read()).body.result,
-			{ confirmedSats: 120000, arrivingSats: 50000, minSats: 100000, maxSats: 1025000, sending: null });
+			{ confirmedSats: 120000, arrivingSats: 50000, freeSats: 120000, minSats: 100000, maxSats: 1025000, sending: null,
+				channel: null, opening: null, leaving: null });
 		wallet.says({ 'POST /wallet/refresh': 'silence' });
 		await wallet.restart();
 		assert.deepEqual(code(await wallet.read()), [503, 'NOT_SYNCED'], 'an engine that has not looked says that there is nothing');
@@ -84,7 +85,7 @@ test("an asset wallet's coins", { concurrency: 8 }, async (t) => {
 		wallet.says({});
 		assert.equal((await wallet.knows()).confirmedSats, 120000);
 		wallet.says({ 'GET /health': { electrumConnected: false } });
-		assert.deepEqual(code(await wallet.read()), [503, 'NOT_SYNCED'], 'what it said before is old once it sees the chain no more');
+		assert.deepEqual(code(await wallet.read()), [503, 'SERVER_AWAY'], 'what it said before is old once it sees the chain no more');
 		wallet.says({ 'POST /wallet/refresh': { status: 502, error: { code: 'REFRESH_FAILED', message: 'x' } } });
 		assert.deepEqual(code(await wallet.read()), [503, 'NOT_SYNCED'], 'and until it has looked again');
 		wallet.says({});
@@ -107,7 +108,7 @@ test("an asset wallet's coins", { concurrency: 8 }, async (t) => {
 		const later = [{ sats: 100000 }, { sats: 50000 }, { sats: 30000 }, { sats: 70000 }];
 		wallet.own.standIn.says({ coins: later });
 		assert.deepEqual((await wallet.send(requestId)).body.result,
-			{ ...reviewed, confirmedSats: 100000, arrivingSats: 0, sending: { ...sending, requestId, txid, status: 'sent' } },
+			{ ...reviewed, confirmedSats: 100000, arrivingSats: 0, freeSats: 100000, sending: { ...sending, requestId, txid, status: 'sent' } },
 			'what arrived after the review stays');
 		assert.equal((await wallet.send(requestId)).status, 200);
 		assert.deepEqual([...new Set(wallet.sent())], [txid]);
@@ -212,9 +213,14 @@ test("an asset wallet's coins", { concurrency: 8 }, async (t) => {
 			[[400, 'BAD_ADDRESS'], {}, { a: 1 }],
 			[[409, 'NO_COINS'], { coins: [{ sats: 100000, height: 0 }] }],
 			[[409, 'NO_COINS'], { coins: [] }],
-			[[502, 'NO_FEE'], { 'GET /fees/estimates': { normal: 0 } }],
+			[[502, 'NO_FEE'], { 'GET /fees/estimates': { normal: 0, timestamp: Date.now() } }],
+			[[502, 'NO_FEE'], { 'GET /fees/estimates': { normal: 3, timestamp: Date.now() - 31 * 60000 } }],
 			[[502, 'NO_FEE'], { 'GET /fees/estimates': no }],
-			[[409, 'WALLET_HAS_CHANNELS'], { 'GET /channels': [{ state: 'NORMAL' }] }],
+			[[409, 'CHANNEL_OPENING'], { 'GET /channels': [{ state: 'DUAL_FUNDING_V2' }] }],
+			[[409, 'WALLET_HAS_CHANNELS'], { 'GET /channels': [{ state: 'NORMAL', fundingTxid: 'dd' }],
+				'GET /x/assets/state': { ...held, unit: 'aa', channel: { state: 'open' } } }],
+			[[409, 'WALLET_HAS_CHANNELS'], { 'GET /x/assets/state': { ...held, unit: 'bitcoin', channel: { state: 'open' } } }],
+			[[409, 'CHANNELS_UNKNOWN'], { 'GET /channels': {} }],
 			[[409, 'CHANNELS_UNKNOWN'], { 'GET /channels': no }],
 			[[409, 'WALLET_HAS_CHANNELS'], { 'GET /x/assets/state': { ...held, othersClosing: 1 } }],
 			[[409, 'WALLET_HAS_CHANNELS'], { 'GET /x/assets/state': { ...held, onChain: { assets: [{ assetId: 'aa', units: '1' }], reason: null } } }],

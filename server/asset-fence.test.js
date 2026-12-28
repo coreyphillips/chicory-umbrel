@@ -126,7 +126,8 @@ test("its own routes are the owner's page's alone", async (t) => {
 	const at = '/api/asset-wallets';
 	const routes = [['GET', at], ['POST', at, { network: 'regtest' }], ['GET', `${at}/${id}`], ['PATCH', `${at}/${id}`, { name: 'x' }],
 		['GET', `${at}/${id}/coins`],
-		...['recovery-phrase', 'phrase-saved', 'start', 'stop', 'deposit-address', 'sending', 'sending/confirm', 'sending/cancel']
+		...['recovery-phrase', 'phrase-saved', 'start', 'stop', 'deposit-address', 'sending', 'sending/confirm', 'sending/cancel',
+			'channel', 'leaving', 'leaving/confirm', 'leaving/cancel', 'leaving/force']
 			.map((name) => ['POST', `${at}/${id}/${name}`, {}]),
 		['DELETE', `/api/wallets/${id}`, { name: 'Dollars' }]];
 	const page = { 'x-chicory-asset-wallet': '1', 'x-chicory-remove-wallet': '1' };
