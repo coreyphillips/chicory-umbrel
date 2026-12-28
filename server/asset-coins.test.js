@@ -222,7 +222,8 @@ test("an asset wallet's coins", { concurrency: 8 }, async (t) => {
 		const wallet = await holding(t);
 		const { requestId, txid } = (await wallet.review()).body.result.sending;
 		wallet.says({ network: false });
-		assert.equal((await wallet.send(requestId)).body.result.sending.status, 'waiting');
+		const { confirmedSats, sending } = (await wallet.send(requestId)).body.result;
+		assert.deepEqual([confirmedSats, sending.status], [0, 'waiting'], 'its coins are listed, and are not held any more');
 		assert.deepEqual(wallet.sent(), []);
 		await wallet.restart();
 		assert.equal((await wallet.knows()).sending.status, 'waiting');
