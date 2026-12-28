@@ -183,13 +183,13 @@ class AssetCoins {
 			throw httpError(400, 'BAD_ADDRESS', `This is not a bitcoin address on ${rec.network}.`);
 	}
 
-	/** The transaction whose coin stays for the channel. Units travel in coins, and a sending of all coins would lose them. */
+	/** The transaction whose coin stays for the channel. While one closes all of them do: they pay for bringing home what was in it. */
 	async _keeps(rec) {
-		const kept = await this.assets.channel.keeps(rec);
-		const { unit, channel, othersClosing, onChain } = await this._ask(rec, 'GET', '/x/assets/state');
+		const { kept, unsure } = await this.assets.channel.keeps(rec);
+		const { channel, othersClosing, onChain } = await this._ask(rec, 'GET', '/x/assets/state');
 		if (!Array.isArray(onChain?.assets)) throw httpError(409, 'CHANNELS_UNKNOWN', 'This wallet cannot be emptied: what it holds cannot be read.');
-		if ((channel && !(kept && unit === 'bitcoin')) || othersClosing > 0 || onChain.assets.some(({ units }) => String(units) !== '0'))
-			throw httpError(409, 'WALLET_HAS_CHANNELS', 'This wallet cannot be emptied like this: it holds more than bitcoin on chain.');
+		if (!unsure && ((channel && !kept) || othersClosing > 0))
+			throw httpError(409, 'WALLET_HAS_CHANNELS', 'This wallet cannot be emptied while something of a channel is on its way back.');
 		return kept;
 	}
 
@@ -215,7 +215,10 @@ class AssetCoins {
 		const { electrumConnected, blockHeight: tip } = await this._ask(rec, 'GET', '/health');
 		if (!electrumConnected) asset.looked = undefined;
 		// A primary has to come back too, after whatever was away.
-		if (asset.looked !== rt.proc) asset.stuckSince = null;
+		if (asset.looked !== rt.proc) {
+			asset.stuckSince = null;
+			if (asset.noOffer) asset.noOffer.last = null;
+		}
 		if (!electrumConnected) throw httpError(503, 'SERVER_AWAY', 'The Bitcoin server of this wallet does not answer now.');
 		if (asset.looked !== rt.proc) {
 			asset.looking ??= this._look(rec, rt).catch(() => {}).finally(() => { asset.looking = null; });
@@ -231,15 +234,15 @@ class AssetCoins {
 	/** All of one moment, with the channel. */
 	async _coins(rec, rt) {
 		const held = await this.held(rec, rt);
-		const { channel, opening, leaving, now } = await this.assets.channel.look(rec, rt, held);
+		const { now, act, ...told } = await this.assets.channel.look(rec, rt, held);
 		const confirmed = held.coins.filter(({ height }) => height > 0);
 		return {
 			confirmedSats: sum(confirmed),
 			arrivingSats: sum(held.coins) - sum(confirmed),
-			freeSats: sum(confirmed.filter(({ txid }) => txid !== now.live?.fundingTxid)),
+			freeSats: sum(confirmed.filter(({ txid }) => txid !== now.kept)),
 			...DEPOSIT,
 			sending: shown(held.sweep),
-			channel, opening, leaving
+			...told
 		};
 	}
 }
