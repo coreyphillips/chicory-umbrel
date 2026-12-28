@@ -362,7 +362,7 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
       ['closed', beside({ channel: channel('closed', { owedSats: 271493 }) })],
       ['forced', beside({ channel: channel('forced', { owedSats: 270709 }) })],
       ['end-unknown', beside({ channel: channel('closed', { owedSats: null }) })],
-      ['trouble', beside({ channel: channel('trouble') })],
+      ['trouble', beside({ freeSats: 25000, channel: channel('trouble') })],
       ['asset', beside({ channel: channel('asset') })],
     ] as [string, Coins][]) {
       show(wallet(), its);
@@ -427,14 +427,16 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
       ['closed', beside({ channel: channel('closed', { owedSats: 271493 }), leaving: agreed('CLOSED') })],
       ['forced', beside({ channel: channel('forced', { owedSats: 270709 }), leaving: agreed('FORCED') })],
       ['end-unknown', beside({ channel: channel('closed', { owedSats: null }), leaving: agreed('UNKNOWN') })],
-      ['trouble', beside({ channel: channel('trouble'), leaving: agreed('TROUBLE') })],
+      ['trouble', beside({ freeSats: 25000, channel: channel('trouble'), leaving: agreed('TROUBLE') })],
       ['earlier', coins({ confirmedSats: 271493, sending: sending('sent'), leaving: agreed('EARLIER') })],
       ['sending', coins({ confirmedSats: 296493, leaving: agreed('SENDING') })],
+      ['refused-last', coins({ confirmedSats: 296493, leaving: agreed('REFUSED') })],
       ['sent', coins({ confirmedSats: 0, sending: { ...sending('sent'), amountSats: 296113, feeSats: 380 }, leaving: agreed('SENT') })],
       ['offered', coins({ confirmedSats: 0, sending: sending('waiting'), leaving: agreed('SENT') })],
       ['not-worth', coins({ confirmedSats: 900, leaving: agreed('NOT_WORTH') })],
       ['less-fee', beside({ leaving: less('FEE') })], ['less-spent', beside({ leaving: less('SPENT') })],
       ['less-forced', coins({ confirmedSats: 295709, leaving: less('FORCED') })],
+      ['less-dear', beside({ leaving: agreed('LESS', { why: 'FEE', now: { aboutSats: 32253, leastSats: 0 } }) })],
       ['alone-closing', beside({ channel: channel('closing'), leaving: agreed('CLOSING', alone) })],
       ['alone', beside({ channel: channel('waiting'), leaving: agreed('PRIMARY', alone) })],
     ] as [string, Coins][]) {

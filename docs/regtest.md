@@ -189,9 +189,9 @@ where BIP 84 puts them, in account 0: deposits at `m/84'/1'/0'/0/n` and change
 at `m/84'/1'/0'/1/n`, with coin type 0 in place of 1 on mainnet.
 
 Once 100,000 sats are confirmed and the node can switch, the wallet opens its
-first channel by itself. All goes in but the fee and 25,000 sats, which pay for
-ending the channel alone. Then it pays the node a hundredth of the channel,
-without which the channel could not hold an asset. **Take the money out** closes
+first channel by itself. All goes in but the fee and 25,000 sats, which stay
+for later fees. Then it pays the node a hundredth of the channel, without which
+the channel could not hold an asset. **Take the money out** closes
 the channel and sends everything to one address, over hours and restarts. The
 owner agrees to the least that arrives; with less nothing is sent before the
 owner agrees again. When the node does not answer for an hour, the page offers

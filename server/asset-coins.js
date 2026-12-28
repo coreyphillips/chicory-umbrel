@@ -12,7 +12,7 @@ const crypto = require('node:crypto');
 const { httpError } = require('./asset-maker');
 
 // The least that a channel is worth its fees for, the most that one can hold with the coin that stays beside it,
-// and that coin, which pays for ending the channel alone.
+// and that coin, which is for later fees.
 const DEPOSIT = { minSats: 100000, maxSats: 1025000, keptSats: 25000 };
 // A fee is not judged by an estimate that is older than this.
 const REVIEW_MS = 600000;
@@ -120,7 +120,7 @@ class AssetCoins {
 		this.assets._save(rec, { sending: requestId, sends: coins.map(pointOf), ...(leaving && { leaving: { ...leaving, sending: requestId } }) });
 		const debitSats = sum(coins);
 		return this._call(rec, 'POST', '/onchain/sweep/prepare', {
-			requestId, address, debitSats, maxFeeSats: debitSats - leastSats, satsPerVbyte,
+			requestId, address, debitSats, maxFeeSats: debitSats - Math.max(leastSats, 1), satsPerVbyte,
 			inputOutpoints: coins.map(({ txid, vout }) => ({ txid, vout }))
 		});
 	}
@@ -185,10 +185,10 @@ class AssetCoins {
 
 	/** The transaction whose coin stays for the channel. Units travel in coins, and a sending of all coins would lose them. */
 	async _keeps(rec) {
-		const kept = await this.assets.channel.keeps(rec);
+		const { stands, kept } = await this.assets.channel.keeps(rec);
 		const { unit, channel, othersClosing, onChain } = await this._ask(rec, 'GET', '/x/assets/state');
 		if (!Array.isArray(onChain?.assets)) throw httpError(409, 'CHANNELS_UNKNOWN', 'This wallet cannot be emptied: what it holds cannot be read.');
-		if ((channel && !(kept && unit === 'bitcoin')) || othersClosing > 0 || onChain.assets.some(({ units }) => String(units) !== '0'))
+		if ((channel && !(stands && unit === 'bitcoin')) || othersClosing > 0 || onChain.assets.some(({ units }) => String(units) !== '0'))
 			throw httpError(409, 'WALLET_HAS_CHANNELS', 'This wallet cannot be emptied like this: it holds more than bitcoin on chain.');
 		return kept;
 	}
@@ -214,8 +214,7 @@ class AssetCoins {
 		const { asset } = rt;
 		const { electrumConnected, blockHeight: tip } = await this._ask(rec, 'GET', '/health');
 		if (!electrumConnected) asset.looked = undefined;
-		// A primary has to come back too, after whatever was away.
-		if (asset.looked !== rt.proc) asset.stuckSince = null;
+		if (asset.looked !== rt.proc) this.assets.channel._stuck(rt, null);
 		if (!electrumConnected) throw httpError(503, 'SERVER_AWAY', 'The Bitcoin server of this wallet does not answer now.');
 		if (asset.looked !== rt.proc) {
 			asset.looking ??= this._look(rec, rt).catch(() => {}).finally(() => { asset.looking = null; });
@@ -236,7 +235,7 @@ class AssetCoins {
 		return {
 			confirmedSats: sum(confirmed),
 			arrivingSats: sum(held.coins) - sum(confirmed),
-			freeSats: sum(confirmed.filter(({ txid }) => txid !== now.live?.fundingTxid)),
+			freeSats: sum(confirmed.filter(({ txid }) => txid !== now.kept)),
 			...DEPOSIT,
 			sending: shown(held.sweep),
 			channel, opening, leaving
