@@ -40,7 +40,7 @@ test('every state of the server has one face', () => {
     [failing('NOT_ANSWERING'), words.reasons.NOT_ANSWERING, ['phrase again']],
     [failing('CANNOT_START_HERE'), words.reasons.CANNOT_START_HERE, ['phrase again', 'removable']],
     [failing('CANNOT_START_HERE', { phrasePending: true }), words.reasons.CANNOT_START_HERE, ['phrase first', 'removable']],
-    [failing('SOMETHING_NEW'), words.notRunning, ['phrase again']],
+    [failing('SOMETHING_NEW'), words.notReady, ['phrase again']],
     [null, '', ['before']],
   ] as [AssetWalletState | null, string, string[], Partial<Seen>?][]) {
     const face = faceOf(seen(state, over));
@@ -139,6 +139,10 @@ test('every refusal of the server has a sentence, and none of them is written fo
     texts.push(problemText(name as ActName, 'LOST', 'regtest'), words.unknown(name as ActName));
   }
   assert.equal(problemText('make', 'SOMETHING_NEW', 'regtest'), words.problems.OTHER);
+  assert.notEqual(problemText('send', 'SEND_REFUSED', 'regtest'), problemText('review', 'SEND_REFUSED', 'regtest'));
+  // The server says these also of a wallet that runs, and does not answer or runs without its module.
+  for (const text of [words.remove.notNow, problemText('review', 'NOT_READY', 'regtest'), problemText('primary', 'CHANNELS_UNKNOWN', 'regtest')])
+    assert.doesNotMatch(text, /not run/);
   assert.notEqual(problemText('primary', 'WALLET_HAS_CHANNELS', 'regtest'), problemText('remove', 'WALLET_HAS_CHANNELS', 'regtest'));
   const collect = (value: unknown): string[] => typeof value === 'string' ? [value]
     : typeof value === 'object' && value ? Object.values(value).flatMap(collect) : [];
