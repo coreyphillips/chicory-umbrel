@@ -422,6 +422,7 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
       ['earlier', coins({ confirmedSats: 271493, sending: sending('sent'), leaving: agreed('EARLIER') })],
       ['sending', coins({ confirmedSats: 296493, leaving: agreed('SENDING') })],
       ['sent', coins({ confirmedSats: 0, sending: { ...sending('sent'), amountSats: 296113, feeSats: 380 }, leaving: agreed('SENT') })],
+      ['offered', coins({ confirmedSats: 0, sending: sending('waiting'), leaving: agreed('SENT') })],
       ['not-worth', coins({ confirmedSats: 900, leaving: agreed('NOT_WORTH') })],
       ['less-fee', beside({ leaving: less('FEE') })], ['less-spent', beside({ leaving: less('SPENT') })],
       ['less-forced', coins({ confirmedSats: 295709, leaving: less('FORCED') })],

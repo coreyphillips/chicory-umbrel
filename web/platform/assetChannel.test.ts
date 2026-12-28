@@ -130,7 +130,7 @@ test('what has left cannot be stopped any more', () => {
   const face = (one: ReturnType<typeof sending> | null) => leavingFace(coins({ confirmedSats: 0, leaving: agreed('SENT'), sending: one }))!;
   for (const status of ['waiting', 'sent', 'confirmed'] as const) {
     const { stop, agree, form, says, txid, figures, notes } = face(sending(status));
-    assert.deepEqual([stop, agree, form, says, txid], [null, null, false, out.waits.SENT, 'ab'.repeat(32)]);
+    assert.deepEqual([stop, agree, form, says, txid], [null, null, false, status === 'waiting' ? out.offered : out.waits.SENT, 'ab'.repeat(32)]);
     assert.deepEqual([figures, notes], [[['Arrives there', '149,780 sats'], ['Fee', '220 sats']], [text.slow]]);
   }
   assert.deepEqual([face(null).txid, face(null).figures], [null, []]);

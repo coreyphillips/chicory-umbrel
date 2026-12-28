@@ -149,10 +149,11 @@ export const leavingWords = {
     SENDING: 'The wallet is sending everything to this address.',
     SENT: 'Sent. It waits for its first confirmation.',
     EARLIER: 'The wallet waits until the transaction it sent before is confirmed. Then it sends the rest.',
-    NOT_WORTH: 'What is left is not worth the fee of sending it.',
+    NOT_WORTH: 'What is left is not worth the fee of sending it now.',
     ASSET: channelWords.steps.asset,
     TROUBLE: channelWords.steps.trouble,
   } satisfies Record<Extract<Leaving, { status: 'agreed' }>['waits'], string>,
+  offered: 'It is not certain yet that the network has the last transaction. The wallet offers the same one again by itself.',
   less: {
     FEE: 'The fees are higher than they were.',
     SPENT: 'Some of the money was spent in the meantime.',
@@ -289,7 +290,7 @@ export function leavingFace({ channel, leaving, sending }: Coins): LeavingFace |
   if (waits === 'SENT') {
     const left = sending && sending.status !== 'review' ? sending : null;
     return {
-      ...plain, says: text.waits.SENT, address, txid: left?.txid ?? null, notes: [channelWords.slow],
+      ...plain, says: left?.status === 'waiting' ? text.offered : text.waits.SENT, address, txid: left?.txid ?? null, notes: [channelWords.slow],
       figures: left ? [[text.sent, sats(left.amountSats)], [text.fee, sats(left.feeSats)]] : [],
     };
   }
