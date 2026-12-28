@@ -9,6 +9,7 @@ import { checkPaymentLayout } from './payment-layout.ts';
 import { checkSettingsLayout } from './settings-layout.ts';
 import { checkPaymentReviewLayout } from './payment-review-layout.ts';
 import { checkHeldChannel } from './held-channel.ts';
+import { checkAssetWallet } from './asset-wallet.ts';
 
 // Serve the built app on loopback. The demo gets no wallet API or external network.
 const server = await preview({ preview: { host: '127.0.0.1', port: 0 }, logLevel: 'error' });
@@ -74,8 +75,9 @@ try {
     await checkPaymentReviewLayout(page, origin, request);
     await checkPaymentLayout(browser, origin);
     await checkHeldChannel(browser, origin);
+    await checkAssetWallet(browser, origin);
     assert.deepEqual(errors, []);
-    console.log('Passed hosted balance privacy, note search, QR review, payment links, responsive layouts and a held channel.');
+    console.log('Passed hosted balance privacy, note search, QR review, payment links, responsive layouts, a held channel and an asset wallet.');
   } finally { await browser.close(); }
 } finally {
   const closed = once(server.httpServer, 'close');

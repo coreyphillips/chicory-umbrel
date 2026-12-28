@@ -32,7 +32,8 @@ type Host = {
   calls: { path: string; body: unknown }[];
 };
 
-function answers({ state, onChain, closed }: Host): Record<string, unknown> {
+/** The engine of a bitcoin wallet, as far as Overview and Settings ask it. */
+export function answers({ state, onChain, closed }: Pick<Host, 'state' | 'onChain' | 'closed'>): Record<string, unknown> {
   const held = state === 'held' || state === 'both' || state === 'stuck';
   const ids = state === 'both' ? [CHANNEL, SECOND] : [CHANNEL];
   const share = (sats: number) => sats / ids.length;
@@ -74,14 +75,14 @@ function answers({ state, onChain, closed }: Host): Record<string, unknown> {
   };
 }
 
-const wallet = {
+export const wallet = {
   id: WALLET, name: 'Held channel', network: 'mainnet', status: 'running', healthy: true, firstOpenBackupPending: false,
   lfbw: {
     enabled: true, mode: 'external', setup: 'ready', trusted: true,
     primaryPubkey: PRIMARY, primaryUri: PRIMARY + '@127.0.0.1:9735',
   },
 };
-const config = {
+export const config = {
   defaultNetwork: 'mainnet', defaultElectrum: { host: '127.0.0.1', port: 50001, tls: false }, hasDefaultElectrum: true,
   supportedNetworks: ['mainnet'], electrumPresets: [], torAvailable: false, lfbwAvailable: true,
 };
