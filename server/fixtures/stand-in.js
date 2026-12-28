@@ -10,8 +10,8 @@
  * its answers while it runs. box() puts an app over them.
  *
  * An answer is a result, a refusal ({ status, error }), 'silence' or 'exit'.
- * { then: 'silence' } or { then: 'exit' } does what is asked first, so that
- * only the answer is lost.
+ * As { then: ... } it comes after what was asked is done, so that only the
+ * answer is lost, or not true.
  */
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
@@ -123,18 +123,16 @@ function cli({ root, real }) {
 		let body = '';
 		for await (const chunk of req) body += chunk;
 		const said = says()[route];
-		const lose = (how) => {
-			if (how === 'exit') process.exit(1);
-			return how === 'silence';
-		};
-		if (lose(said)) return;
-		const does = coins(own, says())[route];
-		const answer = (said?.then ? undefined : said) ?? does?.(body ? JSON.parse(body) : Object.fromEntries(searchParams)) ??
+		const does = () => coins(own, says())[route]?.(body ? JSON.parse(body) : Object.fromEntries(searchParams)) ??
 			usual()[route] ?? (req.method === 'GET' ? [] : {});
-		if (lose(said?.then)) return;
-		const { status = 200, error } = answer;
-		res.writeHead(error ? status : 200, { 'Content-Type': 'application/json' });
-		res.end(JSON.stringify(error ? { ok: false, error } : { ok: true, result: answer }));
+		if (said?.then) does();
+		const answer = said?.then ?? said ?? does();
+		if (answer === 'silence') return;
+		if (answer === 'exit') process.exit(1);
+		// A sweep that nobody took has an `error` too, and is a result.
+		const refusal = answer.error?.code && answer;
+		res.writeHead(refusal ? refusal.status ?? 200 : 200, { 'Content-Type': 'application/json' });
+		res.end(JSON.stringify(refusal ? { ok: false, error: refusal.error } : { ok: true, result: answer }));
 	}).listen(Number(process.env.BEIGNET_DAEMON_PORT), process.env.BEIGNET_DAEMON_HOST, () =>
 		print({ ok: true, result: { message: 'Node started' } }));
 }

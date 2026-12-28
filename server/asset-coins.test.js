@@ -83,6 +83,12 @@ test("an asset wallet's coins", { concurrency: 8 }, async (t) => {
 		assert.deepEqual(code(await wallet.read()), [503, 'NOT_SYNCED']);
 		wallet.says({});
 		assert.equal((await wallet.knows()).confirmedSats, 120000);
+		wallet.says({ 'GET /health': { electrumConnected: false } });
+		assert.deepEqual(code(await wallet.read()), [503, 'NOT_SYNCED'], 'what it said before is old once it sees the chain no more');
+		wallet.says({ 'POST /wallet/refresh': { status: 502, error: { code: 'REFRESH_FAILED', message: 'x' } } });
+		assert.deepEqual(code(await wallet.read()), [503, 'NOT_SYNCED'], 'and until it has looked again');
+		wallet.says({});
+		assert.equal((await wallet.knows()).confirmedSats, 120000);
 		wallet.says({ 'GET /utxos': { status: 500, error: { code: 'X', message: 'x' } } });
 		assert.deepEqual(code(await wallet.read()), [502, 'NO_ANSWER']);
 		await wallet.ask('POST', '/stop');
@@ -203,7 +209,13 @@ test("an asset wallet's coins", { concurrency: 8 }, async (t) => {
 		assert.deepEqual(code(await wallet.review()), [409, 'SEND_REFUSED'], 'less than its fee');
 		wallet.says({});
 		assert.equal((await wallet.read()).body.result.sending, null);
-		assert.equal((await wallet.review()).body.result.sending.amountSats, 149780, 'and no coin stays behind for it');
+		const { requestId } = (await wallet.review()).body.result.sending;
+		wallet.says({ 'POST /onchain/sweep/submit': no });
+		assert.deepEqual(code(await wallet.send(requestId)), [409, 'SEND_REFUSED'], 'refused before it was sent');
+		const again = (await wallet.review()).body.result.sending;
+		assert.equal(again.amountSats, 149780, 'and no coin stays behind for it');
+		wallet.says({ 'POST /onchain/sweep/submit': { then: no } });
+		assert.equal((await wallet.send(again.requestId)).body.result.sending.status, 'sent', 'refused after it was sent');
 	});
 
 	t.test('what the network has not taken is offered again, and is no second one', async (t) => {
