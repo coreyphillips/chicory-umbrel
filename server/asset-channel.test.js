@@ -326,12 +326,22 @@ test('when the channel opens', async (t) => {
 			for (let i = 0; i < 30; i++) await own.step(MINUTE);
 			assert.equal(own.calls(OPEN).length, 3, opens);
 			assert.equal((await own.sendBack()).sending.status, 'review', 'the coins are free');
+			assert.equal((await own.page()).opening.waits, 'FAILED');
 			await own.ask(({ coins }) => coins.cancel('w', own.record().sending));
 			delete own.says.opens;
 			await own.again();
 			assert.equal((await own.until(({ channel }) => channel)).channel.step, 'confirming');
 			assert.equal(own.disk().openings.length, 1);
 		}
+	});
+
+	await t.test('it waits for coins that the engine still holds', async () => {
+		const own = await funded({ frozen: true });
+		await own.step(MINUTE);
+		assert.deepEqual([(await own.page()).opening, own.calls(OPEN).length], [{ waits: 'AGAIN', tries: 0 }, 0]);
+		delete own.says.frozen;
+		await own.step(MINUTE);
+		assert.equal(own.calls(OPEN).length, 1);
 	});
 
 	await t.test('one that is signed at the last moment is not given up', async () => {
@@ -524,10 +534,16 @@ test('the way out', async (t) => {
 		for (const to of ['bc1qmainnet', '', undefined, { a: 1 }]) assert.deepEqual(await own.review(to ?? null), { error: 'BAD_ADDRESS' });
 		const { leaving } = await own.review();
 		for (const leastSats of [-1, 1.5, '1', null, undefined]) assert.deepEqual(await own.agree({ ...leaving, leastSats }), { error: 'BAD_AMOUNT' });
-		for (const [code, says] of [['NO_FEE', { estimated: 31 * MINUTE }], ['NOT_WORTH', { rate: 400 }], ['CHANNEL_TROUBLE', { trouble: true }]]) {
+		for (const [code, says] of [['NO_FEE', { estimated: 31 * MINUTE }], ['CHANNEL_TROUBLE', { trouble: true }]]) {
 			own.says = { primary: true, ...says };
-			assert.deepEqual(await own.review(), code === 'NOT_WORTH' ? await own.page() : { error: code });
+			assert.deepEqual(await own.review(), { error: code });
 		}
+		const small = await started();
+		small.chain.deposit(100000);
+		await small.block();
+		await small.block(3);
+		small.says.rate = 400;
+		assert.deepEqual(await small.review(), { error: 'NOT_WORTH' });
 		const none = await started();
 		assert.deepEqual(await none.review(), { error: 'NO_CHANNEL' });
 	});
@@ -557,6 +573,9 @@ test('the way out', async (t) => {
 		await own.step(MINUTE);
 		await own.step(MINUTE);
 		assert.ok(own.chain.paidTo(TO)[0] >= HELD - 3700);
+		assert.equal((await own.block()).leaving, null);
+		const { confirmedSats, opening, sending } = await own.page();
+		assert.deepEqual([confirmedSats, opening.waits, sending.status], [0, 'ENDED', 'confirmed']);
 	});
 
 	await t.test('it says that less arrives because the channel was ended alone, or something was paid', async () => {

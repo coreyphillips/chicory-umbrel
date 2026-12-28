@@ -11,10 +11,9 @@
 const crypto = require('node:crypto');
 const { httpError } = require('./asset-maker');
 
-// The least that a channel is worth its fees for, and the most that one can hold with the coin that stays beside it.
-const DEPOSIT = { minSats: 100000, maxSats: 1025000 };
-// That coin, which pays for ending the channel alone.
-const KEPT_SATS = 25000;
+// The least that a channel is worth its fees for, the most that one can hold with the coin that stays beside it,
+// and that coin, which pays for ending the channel alone.
+const DEPOSIT = { minSats: 100000, maxSats: 1025000, keptSats: 25000 };
 // A fee is not judged by an estimate that is older than this.
 const REVIEW_MS = 600000;
 // Without an estimate the engine answers the last one it had, or one that it was built with, half an hour old.
@@ -253,4 +252,4 @@ function shown(sweep) {
 	return { requestId, address, amountSats, feeSats, txid, status: status === 'waiting' && broadcastAccepted ? 'sent' : status };
 }
 
-module.exports = { AssetCoins, DEPOSIT, KEPT_SATS, REVIEW_MS, sum };
+module.exports = { AssetCoins, DEPOSIT, REVIEW_MS, sum };

@@ -12,12 +12,12 @@
  */
 const crypto = require('node:crypto');
 const { ANCHOR_SATS, LEFTOVER_SATS, askChain, endOf } = require('./asset-close');
-const { DEPOSIT, KEPT_SATS, REVIEW_MS, sum } = require('./asset-coins');
+const { DEPOSIT, REVIEW_MS, sum } = require('./asset-coins');
 const { httpError } = require('./asset-maker');
 
 const OVER = new Set(['CLOSED', 'FORCE_CLOSED']);
 const CLOSING = new Set(['SHUTTING_DOWN', 'NEGOTIATING_CLOSING']);
-const MAX_CHANNEL_SATS = DEPOSIT.maxSats - KEPT_SATS;
+const MAX_CHANNEL_SATS = DEPOSIT.maxSats - DEPOSIT.keptSats;
 // The primary's part of a channel that can hold an asset, and what is sent beyond it.
 const MIN_RESERVE_SATS = 546;
 const RESERVE_MARGIN_SATS = 50;
@@ -267,12 +267,13 @@ class AssetChannel {
 		const { asset } = rt;
 		const { after = 0, tries = 0, at = 0, key } = rec.opening ?? {};
 		const waits = (code, more) => ({ opening: { waits: code, tries, ...more } });
-		if (rec.phrasePending || !rec.primary || sum(coins) < DEPOSIT.minSats || !ends.every(home)) return {};
+		if (rec.phrasePending || !rec.primary || !ends.every(home)) return {};
 		// Money that came back from a channel goes into another one only when somebody wants that.
 		if (rows.length !== after) return waits('ENDED');
 		const { called } = asset;
 		const unheard = !!called && called.key === key && called.proc === rt.proc && !called.answered;
 		if (tries >= OPENINGS && !unheard) return waits('FAILED');
+		if (sum(coins) < DEPOSIT.minSats) return {};
 		if (sweep?.status === 'submitted') return waits('SENDING');
 		if (sweep && !['cancelled', 'confirmed'].includes(sweep.status)) {
 			const read = sweep.status === 'prepared' && Date.now() - sweep.createdAt <= REVIEW_MS;
@@ -286,12 +287,14 @@ class AssetChannel {
 		const rate = await this.assets.coins.feerate(rec, rt);
 		if (!rate) return waits('NO_FEE');
 
+		// The engine may still hold the coins of a try that came to nothing.
+		const free = coins.filter(({ frozen }) => !frozen);
+		if (sum(free) < DEPOSIT.minSats) return waits('AGAIN');
 		const { ok, result: quote } = await this._call(rec, 'POST', '/channel/funding-quote', { peerPubkey: pubkey, satsPerVbyte: rate });
 		if (!ok || quote.method !== 'v2') return waits('PRIMARY_SILENT');
 		const { feeSats, feeratePerKw } = quote;
-		const free = coins.filter(({ frozen }) => !frozen);
 		const sure = free.filter(({ height }) => height > 0);
-		const most = (some) => Math.min(MAX_CHANNEL_SATS, sum(some) - feeSats - KEPT_SATS);
+		const most = (some) => Math.min(MAX_CHANNEL_SATS, sum(some) - feeSats - DEPOSIT.keptSats);
 		// The engine takes the confirmed coins first, and so none that may still go away.
 		const ready = sum(sure) >= DEPOSIT.minSats;
 		const blocks = ready && most(sure) < most(free) ? Math.min(...sure.map(({ height }) => height)) + ARRIVING_BLOCKS - tip : 0;

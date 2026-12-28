@@ -145,7 +145,7 @@ function transactionsOn(chain) {
  * another request is another one. With `network: false` nothing that is sent
  * arrives, and without a chain `mined` is what a block has taken in.
  */
-function coins({ disk, chain, says: { coins: all = [], network = true, mined = false, age = 0, rate = 2, estimated = 0 }, pledged = [], sent }) {
+function coins({ disk, chain, says: { coins: all = [], network = true, mined = false, age = 0, rate = 2, estimated = 0, frozen = false }, pledged = [], sent }) {
 	const kept = () => disk.read('sweeps') ?? {};
 	const taken = ({ txid }) => (chain ? chain.depth(txid) > 0 : mined);
 	const shown = ({ inputs, hex, ...sweep }) => ({ ...sweep, status: sweep.status === 'submitted' && taken(sweep) ? 'confirmed' : sweep.status });
@@ -157,7 +157,7 @@ function coins({ disk, chain, says: { coins: all = [], network = true, mined = f
 	const there = () => (chain ? coinsOn(chain) : all.map(({ sats, height = 100 }, i) => ({ txid: String(i).padStart(64, 'c'), vout: 0, valueSats: sats, height }))
 		.filter((coin) => !Object.values(kept()).some((sweep) => sweep.broadcastAccepted && holds(sweep, coin))));
 	const listed = () => there().map((coin) => ({ ...coin, address: 'bcrt1qcoin',
-		frozen: pledged.includes(coin.txid + coin.vout) || Object.values(kept()).some((sweep) => sweep.status !== 'cancelled' && holds(sweep, coin)) }));
+		frozen: frozen || pledged.includes(coin.txid + coin.vout) || Object.values(kept()).some((sweep) => sweep.status !== 'cancelled' && holds(sweep, coin)) }));
 	return {
 		'GET /utxos': listed,
 		'POST /address/new': () => ({ address: 'bcrt1qdeposit' + all.length }),

@@ -73,7 +73,7 @@ test("an asset wallet's coins", { concurrency: 8 }, async (t) => {
 	t.test('what has arrived, once its daemon has seen the chain', async (t) => {
 		const wallet = await holding(t, [{ sats: 100000 }, { sats: 50000, height: 0 }, { sats: 20000, height: 7 }]);
 		assert.deepEqual((await wallet.read()).body.result,
-			{ confirmedSats: 120000, arrivingSats: 50000, freeSats: 120000, minSats: 100000, maxSats: 1025000, sending: null,
+			{ confirmedSats: 120000, arrivingSats: 50000, freeSats: 120000, minSats: 100000, maxSats: 1025000, keptSats: 25000, sending: null,
 				channel: null, opening: null, leaving: null });
 		wallet.says({ 'POST /wallet/refresh': 'silence' });
 		await wallet.restart();
