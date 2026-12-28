@@ -89,7 +89,7 @@ export const words = {
     NOT_ANSWERING: 'This wallet does not answer. Chicory keeps asking.',
     UPDATE_NEEDED: 'This version of Chicory cannot run this wallet. Update Chicory, and do not remove the wallet.',
     CANNOT_START_HERE:
-      'This wallet can never start here again. Its files were copied, moved, restored or damaged. Write its words down, remove it, and then add an ordinary bitcoin wallet with these words: it shows the coins on the chain. What was in a channel does not come back that way.',
+      'This wallet can never start here again. Its files were copied, moved, restored or damaged. Write its words down before you remove it: another bitcoin wallet app that takes these words shows the coins on the chain. What was in a channel does not come back that way.',
   } as Record<string, string>,
   start: 'Start the wallet',
   server: 'Use the server of your other wallet',

@@ -184,7 +184,9 @@ asset. The manager makes one on regtest only, beside a bitcoin wallet. Its page
 is **Settings > Asset wallet**, which is there only on a network where the
 manager has such a wallet or can make one. The page makes the wallet, shows its
 recovery phrase, names the node it works with, takes a deposit, sends all coins
-back and removes it. It opens no channel yet.
+back and removes it. It opens no channel yet. Its coins lie where BIP 84 puts
+them, in account 0: deposits at `m/84'/1'/0'/0/n` and change at
+`m/84'/1'/0'/1/n`, with coin type 0 in place of 1 on mainnet.
 
 The wallet runs with a module whose two packages, `ts-tap` and
 `@ts-tap/beignet`, are not on npm. Put their tarballs into `vendor/` before the
