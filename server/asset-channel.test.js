@@ -411,6 +411,16 @@ test('when the channel opens', async (t) => {
 		assert.equal(names(), 2);
 	});
 
+	await t.test('one whose answer is lost is asked for again by its name, and is not another try', async () => {
+		const own = await funded({ primary: false });
+		await own.step();
+		own.says.primary = true;
+		const asked = () => own.events.filter(({ what }) => what === OPEN).map(({ given }) => given.name);
+		own.faults = { get: () => (asked().length < 5 && own.events.at(-1).what === OPEN ? 'lost' : undefined) };
+		await own.until(({ channel }) => channel, { steps: 8 });
+		assert.deepEqual([asked().length, new Set(asked()).size, own.record().opening.tries], [5, 1, 1]);
+	});
+
 	await t.test('not while a sending is looked at or on its way', async () => {
 		const own = await funded({ primary: false });
 		await own.step();
