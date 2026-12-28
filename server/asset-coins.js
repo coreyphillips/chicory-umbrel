@@ -59,7 +59,7 @@ class AssetCoins {
 				inputOutpoints: coins.map(({ txid, vout }) => ({ txid, vout }))
 			});
 			if (!signed.ok) await this._refused(rec);
-			return this._coins(rec, rt);
+			return this._left(rec, rt);
 		});
 	}
 
@@ -73,7 +73,7 @@ class AssetCoins {
 			await this._call(rec, 'POST', '/onchain/sweep/submit', { requestId });
 			// It may refuse after it has sent. Its record says which.
 			if ((await this._sweep(rec))?.status === 'prepared') await this._refused(rec);
-			return this._coins(rec, rt);
+			return this._left(rec, rt);
 		});
 	}
 
@@ -81,7 +81,7 @@ class AssetCoins {
 		return this._act(id, async (rec, rt) => {
 			await this._reviewed(rec, requestId);
 			await this._cancel(rec);
-			return this._coins(rec, rt);
+			return this._left(rec, rt);
 		});
 	}
 
@@ -160,6 +160,13 @@ class AssetCoins {
 	async _look(rec, { asset, proc }) {
 		await this._ask(rec, 'POST', '/wallet/refresh', undefined, SYNC_MS);
 		asset.looked = proc;
+	}
+
+	/** What an act left. It is done by now, so what cannot be read here is an answer that is lost, and never a refusal. */
+	_left(rec, rt) {
+		return this._coins(rec, rt).catch(() => {
+			throw httpError(502, 'NO_ANSWER', 'This wallet did not answer.');
+		});
 	}
 
 	/** A daemon that has not looked at the chain says that there is nothing, and one that no longer sees it says what was there. */
