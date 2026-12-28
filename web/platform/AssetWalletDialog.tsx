@@ -157,9 +157,12 @@ function Deposit({ deposit }: { deposit: NonNullable<WalletFace['deposit']> }) {
   </Part>;
 }
 
-function SendBack({ page, network, sending }: { page: Page; network: string; sending: NonNullable<WalletFace['sending']> }) {
+const SENDS: ActName[] = ['review', 'send', 'cancel'];
+
+function SendBack({ page, network, sending }: { page: Page; network: string; sending: WalletFace['sending'] }) {
   const [address, setAddress] = useState('');
-  const { form, says, last } = sending;
+  // While nobody knows what the wallet holds there is only what became of the press.
+  const { form, says, last } = sending ?? { form: false, says: '', last: null };
   const text = words.sending;
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -183,7 +186,7 @@ function SendBack({ page, network, sending }: { page: Page; network: string; sen
       </label>
       <Press page={page} act="review" type="submit" ready={!!address}>{text.see}</Press>
     </form>}
-    <Outcome page={page} network={network} acts={['review', 'send', 'cancel']} />
+    <Outcome page={page} network={network} acts={SENDS} />
   </Part>;
 }
 
@@ -222,6 +225,8 @@ function AssetWalletPage({ id, network, onClose }: { id: string; network: string
   const uri = face.kind === 'wallet' ? face.wallet.primary : null;
   const usable = face.kind === 'wallet' && !!face.primary;
   const offered = face.kind === 'before' && face.makes;
+  const last = page.pending?.name ?? page.problem?.act;
+  const sends = usable && !!last && SENDS.includes(last);
   if (face.kind === 'wallet' && !had) setHad(true);
   if (face.kind !== 'wallet' && form) setForm(null);
 
@@ -260,7 +265,7 @@ function AssetWalletPage({ id, network, onClose }: { id: string; network: string
   else {
     if (form !== 'removal') acts.push('remove');
     if (!face.primary) acts.push('primary');
-    if (!face.sending) acts.push('review', 'send', 'cancel');
+    if (!face.sending && !sends) acts.push(...SENDS);
   }
   return <dialog className="host-wallet-dialog asset-wallet" ref={dialog} aria-labelledby="asset-wallet-title" onCancel={onCancel}
     onFocus={({ target }) => { focused.current = { node: target, part: target.closest('section, .asset-wallet-removal') }; }}>
@@ -283,7 +288,7 @@ function AssetWalletPage({ id, network, onClose }: { id: string; network: string
       {face.phrase === 'first' && <Phrase page={page} face={face} />}
       {face.primary && <Primary page={page} network={network} primary={face.primary} editing={form === 'primary'} onEdit={editing => openForm(editing ? 'primary' : null)} />}
       {face.deposit && <Deposit deposit={face.deposit} />}
-      {face.sending && <SendBack page={page} network={network} sending={face.sending} />}
+      {(face.sending || sends) && <SendBack page={page} network={network} sending={face.sending} />}
       {face.phrase === 'again' && <Phrase page={page} face={face} />}
       <Removal page={page} face={face} open={form === 'removal'} onOpen={open => openForm(open ? 'removal' : null)} />
     </React.Fragment>}

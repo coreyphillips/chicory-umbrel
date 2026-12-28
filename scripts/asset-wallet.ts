@@ -349,8 +349,12 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
       return route === 'GET coins' ? 'NOT_SYNCED' : result;
     };
     host.next.set('POST sending/confirm', 'lost answer');
+    // On a phone little of the page is in sight.
+    await page.setViewportSize(PHONE);
     await button(words.sending.send).press('Enter');
     await expect(alert).toHaveText(words.unknown('send'));
+    await expect(heading(words.sending.title)).toBeFocused();
+    await expect(alert).toBeInViewport({ ratio: 1 });
     await sound('sending-unknown');
     host.answer = answer;
     await says(words.sending.sent);
