@@ -265,6 +265,27 @@ for (const [lost, happened] of [['lost request', false], ['lost answer', true], 
   });
 }
 
+test('"Do not send" gives the coins back, and the two other presses ask for what they say', async () => {
+  ready();
+  host.coins = coins({ sending: sending('review') });
+  const one = await open();
+  await until(() => one.last() === 'review', 'the review');
+  await one.press('cancel', 'r1');
+  await one.settled();
+  assert.equal(one.last(), undefined);
+  assert.deepEqual([host.of('POST sending/cancel').length, host.of('POST sending/confirm').length], [1, 0]);
+
+  host.overview.wallets = [failing('STOPPED')];
+  await until(() => one.parts()[0] === 'start', 'the button');
+  await one.press('start');
+  assert.equal(host.of('POST start').length, 1);
+  await one.settled();
+  host.overview.wallets = [failing('ELECTRUM_UNREACHABLE', { electrum: { ...electrum, port: 50009 } })];
+  await until(() => one.parts()[0] === 'server', 'the button');
+  await one.press('server');
+  assert.deepEqual(host.bodies.findLast(({ route }: any) => route === 'PATCH state'), { route: 'PATCH state', body: { electrum } });
+});
+
 test('an answer that was asked for before the last act counts no more', async () => {
   ready();
   host.coins = coins({ sending: sending('review') });
