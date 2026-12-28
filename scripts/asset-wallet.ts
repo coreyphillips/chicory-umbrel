@@ -143,7 +143,8 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     };
     /** What holds in every state, at every width and with text of twice the size. */
     const sound = async (name: string) => {
-      assert.ok(await dialog.evaluate(node => node.contains(document.activeElement)), name + ': the focus is not in the dialog');
+      // The words take it after they have come in.
+      await expect.poll(() => dialog.evaluate(node => node.contains(document.activeElement)), name + ': the focus is in the dialog').toBe(true);
       for (const size of [DESKTOP, PHONE, NARROW]) {
         await page.setViewportSize(size);
         for (const text of ['100%', '200%'])
@@ -230,6 +231,8 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     await button(recovery.saved).click({ delay: 1100 });
     await expect(alert).toHaveText(words.problems.LOST as string);
     await expect(heading(recovery.pending)).toBeVisible();
+    // They leave in a copy that keeps the width of the window they were in.
+    await expect(word).toHaveCount(0);
     await sound('words-lost');
     await button(recovery.reveal).press('Enter');
     await button(recovery.saved).press('Enter', { delay: 1100 });
