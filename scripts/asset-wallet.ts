@@ -415,7 +415,7 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     await expect(alert).toHaveCount(0);
     assert.equal(host.of('POST leaving/confirm').length, 1);
     const less = (why: string) => agreed('LESS', { why, now: { aboutSats: 290000, leastSats: 283150 } });
-    const alone = { force: { aboutSats: 295009, leastSats: 294309 } };
+    const alone = { force: { aboutSats: 294029, leastSats: 292349 } };
     for (const [name, its] of [
       ['opening', beside({ ...there, freeSats: 0, channel: channel('opening'), leaving: agreed('OPENING') })],
       ['held', coins({ ...there, leaving: agreed('HELD') })],
@@ -455,7 +455,7 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     await button(out.alone.press).press('Enter');
     await says(out.waits.FORCED);
     assert.deepEqual(host.bodies.findLast(({ route }: any) => route === 'POST leaving/force'),
-      { route: 'POST leaving/force', body: { requestId: 'l1', leastSats: 294309 } });
+      { route: 'POST leaving/force', body: { requestId: 'l1', leastSats: 292349 } });
     show(wallet(), beside({ leaving: less('FEE') }));
     await button(out.accept(283150)).press('Enter');
     await says(out.waits.CLOSING);

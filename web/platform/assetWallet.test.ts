@@ -337,7 +337,7 @@ test('"Do not send" gives the coins back, and the two other presses ask for what
   assert.deepEqual(host.bodies.findLast(({ route }: any) => route === 'PATCH state'), { route: 'PATCH state', body: { electrum } });
 });
 
-const force = { aboutSats: 295009, leastSats: 294309 };
+const force = { aboutSats: 294029, leastSats: 292349 };
 /** Each press about the channel: where it can be made, what it asks for, and how the page sees that it was done. */
 const presses: [ActName, Value, Coins, string, object, (coins: Coins) => unknown][] = [
   ['channel', '', coins({ opening: opening('ENDED') }), 'POST channel', {}, ({ opening }) => opening?.waits === 'NOW'],
@@ -347,8 +347,8 @@ const presses: [ActName, Value, Coins, string, object, (coins: Coins) => unknown
   ['agree', { requestId: 'l1', leastSats: 280000 }, beside({ leaving: agreed('LESS', { why: 'FEE', now: { aboutSats: 290000, leastSats: 280000 } }) }),
     'POST leaving/confirm', { requestId: 'l1', leastSats: 280000 }, ({ leaving }) => leaving?.leastSats === 280000],
   ['stay', 'l1', beside({ leaving: agreed('BLOCKS', { blocks: 1 }) }), 'POST leaving/cancel', { requestId: 'l1' }, ({ leaving }) => !leaving],
-  ['force', { requestId: 'l1', leastSats: 294309 }, beside({ channel: channel('waiting'), leaving: agreed('PRIMARY', { force }) }),
-    'POST leaving/force', { requestId: 'l1', leastSats: 294309 }, ({ channel }) => channel?.step === 'forced'],
+  ['force', { requestId: 'l1', leastSats: 292349 }, beside({ channel: channel('waiting'), leaving: agreed('PRIMARY', { force }) }),
+    'POST leaving/force', { requestId: 'l1', leastSats: 292349 }, ({ channel }) => channel?.step === 'forced'],
 ];
 for (const [name, value, before, route, body, done] of presses) {
   test(`"${name}" asks for what it says, and only a read tells what became of it`, async () => {

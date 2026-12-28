@@ -155,10 +155,10 @@ test('when less would arrive the page says how much and why, and asks', () => {
 test('to end the channel alone is offered only when the server offers it, with what it costs', () => {
   const at = (over = {}) => leavingFace(beside({ channel: channel('waiting'), leaving: agreed('PRIMARY', over) }))!;
   assert.equal(at().force, null);
-  const face = at({ force: { aboutSats: 295009, leastSats: 294309 } });
+  const face = at({ force: { aboutSats: 294029, leastSats: 292349 } });
   assert.deepEqual(face.force, {
-    value: { requestId: 'l1', leastSats: 294309 },
-    notes: [out.alone.why, 'That costs more and cannot be undone. About 295,009 sats would arrive, and at least 294,309 sats.', out.alone.late],
+    value: { requestId: 'l1', leastSats: 292349 },
+    notes: [out.alone.why, 'That costs more and cannot be undone. About 294,029 sats would arrive, and at least 292,349 sats.', out.alone.late],
   });
   assert.deepEqual([face.says, face.stop!.says, face.wrong], [out.waits.PRIMARY, out.stops.channel, true]);
   assert.match(out.alone.late, /away for about a day/);
