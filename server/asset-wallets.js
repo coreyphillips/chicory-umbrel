@@ -256,7 +256,10 @@ class AssetWallets {
 
 	_record(id) {
 		const rec = this.registry.asset(id);
-		if (!rec) throw httpError(404, 'NOT_FOUND', 'Wallet not found');
+		if (!rec) {
+			this._refuseIfUnread();
+			throw httpError(404, 'NOT_FOUND', 'Wallet not found');
+		}
 		return rec;
 	}
 

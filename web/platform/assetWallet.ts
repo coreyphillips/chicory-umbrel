@@ -72,6 +72,7 @@ export const words = {
   reading: 'Looking for your asset wallet…',
   away: 'Chicory on your Umbrel does not answer. This page keeps trying.',
   awayNow: 'Chicory on your Umbrel does not answer. This page keeps trying, and shows what it read last.',
+  unreadableNow: 'The list of wallets on this Umbrel cannot be read. Restart Chicory. This page shows what it read last.',
   about:
     'This wallet holds bitcoin or one asset, and can switch between them. It has recovery words of its own; your other wallet is not touched.',
   bitcoinOnly: 'This version holds bitcoin only.',
@@ -197,7 +198,7 @@ export const words = {
     CHANNELS_UNKNOWN: 'What it holds cannot be read now, so it cannot be removed. Try again in a minute.',
     COINS_UNKNOWN: 'What it holds cannot be read now, so it cannot be removed. Try again in a minute.',
     WALLET_HAS_CHANNELS: 'It still has a channel, so it cannot be removed.',
-    WALLET_HAS_COINS: 'This wallet still holds money. Send the coins back first.',
+    WALLET_HAS_COINS: 'This wallet still holds money. Send the coins back first, once they are confirmed.',
     STILL_SENDING: 'The coins you sent are not confirmed yet. Remove it after that.',
     LOST: 'No answer came. If nothing changes here, try again.',
     OTHER: 'That did not work. Try again.',
@@ -414,7 +415,9 @@ function sendingFace({ coins }: Seen): WalletFace['sending'] {
 export function faceOf(seen: Seen): Face {
   const { overview, online, other, network } = seen;
   const wallet = walletOf(seen);
-  const away = seen.unreadable ? problemText('make', 'REGISTRY_UNREADABLE', network) : wallet ? words.awayNow : words.away;
+  const away = seen.unreadable
+    ? wallet ? words.unreadableNow : problemText('make', 'REGISTRY_UNREADABLE', network)
+    : wallet ? words.awayNow : words.away;
   if (!overview) return { kind: 'reading', status: online ? words.reading : away };
   if (!wallet) {
     if (overview.making.includes(network)) return { kind: 'making', status: online ? words.making : away };
