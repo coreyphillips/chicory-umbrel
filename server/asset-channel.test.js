@@ -641,6 +641,23 @@ test('the way out', async (t) => {
 		await own.step();
 		assert.equal((await own.page()).leaving.why, 'FORCED', 'the engine calls it closed by now');
 
+		// Of a channel from before it, whose end was read longer ago, nothing counts.
+		const twice = await opened();
+		await agreed(twice);
+		for (let i = 0; i < 3; i++) await twice.block();
+		assert.equal((await twice.page()).leaving, null);
+		twice.chain.deposit(DEPOSIT);
+		await twice.block(8);
+		await twice.again();
+		await twice.block(3);
+		twice.says.closes = 'refused';
+		await agreed(twice);
+		twice.says.ends = 'force';
+		await twice.step();
+		await twice.block();
+		await twice.block(30);
+		assert.equal((await twice.page()).leaving.why, 'FORCED');
+
 		const other = await opened({ closes: 'refused' });
 		const { requestId } = await agreed(other);
 		const [{ id }] = other.disk().openings;

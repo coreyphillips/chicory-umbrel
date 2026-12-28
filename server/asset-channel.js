@@ -405,9 +405,11 @@ class AssetChannel {
 		if (!rate) return { waits: 'NO_FEE' };
 		const result = arrives(sum(sure), sendFee(sure.length, rate));
 		if (result.aboutSats < rec.leaving.leastSats) {
-			const [latest] = [...ends, NONE].sort((a, b) => a.end.depth - b.end.depth);
-			const beside = sum(sure.filter(({ txid }) => !latest.end.txids.includes(txid)));
-			return { waits: 'LESS', why: endedAlone(latest) ? 'FORCED' : whyLess(rec, beside + latest.row.localBalanceSats), now: result };
+			// Of the channels that these coins came back from, what was in them counts.
+			const brought = ({ end }) => sure.filter(({ txid }) => end.txids.includes(txid));
+			const back = ends.filter((one) => brought(one).length);
+			const heldSats = back.reduce((sats, one) => sats + one.row.localBalanceSats - sum(brought(one)), sum(sure));
+			return { waits: 'LESS', why: back.some(endedAlone) ? 'FORCED' : whyLess(rec, heldSats), now: result };
 		}
 		if (result.aboutSats < LEFTOVER_SATS) return { waits: 'NOT_WORTH' };
 		return { waits: 'SENDING', act: this._due(asset, 'sign', SEND_AGAIN_MS, () => this._sendAll(rec, rt, rate)) };
@@ -554,9 +556,6 @@ function whole({ live, ends, coins }, { step }) {
 	const inside = live && step !== 'opening' ? live.localBalanceSats : 0;
 	return { heldSats: sum(there) + owedSats + inside, owedSats, count: there.length + 1 };
 }
-
-/** The end of no channel, which any other one is later than. */
-const NONE = { row: { localBalanceSats: 0 }, end: { alone: false, depth: Infinity, txids: [] } };
 
 /** Something was paid since it was agreed to, or the fee is higher. */
 const whyLess = ({ leaving }, heldSats) => (heldSats < leaving.heldSats - leaving.openSats ? 'SPENT' : 'FEE');
