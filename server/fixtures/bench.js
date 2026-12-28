@@ -8,6 +8,7 @@
 const { mock } = require('node:test');
 const { AssetWallets } = require('../asset-wallets');
 const { chainOf, inMemory, node } = require('./stand-in-node');
+const { ASSET } = require('./stand-in-switch');
 
 const PEER = '02' + '11'.repeat(32);
 const TO = 'bcrt1qowner';
@@ -123,6 +124,7 @@ function bench(says = {}) {
 		}
 		if (fault === 'twice') await really();
 		const answer = await really();
+		own.after?.(what);
 		if (fault === 'stops after') stops();
 		if (fault === 'daemon ends after') daemonStarts();
 		if (fault === 'daemon ends after' || fault === 'no answer') throw new Error('no answer');
@@ -161,6 +163,9 @@ function bench(says = {}) {
 	own.agree = (leaving) => own.ask(({ channel }) => channel.agree('w', leaving));
 	own.stay = (leaving) => own.ask(({ channel }) => channel.stay('w', leaving));
 	own.force = (requestId, { leastSats }) => own.ask(({ channel }) => channel.force('w', { requestId, leastSats }));
+	own.offer = (to = ASSET) => own.ask(({ switches }) => switches.review('w', to));
+	own.turn = (id) => own.ask(({ switches }) => switches.agree('w', { id }));
+	own.forget = (id) => own.ask(({ switches }) => switches.forget('w', { id }));
 	own.again = () => {
 		own.asked++;
 		return own.ask(({ channel }) => channel.again('w'));
@@ -189,10 +194,31 @@ function bench(says = {}) {
 	};
 
 	own.disk = () => disk.read('node') ?? { openings: [], payments: [] };
+	/** Somebody else than this app asks the daemon: a phone, or a request that comes late. */
+	own.other = (route, body) => daemon(route, body);
 	/** The wallet pays somebody, from wherever that was asked. */
-	own.pays = (channel, sats) => {
+	own.pays = (channel, sats, status = 'COMPLETED') => {
 		const now = own.disk();
-		disk.write('node', { ...now, payments: [...now.payments, { channel, sats, metadata: {}, status: 'COMPLETED', createdAt: Date.now() }] });
+		disk.write('node', { ...now, payments: [...now.payments, { channel, sats, metadata: {}, status, createdAt: Date.now() }] });
+	};
+	/** The wallet has spent all its units. */
+	own.spends = () => {
+		const { openings, ...now } = own.disk();
+		disk.write('node', { ...now, openings: openings.map((opening) => (opening.state ? opening : { ...opening, units: 0, spent: true })) });
+	};
+	/** What the app says to a removal. Its processes and its folder are not of this bench. */
+	own.remove = (consent) => own.ask(async (assets) => {
+		await assets._turn('w', async (rec, rt) => {
+			await assets._refuseIfChannels(rec, rt, 'removed', consent?.giveUp);
+			await assets.coins.refuseIfSending(rec);
+			await assets._refuseIfCoins(rec, consent?.giveUp);
+		}, () => null);
+		return {};
+	});
+	/** The way out, agreed to as it is shown. */
+	own.leave = async () => {
+		const { leaving, error } = await own.review();
+		return error ? { error } : own.agree(leaving);
 	};
 	own.boot();
 	return own;

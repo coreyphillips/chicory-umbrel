@@ -323,7 +323,7 @@ test('asset wallets', { concurrency: 8 }, async (t) => {
 			['WALLET_HAS_COINS', { 'GET /balance': { onchain: 1000 } }],
 			['WALLET_HAS_COINS', { 'GET /balance': { onchain: 0, unsettledSats: 1000 } }],
 			['WALLET_HAS_COINS', { 'GET /balance': { onchain: 0, splicingSats: 1000 } }],
-			['WALLET_HAS_COINS', { 'GET /x/assets/state': { ...held, onChain: { assets: [{ assetId: 'aa', units: '1' }], reason: null } } }],
+			['WALLET_HAS_ASSETS', { 'GET /x/assets/state': { ...held, onChain: { assets: [{ assetId: 'aa', units: '1' }], reason: null } } }],
 			['WALLET_HAS_COINS', { 'GET /x/assets/state': { ...held, othersClosing: 1 } }],
 			['WALLET_HAS_COINS', { 'GET /x/assets/state': { ...held, unit: 'aa', channel: { state: 'closing', held: false, closing: true } } }],
 			['WALLET_HAS_COINS', { 'GET /x/assets/state': { ...held, send: { maxUnits: null, reason: 'SEVERAL_CHANNELS' } } }]

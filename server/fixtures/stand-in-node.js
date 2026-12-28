@@ -14,6 +14,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { Transaction } = require('bitcoinjs-lib');
+const { switches } = require('./stand-in-switch');
 
 const sha256 = (data) => crypto.createHash('sha256').update(data).digest();
 const sum = (list, of) => list.reduce((sats, one) => sats + of(one), 0);
@@ -218,15 +219,18 @@ const NAMED = ['POST /channel/open-v2', 'POST /keysend'];
  * primary does by itself, and `sees: false` is a Bitcoin server that is gone.
  */
 function node({ disk, memory, chain, says, peer }) {
-	const { primary = false, converts = true, offers = 1, opens, pays, closes, forces, ends, sweeps = true, sees = true, rate = 2, trouble = false } = says;
+	const { primary = false, converts = true, opens, pays, closes, forces, ends, sweeps = true, sees = true, rate = 2, trouble = false } = says;
 	const now = disk.read('node') ?? { openings: [], payments: [], frozen: {} };
 	const save = () => disk.write('node', now);
 	const paymentsOf = ({ id }, status) => sum(now.payments.filter((one) => one.channel === id && one.status === status), ({ sats }) => sats);
-	const theirs = (opening) => paymentsOf(opening, 'COMPLETED');
+	const theirs = (opening) => paymentsOf(opening, 'COMPLETED') + (opening.traded ?? 0);
 	const here = (opening) => opening.sats - theirs(opening) - paymentsOf(opening, 'PENDING');
 	const isOpen = ({ txid }) => chain.depth(txid) >= 3;
-	const end = (opening, state, outputs) => {
-		const tx = transaction([{ txid: opening.txid, vout: 0 }], outputs);
+	const live = () => now.openings.find((opening) => !opening.state);
+	const inFlight = ({ id }) => now.payments.filter(({ channel, status }) => channel === id && status === 'PENDING').length;
+	const turns = switches({ now, chain, says, node: { live, here, inFlight, save, transaction, locked } });
+	const end = (opening, state, outputs, txid = opening.txid) => {
+		const tx = transaction([{ txid, vout: 0 }], outputs);
 		if (state === 'FORCE_CLOSED') numbered(tx);
 		if (chain.send(tx)) Object.assign(opening, { state, end: tx.getId() });
 	};
@@ -236,26 +240,30 @@ function node({ disk, memory, chain, says, peer }) {
 	};
 	const alone = (opening, byThem) => {
 		const fee = Math.floor((968 * opening.feerate) / 1000);
-		end(opening, 'FORCE_CLOSED', [[locked('a'), 330], [locked('b'), 330], [locked('part' + opening.id), here(opening) - fee - 660], [locked('primary'), theirs(opening)]]);
-		opening.delay = byThem ? 0 : DELAY;
+		const { txid, sats, units } = turns.sideOf(opening);
+		end(opening, 'FORCE_CLOSED',
+			[[locked('a'), 330], [locked('b'), 330], [locked('part' + opening.id), sats - fee - 660], [locked('primary'), opening.sats - sats]], txid);
+		Object.assign(opening, { delay: byThem ? 0 : DELAY, back: { units } });
 	};
 	const claim = (opening) => {
 		if (!sweeps || opening.state !== 'FORCE_CLOSED' || chain.depth(opening.end) <= opening.delay) return;
 		const vout = chain.get(opening.end).tx.outs.findIndex(({ script }) => script.equals(locked('part' + opening.id)));
 		if (vout < 0) return;
-		const tx = transaction([{ txid: opening.end, vout }], [[ours('claim' + opening.id), chain.get(opening.end).tx.outs[vout].value - 130 * Math.max(10, Math.ceil(1.5 * rate))]]);
+		// Units come home to a place that the wallet lists nowhere.
+		const to = opening.back?.units ? locked('home' + opening.id) : ours('claim' + opening.id);
+		const tx = transaction([{ txid: opening.end, vout }], [[to, chain.get(opening.end).tx.outs[vout].value - 130 * Math.max(10, Math.ceil(1.5 * rate))]]);
 		chain.send(tx);
+		opening.home = tx.getId();
 		if (chain.depth(tx.getId()) > RESOLVED) opening.state = 'CLOSED';
 	};
 	const row = (opening) => {
-		const waiting = now.payments.filter(({ channel, status }) => channel === opening.id && status === 'PENDING').length;
-		const state = opening.state ?? (trouble ? 'ERRORED' : !opening.signed ? 'AWAITING_TX_SIGNATURES' : opening.closing ? 'SHUTTING_DOWN'
-			: !isOpen(opening) ? 'AWAITING_FUNDING_CONFIRMED' : primary ? 'NORMAL' : 'AWAITING_REESTABLISH');
+		const state = opening.state ?? (trouble || turns.held(opening) ? 'ERRORED' : !opening.signed ? 'AWAITING_TX_SIGNATURES' : opening.closing ? 'SHUTTING_DOWN'
+			: !isOpen(opening) ? 'AWAITING_FUNDING_CONFIRMED' : !primary ? 'AWAITING_REESTABLISH' : opening.units ? 'CHANNEL_READY' : 'NORMAL');
 		return { channelId: opening.id, peerPubkey: opening.peer, state, isOpener: true, capacitySats: opening.sats, localBalanceSats: here(opening),
-			remoteBalanceSats: theirs(opening), fundingTxid: opening.txid, fundingOutputIndex: 0, htlcCount: waiting, htlcUsable: state === 'NORMAL' };
+			remoteBalanceSats: theirs(opening), fundingTxid: opening.txid, fundingOutputIndex: 0,
+			htlcCount: inFlight(opening), htlcUsable: state === 'NORMAL', ...turns.row(opening) };
 	};
 	const find = ({ channelId }) => now.openings.find(({ id }) => id === channelId);
-	const live = () => now.openings.find((opening) => !opening.state);
 
 	// What went on by itself since the last request.
 	for (const payment of now.payments) if (payment.status === 'PENDING' && primary && pays !== 'PENDING') payment.status = pays === 'FAILED' ? 'FAILED' : 'COMPLETED';
@@ -264,7 +272,9 @@ function node({ disk, memory, chain, says, peer }) {
 		if (!opening.state && ends === 'force' && chain.depth(opening.txid) > 0) alone(opening, true);
 		if (!opening.state && ends === 'close' && isOpen(opening)) together(opening, true);
 		if (!opening.state && opening.closing && primary && closes !== 'hangs') together(opening);
+		turns.goOn(opening);
 		claim(opening);
+		turns.settle(opening);
 	}
 
 	// What an opening takes is frozen on the disk, and held in the memory of each daemon that finds it there.
@@ -285,8 +295,7 @@ function node({ disk, memory, chain, says, peer }) {
 		...own,
 		'GET /health': () => ({ status: 'ready', blockHeight: chain.height(), electrumConnected: sees }),
 		'GET /x/assets/info': () => ({ role: 'wallet', ready: true, reason: null, primary: { peer, connected: primary, converts: primary ? converts : null } }),
-		'GET /x/assets/assets': () => (primary && offers !== null ? Array(offers).fill({ assetId: 'a5'.repeat(32) }) : refuse('PEER_UNREACHABLE', 503)),
-		'GET /x/assets/state': () => ({ unit: live() ? 'bitcoin' : null, channel: live() ? { channelId: live().id, state: 'open' } : null, onChain: { assets: [], reason: null }, othersClosing: 0 }),
+		...turns.routes,
 		'POST /wallet/refresh': () => ({}),
 		'GET /balance': () => ({ onchain: sum(own['GET /utxos'](), ({ valueSats }) => valueSats), lightning: live() ? here(live()) : 0 }),
 		'GET /transactions': () => transactionsOn(chain),
@@ -347,7 +356,8 @@ function node({ disk, memory, chain, says, peer }) {
 			.map(({ sats, status, metadata, createdAt }) => ({ amountSats: sats, status, direction: 'OUTGOING', metadata, createdAt })),
 		'POST /channel/close'(body) {
 			const opening = find(body);
-			if (!opening || row(opening).state !== 'NORMAL' || row(opening).htlcCount || closes === 'refused') return refuse('CLOSE_FAILED');
+			// Neither an asset nor a switch that is under way lets both sides close it together.
+			if (!opening || row(opening).state !== 'NORMAL' || row(opening).htlcCount || closes === 'refused' || turns.busy()) return refuse('CLOSE_FAILED');
 			if (closes === 'hangs') opening.closing = true;
 			else together(opening);
 			save();

@@ -12,108 +12,12 @@ const { mock } = test;
 const assert = require('node:assert/strict');
 const { endOf } = require('./asset-close');
 const { PEER, TO, bench } = require('./fixtures/bench');
+const { emptied, often, onlyOnce, takeOut, wherever } = require('./fixtures/lives');
 const { box, until } = require('./fixtures/stand-in');
 const { chainOf, coinsOn, inMemory, locked, numbered, ours, transaction } = require('./fixtures/stand-in-node');
 
 const MINUTE = 60000;
 const DEPOSIT = 300000;
-
-/** Fails when anything was done twice. Called at each moment that somebody sees. */
-function onlyOnce(own) {
-	const { openings, payments } = own.disk();
-	const live = openings.filter(({ state }) => !state);
-	assert.ok(live.length <= 1, 'two channels');
-	assert.ok(openings.length <= 1 + own.asked, 'a channel that nobody asked for');
-	for (const { id } of openings) assert.ok(payments.filter(({ channel, status }) => channel === id && status !== 'FAILED').length <= 1, 'two reserves');
-	assert.ok(own.chain.paidTo(TO).length <= 1, 'two last transactions');
-}
-
-/** The owner, who wants the money out as soon as `when` is so, reads the page, and presses what it shows. */
-async function takeOut(own, when, { ms = MINUTE, blocks = 10, force = false, less = false } = {}) {
-	let wants = false;
-	let agreed = false;
-	let least = null;
-	for (let i = 1; i <= 500; i++) {
-		await own.step(ms);
-		const page = await own.page();
-		onlyOnce(own);
-		if (i % blocks === 0) own.chain.mine();
-		if (page.error) continue;
-		const { leaving, channel, sending } = page;
-		wants ||= when(page);
-		if (!wants) continue;
-		if (agreed && !leaving) assert.equal(own.chain.paidTo(TO).length, 1, 'what was agreed to is forgotten');
-		if (!leaving && (least !== null || sending?.status === 'confirmed')) return least ?? sending.amountSats;
-		if (!leaving && channel) await own.review();
-		else if (!leaving && sending?.status === 'review') await own.send(sending.requestId);
-		else if (!leaving && !sending) await own.sendBack();
-		else if (leaving?.status === 'review') agreed = !(await own.agree(leaving)).error;
-		else if (leaving) {
-			least = leaving.leastSats;
-			if (force && leaving.force) await own.force(leaving.requestId, leaving.force);
-			if (less && leaving.waits === 'LESS') await own.agree({ requestId: leaving.requestId, leastSats: leaving.now.leastSats });
-		}
-	}
-	throw await own.vain();
-}
-
-/** Nothing is left behind, and at least what was agreed to has arrived. */
-function emptied(own, least) {
-	onlyOnce(own);
-	const [arrived] = own.chain.paidTo(TO);
-	assert.ok(arrived >= least, `${arrived} arrived of at least ${least}`);
-	assert.deepEqual(coinsOn(own.chain), []);
-	assert.deepEqual(own.disk().openings.filter(({ state }) => !state), []);
-	assert.equal(own.record().leaving ?? null, null);
-	return arrived;
-}
-
-/** Everything at most this often, in one state of the wallet, its daemon and the chain. */
-const ALIKE = 4;
-
-/** The same life again for everything that can go wrong at each different moment of it. */
-async function wherever(t, says, live) {
-	const plain = bench(says);
-	plain.tracing = true;
-	await live(plain);
-	const seen = new Map();
-	let runs = 0;
-	for (const [i, event] of plain.events.entries()) {
-		const moment = event.what + event.state;
-		seen.set(moment, (seen.get(moment) ?? 0) + 1);
-		if (seen.get(moment) > ALIKE) continue;
-		for (const fault of plain.faultsOf(event)) {
-			const own = bench(says);
-			own.faults.set(i + 1, fault);
-			await live(own).catch((err) => {
-				err.message = `${fault} at ${i + 1}, ${event.what} ${JSON.stringify(event.given)}: ${err.message}`;
-				throw err;
-			});
-			runs++;
-		}
-	}
-	t.diagnostic(`${runs} runs`);
-}
-
-/** Many things go wrong in one life, the same ones for the same seed. */
-async function often(t, seeds, says, live) {
-	for (let seed = 1; seed <= seeds; seed++) {
-		const own = bench(says);
-		let state = seed;
-		const next = () => (state = (state * 48271) % 2147483647) / 2147483647;
-		own.faults = { get: (at) => {
-			const roll = next();
-			const pick = next();
-			const all = own.faultsOf(own.events[at - 1]);
-			return at < 1500 && roll < 0.03 ? all[Math.floor(pick * all.length)] : undefined;
-		} };
-		await live(own).catch((err) => {
-			err.message = `seed ${seed}: ${err.message}`;
-			throw err;
-		});
-	}
-	t.diagnostic(`${seeds} runs`);
-}
 
 const reserved = ({ channel }) => channel?.step === 'open' && channel.theirsSats > 0;
 
@@ -814,7 +718,7 @@ test('the way out', async (t) => {
 		const { leaving, channel } = await own.until((page) => page.leaving.force, { steps: 3 });
 		assert.ok(Date.now() - since >= 60 * MINUTE);
 		assert.equal(channel.step, 'closing');
-		assert.deepEqual(leaving.force, { aboutSats: HELD - 484 - 660 - 1300 - 380, leastSats: HELD - 484 - 660 - 2600 - 760 });
+		assert.deepEqual(leaving.force, { units: false, aboutSats: HELD - 484 - 660 - 1300 - 380, leastSats: HELD - 484 - 660 - 2600 - 760 });
 		assert.deepEqual(await own.force(requestId, { leastSats: leaving.force.aboutSats + 1 }), { error: 'FEE_CHANGED' });
 		assert.equal(own.calls(FORCE).length, 0);
 		const after = (await own.force(requestId, leaving.force)).leaving;
@@ -958,10 +862,11 @@ test('what the chain says of an end', async (t) => {
 		};
 		const row = { state, fundingTxid: funding.getId(), fundingOutputIndex: 1, localBalanceSats };
 		const ask = async (questions) => questions.map(([method, ...params]) => chain.answer(method, params));
-		return { chain, funding, spend, end: (...own) => endOf(ask, row, new Set(own.map((tx) => tx.getId()))) };
+		return { chain, funding, spend, row, end: (...own) => endOf(ask, row, new Set(own.map((tx) => tx.getId())), row.settled) };
 	};
-	const none = { depth: 0, owedSats: 50000, txids: [], alone: null };
-	const together = { alone: false, owedSats: 0 };
+	const plain = { units: false, turned: false, unsure: false };
+	const none = { ...plain, depth: 0, owedSats: 50000, txids: [], alone: null };
+	const together = { ...plain, alone: false, owedSats: 0 };
 
 	await t.test('closed together, it is home when the wallet has the transaction that spends it', async () => {
 		const { chain, funding, spend, end } = channel(50000, 'CLOSED');
@@ -989,7 +894,7 @@ test('what the chain says of an end', async (t) => {
 		const commitment = numbered(send(funding, 1, [locked('a'), 330], [locked('b'), 330], [locked('late'), 20000], [locked('ours'), 28840], [locked('primary'), 50000]));
 		const first = send(commitment, 2, [ours('first'), 19000]);
 		const second = send(commitment, 3, [ours('second'), 28000]);
-		const alone = (depth, owedSats, ...txs) => ({ alone: true, depth, owedSats, txids: txs.map((tx) => tx.getId()) });
+		const alone = (depth, owedSats, ...txs) => ({ ...plain, alone: true, depth, owedSats, txids: txs.map((tx) => tx.getId()) });
 		chain.send(commitment);
 		chain.mine(2);
 		assert.deepEqual(await end(), alone(0, 48840, commitment));
@@ -1003,6 +908,53 @@ test('what the chain says of an end', async (t) => {
 		assert.equal((await end(first, second)).depth, 4);
 		assert.equal((await end(second)).depth, 0);
 	});
+
+	/** One side's own ending of a channel in this transaction: two small outputs, ours and the other one's. */
+	const ending = (from, vout = 0) => numbered(transaction([{ txid: from.getId(), vout }], [[locked('a'), 330], [locked('b'), 330], [locked('ours'), 40000], [locked('primary'), 58000]]));
+
+	await t.test('units are home when the asset module waits for nothing more, or after a week without its word', async () => {
+		const { chain, funding, row, end } = channel(7800, 'FORCE_CLOSED');
+		Object.assign(row, { auxiliary: true, settled: false });
+		const units = (depth, more) => ({ units: true, turned: false, unsure: false, alone: true, depth, owedSats: null, ...more });
+		assert.deepEqual(await end(), { ...units(0), alone: null, txids: [] });
+		const over = ending(funding, 1);
+		chain.send(over);
+		chain.mine(1007);
+		assert.deepEqual(await end(), units(0, { txids: [over.getId()] }));
+		row.settled = true;
+		assert.deepEqual(await end(), units(1007, { txids: [over.getId()], owedSats: 0 }));
+		row.settled = false;
+		chain.mine();
+		assert.deepEqual(await end(), units(1008, { txids: [over.getId()], owedSats: 0, unsure: true }));
+	});
+
+	for (const [direction, turned, units] of [['to-asset', true, true], ['to-asset', false, false], ['to-plain', true, false], ['to-plain', false, true]]) {
+		await t.test(`in the middle of a switch ${direction} the chain decides what comes back: ${turned ? 'what it brought' : 'what was there'}`, async () => {
+			const { chain, funding, row, end } = channel(42000, 'FORCE_CLOSED');
+			const turn = transaction([{ txid: funding.getId(), vout: 1 }], [[locked('turned'), 100000], [locked('change'), 5000]]);
+			Object.assign(row, { auxiliary: direction === 'to-plain', settled: false, conversion: { state: 'funded', direction, candidateTxid: turn.getId() } });
+			assert.deepEqual([(await end()).units, (await end()).depth], [null, 0], 'nothing is decided');
+			if (turned) {
+				chain.send(turn);
+				assert.deepEqual([(await end()).alone, (await end()).owedSats], [null, null], 'the switch itself is no end, and brings what the engine does not say');
+			}
+			const over = turned ? ending(turn) : ending(funding, 1);
+			chain.send(over);
+			chain.mine(2);
+			const came = transaction([{ txid: over.getId(), vout: 2 }], [[units ? locked('home') : ours('home'), 39000]]);
+			assert.deepEqual([(await end()).units, (await end()).depth], [units, 0], 'our part is not here yet');
+			chain.send(came);
+			chain.mine(3);
+			const { depth, alone, owedSats } = await end(...(units ? [] : [came]));
+			assert.deepEqual([depth, alone, owedSats], units ? [0, true, null] : [3, true, 0]);
+			row.settled = true;
+			assert.equal((await end(...(units ? [] : [came]))).depth, units ? 5 : 3);
+			row.settled = false;
+			chain.mine(1003);
+			const late = await end();
+			assert.deepEqual([late.depth >= 1008, late.unsure], [true, true], 'nobody waits for ever');
+		});
+	}
 
 	await t.test('a server that is wrong or says nothing is not believed', async () => {
 		const { funding } = channel(50000, 'CLOSED');
