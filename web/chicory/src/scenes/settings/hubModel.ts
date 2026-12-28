@@ -33,6 +33,7 @@ export type HubRow =
   | 'channelRecovery'
   | 'backups'
   | 'phones'
+  | 'assets'
   | 'switchWallet'
   | 'receipts'
   | 'primary'
@@ -80,6 +81,8 @@ export interface HubEntry {
 export interface HubShape {
   /** Management controls for the selected Umbrel wallet. */
   hosted?: boolean;
+  /** This Umbrel has an asset wallet on this network, or can make one. */
+  assets?: boolean;
   multipleWallets?: boolean;
   /** The host exposes peer-storage and guardian channel recovery controls. */
   channelRecovery?: boolean;
@@ -117,6 +120,7 @@ export function rowsOf(group: HubGroup, shape: HubShape): HubRow[] {
         ...(shape.hosted ? (['backups'] as const) : []),
         'primary', 'network',
         ...(shape.hosted ? (['phones'] as const) : []),
+        ...(shape.assets ? (['assets'] as const) : []),
       ];
     case 'phone':
       return shape.hosted ? ['receipts', 'autopay'] : ['autopay'];

@@ -165,6 +165,29 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid #8fa5e4; outlin
 .hosted-backups input[type="file"] { font-size: .8125rem; font-weight: 400; }
 .hosted-backups input::file-selector-button { margin-inline-end: 8px; padding: 4px 8px; border: 0; border-radius: 10px; color: #f3ecdf; background: #2f2621; font: inherit; cursor: pointer; }
 .hosted-backups form > button { margin-top: 8px; }
+.asset-wallet [data-wrong="true"], .host-wallet-dialog .asset-wallet-warning { color: #f2c46b; }
+.asset-wallet-warning { padding: 12px 16px; border-radius: 16px; background: #2c2417; }
+.asset-wallet [role="alert"] { color: #ff8373; }
+.asset-wallet [role="status"]:empty { margin: 0; }
+.host-wallet-dialog .asset-wallet-busy { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.asset-wallet-busy + .host-dialog-primary { margin-top: 12px; }
+.asset-wallet button[aria-disabled="true"] { opacity: .45; cursor: default; }
+.asset-wallet code { color: #f3ecdf; font-size: .8125rem; user-select: all; }
+.asset-wallet ul { margin: 12px 0 16px; padding: 0; list-style: none; }
+.asset-wallet li { margin-top: 4px; }
+.asset-wallet dl { margin: 12px 0 16px; }
+.asset-wallet dl > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 16px; }
+.asset-wallet dt { color: #b9ad9e; }
+.asset-wallet dd { margin: 0; font-variant-numeric: tabular-nums; }
+.asset-wallet label { align-items: stretch; flex-direction: column; color: #b9ad9e; font-size: .8125rem; font-weight: 600; }
+.asset-wallet input, .asset-wallet textarea {
+  box-sizing: border-box; width: 100%; min-height: 48px; padding: 12px; border: 1px solid #4a3e36; resize: vertical;
+  border-radius: 14px; color: #f3ecdf; background: #110e0c; font: inherit; font-size: 1rem; font-weight: 400;
+}
+.asset-wallet-address { text-align: center; }
+.asset-wallet-phrase { display: grid; gap: 12px; margin-top: 12px; }
+.asset-wallet-removal { margin-top: 16px; }
+
 @media (hover: hover) {
   .host-wallet-dialog .host-dialog-close:hover:enabled, .host-receipt-notice button:hover { background: #2f2621; }
   .host-wallet-dialog .host-dialog-primary:hover:enabled { background: #a9baee; }

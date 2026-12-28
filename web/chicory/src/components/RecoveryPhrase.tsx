@@ -42,18 +42,21 @@ export type PhraseLanding = 'reveal' | 'heading' | null;
  * With `onSaved` it is the backup still to be done (REDESIGN.md 6): once the
  * words are shown, a 900ms hold confirms they are written down. `landing` is
  * where a screen reader lands, which the holder keeps so it can land one on
- * its own heading, and `onLanding` moves it.
+ * its own heading, and `onLanding` moves it. `limits` is what these words do
+ * not bring back, for a wallet where that is not the state of its channels.
  */
 export function RecoveryPhraseBody({
   initialPhrase,
   loadPhrase,
   onSaved,
+  limits = words.channels,
   landing,
   onLanding,
 }: {
   initialPhrase?: string;
   loadPhrase?: () => Promise<string>;
   onSaved?: () => void;
+  limits?: string;
   landing: PhraseLanding;
   onLanding: (to: PhraseLanding) => void;
 }) {
@@ -142,7 +145,7 @@ export function RecoveryPhraseBody({
           >
             <RecoveryWords words={shown} />
             <Note tone="warning" glyph="bolt">
-              {words.channels}
+              {limits}
             </Note>
             {onSaved ? (
               <HoldConfirm

@@ -4,31 +4,13 @@ import React from 'react';
 import { act, create } from 'react-test-renderer';
 import type { ReactTestRenderer } from 'react-test-renderer';
 import { faceOf, problemText, rowShown, words } from './assetWallet.ts';
-import type { ActName, AssetWalletState, Coins, Face, Seen, Sending } from './assetWallet.ts';
+import type { ActName, AssetWalletState, Coins, Face, Seen } from './assetWallet.ts';
+import { coins, depositAddress, electrum, failing, Host, node, offer, PHRASE, PRIMARY, sending, TO, wallet } from './assetWallet.fixture.ts';
 import { useAssetWallet, useAssetWalletRow } from './useAssetWallet.ts';
 
-const PATH = '/api/asset-wallets';
-const KEY = '02' + '11'.repeat(32);
-const PRIMARY = KEY + '@192.0.2.1:9735';
-const TO = 'bcrt1qsomewhere';
-const PHRASE = 'legal winner thank year wave sausage worth useful legal winner thank yellow';
-const electrum = { host: '127.0.0.1', port: 50001, tls: false };
-const node = { peer: KEY, connected: true, converts: true };
-const offer = { assetId: 'a5'.repeat(32), shortId: 'a5a5a5\u{2026}a5a5a5', name: 'Regtest dollars', ticker: 'TUSD' };
-
-const wallet = (over: Partial<AssetWalletState> = {}): AssetWalletState => ({
-  id: 'w1', name: 'Asset wallet', network: 'regtest', electrum, primary: PRIMARY, phrasePending: false,
-  running: true, ready: true, reason: null, module: { primary: node }, ...over,
-});
-const failing = (code: string, over: Partial<AssetWalletState> = {}) =>
-  wallet({ ready: false, running: false, module: null, reason: { code, message: 'The server says ' + code, retrying: true }, ...over });
-const coins = (over: Partial<Coins> = {}): Coins =>
-  ({ confirmedSats: 150000, arrivingSats: 0, minSats: 100000, maxSats: 1025000, sending: null, ...over });
-const sending = (status: Sending['status'], requestId = 'r1'): Sending =>
-  ({ requestId, address: TO, amountSats: 149780, feeSats: 220, txid: 'ab'.repeat(32), status });
 const seen = (one: AssetWalletState | null, over: Partial<Seen> = {}): Seen => ({
   network: 'regtest', online: true, overview: { networks: ['regtest'], making: [], wallets: one ? [one] : [] },
-  coins: coins(), address: 'bcrt1qdeposit', offers: [offer], offersAt: 0, other: { name: 'Spending', electrum, primary: PRIMARY }, ...over,
+  coins: coins(), coinsKnown: true, address: 'bcrt1qdeposit', addressFor: 150000, offers: [offer], offersAt: 0, other: { name: 'Spending', electrum, primary: PRIMARY }, ...over,
 });
 
 /** The parts of the page that a face draws. */
@@ -89,22 +71,23 @@ test('the address needs written words, a primary, a wallet that runs and one tha
     const face = faceOf(seen(state, over));
     assert.doesNotMatch(JSON.stringify(face), /bcrt1qdeposit/);
   }
-  const { deposit } = faceOf(seen(wallet())) as Extract<Face, { kind: 'wallet' }>;
-  assert.equal(deposit?.says, 'Send at least 100,000 sats to this address. More than 1,025,000 sats is of no use here.');
 });
 
 test('what has arrived, and what it is good for', () => {
   const deposit = (over: Partial<Coins> | null) => {
     const face = faceOf(seen(wallet(), { coins: over && coins(over) }));
     assert.ok(face.kind === 'wallet' && face.deposit);
-    const { confirmed, arriving, note } = face.deposit;
-    return [confirmed, arriving, note];
+    const { says, confirmed, arriving, note } = face.deposit;
+    return [says, confirmed, arriving, note];
   };
-  assert.deepEqual(deposit({ confirmedSats: 0 }), ['0 sats', null, null]);
-  assert.deepEqual(deposit({ confirmedSats: 0, arrivingSats: 40000 }), ['0 sats', '40,000 sats', words.deposit.small]);
-  assert.deepEqual(deposit({ confirmedSats: 60000, arrivingSats: 40000 }), ['60,000 sats', '40,000 sats', null]);
-  assert.deepEqual(deposit({ confirmedSats: 99999 }), ['99,999 sats', null, words.deposit.small]);
-  assert.deepEqual(deposit(null), [null, null, words.deposit.unknown]);
+  const first = 'Send at least 100,000 sats to this address. More than 1,025,000 sats is of no use here.';
+  const more = 'More than 1,025,000 sats in all is of no use here.';
+  const small = 'This is less than the smallest deposit, 100,000 sats. Add to it, or send it back.';
+  assert.deepEqual(deposit({ confirmedSats: 0 }), [first, '0 sats', null, null]);
+  assert.deepEqual(deposit({ confirmedSats: 0, arrivingSats: 40000 }), [more, '0 sats', '40,000 sats', small]);
+  assert.deepEqual(deposit({ confirmedSats: 60000, arrivingSats: 40000 }), [more, '60,000 sats', '40,000 sats', null]);
+  assert.deepEqual(deposit({ confirmedSats: 99999 }), [more, '99,999 sats', null, small]);
+  assert.deepEqual(deposit(null), [null, null, null, words.deposit.unknown]);
 });
 
 test('the primary is what the wallet says of it, and never what it is called', () => {
@@ -163,73 +146,6 @@ test('every refusal of the server has a sentence, and none of them is written fo
   for (const text of texts)
     assert.doesNotMatch(text, /\u{2014}|\b(final|generation|extension|signer|RFQ|daemon|module|undefined|null|Electrum)\b/iu, text);
 });
-
-/** Chicory on an Umbrel, as far as this page asks it. It can lose a request or an answer. */
-class Host {
-  overview = { networks: ['regtest'], making: [] as string[], wallets: [] as AssetWalletState[] };
-  coins: Coins | string = coins({ confirmedSats: 0 });
-  /** What happens to the next request of this kind: `METHOD last/part/of/its/path`. */
-  next = new Map<string, 'lost request' | 'lost answer' | 'page' | Promise<void> | { code: string }>();
-  asked: string[] = [];
-  bodies: unknown[] = [];
-  addresses = 0;
-  away = false;
-
-  of(route: string) { return this.asked.filter(line => line === route); }
-
-  fetch = async (path: string, init: RequestInit = {}) => {
-    const method = init.method ?? 'GET';
-    const own = path.startsWith(PATH);
-    const [, id, act = ''] = own ? /^\/([^/]+)(?:\/(.+))?$/.exec(path.slice(PATH.length)) ?? [] : [];
-    const route = `${method} ${own ? act || (id ? 'state' : 'list') : path}`;
-    this.asked.push(route);
-    this.bodies.push({ route, body: init.body && JSON.parse(String(init.body)) });
-    const headers = new Headers(init.headers);
-    if (own) assert.equal(headers.get('x-chicory-asset-wallet'), '1', route);
-    if (method === 'DELETE') assert.equal(headers.get('x-chicory-remove-wallet'), '1');
-    assert.equal(init.redirect, 'error');
-    const lose = this.next.get(route);
-    if (lose !== undefined) this.next.delete(route);
-    if (lose instanceof Promise) await lose;
-    if (this.away || lose === 'lost request') throw new TypeError('Failed to fetch');
-    if (lose === 'page') return new Response('<html>Bad gateway</html>', { status: 502 });
-    if (lose instanceof Object && 'code' in lose)
-      return Response.json({ ok: false, error: { code: lose.code, message: 'The server says no' } }, { status: 409 });
-    const result = this.answer(route, id, init.body ? JSON.parse(String(init.body)) : {});
-    if (lose === 'lost answer') throw new TypeError('Failed to fetch');
-    return typeof result === 'string' ? Response.json({ ok: false, error: { code: result, message: 'x' } }, { status: 503 })
-      : Response.json({ ok: true, result });
-  };
-
-  answer(route: string, id: string | undefined, body: Record<string, string>): unknown {
-    const [one] = this.overview.wallets;
-    const change = (over: Partial<AssetWalletState>) => {
-      this.overview = { ...this.overview, wallets: [{ ...one, ...over }] };
-      return this.overview.wallets[0];
-    };
-    if (route === 'GET list') return this.overview;
-    if (route === 'POST list') {
-      this.overview = { ...this.overview, wallets: [wallet({ phrasePending: true, primary: null, module: { primary: null } })] };
-      return { wallet: this.overview.wallets[0], made: true };
-    }
-    if (route === 'GET /api/wallets/other') return { id: 'other', name: 'Spending', electrum, lfbw: { primaryUri: PRIMARY } };
-    if (route.startsWith('DELETE ')) { this.overview = { ...this.overview, wallets: [] }; return null; }
-    if (route.endsWith('/x/assets/assets')) return [offer];
-    assert.equal(id, one?.id, route + ' for a wallet that is not there');
-    if (route === 'POST recovery-phrase') return { mnemonic: PHRASE };
-    if (route === 'POST phrase-saved') return change({ phrasePending: false });
-    if (route === 'PATCH state') return change({ primary: body.primary, module: { primary: node } });
-    if (route === 'POST deposit-address') return { address: 'bcrt1qdeposit' + this.addresses++ };
-    if (typeof this.coins === 'string') return this.coins;
-    if (route === 'POST sending') this.coins = { ...this.coins, sending: sending('review', 'r' + this.asked.length) };
-    if (route === 'POST sending/confirm') {
-      assert.equal(body.requestId, this.coins.sending?.requestId);
-      this.coins = { ...this.coins, confirmedSats: 0, sending: { ...this.coins.sending!, status: 'sent' } };
-    }
-    if (route === 'POST sending/cancel') this.coins = { ...this.coins, sending: null };
-    return this.coins;
-  }
-}
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const realFetch = globalThis.fetch;
@@ -366,6 +282,30 @@ test('an answer that was asked for before the last act counts no more', async ()
   assert.equal(one.last(), 'sent');
 });
 
+test('coins that are read too slowly stay as they were, and say nothing of a press', async () => {
+  ready();
+  host.coins = coins({ sending: sending('review') });
+  const one = await open();
+  await until(() => one.last() === 'review', 'the review');
+  let reads = 0;
+  const through = host.fetch;
+  globalThis.fetch = (async (path: string, init: RequestInit) => {
+    if (!path.endsWith('/coins')) return through(path, init);
+    reads++;
+    throw new DOMException('The operation timed out', 'TimeoutError');
+  }) as typeof fetch;
+  await until(() => reads > 1, 'reads that nobody answers');
+  assert.deepEqual([one.last(), !!one.address()], ['review', true]);
+  host.next.set('POST sending/confirm', 'lost answer');
+  await one.press('send', 'r1');
+  reads = 0;
+  await until(() => reads > 2, 'more of them');
+  assert.deepEqual([one.page.pending?.name, one.page.pending?.lost, one.page.problem], ['send', true, null]);
+  globalThis.fetch = through as typeof fetch;
+  await one.settled();
+  assert.deepEqual([one.last(), one.page.problem], ['sent', null]);
+});
+
 test('a refusal says why, and what is there stays there', async () => {
   ready();
   const one = await open();
@@ -376,6 +316,8 @@ test('a refusal says why, and what is there stays there', async () => {
   assert.deepEqual([one.page.problem?.act, one.page.problem?.code], ['review', 'BAD_ADDRESS']);
   await wait(20);
   assert.equal(one.page.problem?.code, 'BAD_ADDRESS', 'it stays until something else is pressed');
+  await act(async () => one.page.forget());
+  assert.equal(one.page.problem, null, 'or the owner turns to something else');
   host.next.set('DELETE /api/wallets/w1', { code: 'WALLET_HAS_COINS' });
   await one.press('remove', 'Asset wallet');
   await one.settled();
@@ -393,18 +335,18 @@ test('the address is asked for once, again after coins came, and belongs to the 
   await until(() => one.page.face.kind === 'wallet', 'the wallet');
   await wait(20);
   assert.equal(host.of('POST deposit-address').length, 0, 'the words come first');
-  await one.press('saved');
-  await until(() => one.address() === 'bcrt1qdeposit0', 'the address');
+  await one.press('saved', 'w1');
+  await until(() => one.address() === depositAddress(0), 'the address');
   await wait(30);
   assert.equal(host.of('POST deposit-address').length, 1);
   host.coins = coins({ confirmedSats: 0, arrivingSats: 100000 });
-  await until(() => one.address() === 'bcrt1qdeposit1', 'the next address');
+  await until(() => one.address() === depositAddress(1), 'the next address');
   host.overview.wallets = [wallet({ id: 'w2', phrasePending: true })];
   await until(() => one.parts()[0] === 'phrase first', 'the other wallet');
   assert.equal(one.address(), undefined);
   host.overview.wallets = [wallet({ id: 'w2' })];
   await until(() => one.address(), 'the address of the other wallet');
-  assert.equal(one.address(), 'bcrt1qdeposit2');
+  assert.equal(one.address(), depositAddress(2));
 });
 
 test('while Chicory is away the last state stays, is said to be old, and settles nothing', async () => {
@@ -427,14 +369,14 @@ test('the words come for one request of their owner, and stay nowhere on the way
   host.overview.wallets = [wallet({ phrasePending: true })];
   const one = await open();
   await until(() => one.page.face.kind === 'wallet', 'the wallet');
-  assert.equal(await one.page.phrase(), PHRASE);
+  assert.equal(await one.page.phrase('w1'), PHRASE);
   await wait(20);
   assert.equal(host.of('POST recovery-phrase').length, 1);
   assert.doesNotMatch(JSON.stringify(one.page), /sausage/);
   host.next.set('POST recovery-phrase', { code: 'NO_SEED' });
-  await assert.rejects(one.page.phrase(), { message: words.problems.NO_SEED });
+  await assert.rejects(one.page.phrase('w1'), { message: words.problems.NO_SEED });
   host.next.set('POST recovery-phrase', 'lost answer');
-  await assert.rejects(one.page.phrase(), { message: words.problems.PHRASE });
+  await assert.rejects(one.page.phrase('w1'), { message: words.problems.PHRASE });
 });
 
 test('the row asks once, tries again when nobody answers, and does not ask where it cannot be', async () => {
