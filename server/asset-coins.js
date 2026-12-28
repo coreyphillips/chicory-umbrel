@@ -12,7 +12,7 @@ const crypto = require('node:crypto');
 const { httpError } = require('./asset-maker');
 
 // The least that a channel is worth its fees for, the most that one can hold with the coin that stays beside it,
-// and that coin, which pays for ending the channel alone.
+// and that coin, which is for later fees.
 const DEPOSIT = { minSats: 100000, maxSats: 1025000, keptSats: 25000 };
 // A fee is not judged by an estimate that is older than this.
 const REVIEW_MS = 600000;
@@ -26,6 +26,20 @@ const SYNC_MS = 120000;
 const STATUS = { prepared: 'review', submitted: 'waiting', confirmed: 'confirmed' };
 
 const pointOf = ({ txid, vout }) => `${txid}:${vout}`;
+
+/**
+ * The coins that can be sent. Beside a channel the smallest that make up what
+ * stays for later fees are not among them. What the engine holds for something
+ * of its own stays anyway, and counts for that.
+ */
+function free(coins, beside) {
+	let mayGoSats = beside ? sum(coins) - DEPOSIT.keptSats : Infinity;
+	return [...coins].sort((a, b) => b.valueSats - a.valueSats).filter(({ frozen, valueSats }) => {
+		const goes = !frozen && valueSats <= mayGoSats;
+		if (goes) mayGoSats -= valueSats;
+		return goes;
+	});
+}
 
 class AssetCoins {
 	constructor(assets) {
@@ -50,12 +64,12 @@ class AssetCoins {
 	review(id, address) {
 		return this._act(id, async (rec, rt) => {
 			if (rec.leaving?.agreed) throw httpError(409, 'ALREADY_LEAVING', 'The money is already being taken out.');
-			const kept = await this._keeps(rec);
+			const beside = await this._beside(rec);
 			await this._refuseBadAddress(rec, address);
 			await this._cancel(rec);
 			const satsPerVbyte = await this.feerate(rec, rt, true);
 			if (!satsPerVbyte) throw httpError(502, 'NO_FEE', 'The fee cannot be estimated now.');
-			const signed = await this._sign(rec, rt, { address, leastSats: 1, satsPerVbyte, kept });
+			const signed = await this._sign(rec, rt, { address, leastSats: 1, satsPerVbyte, beside });
 			if (!signed.ok) await this._refused(rec);
 			return this._left(rec, rt);
 		});
@@ -108,19 +122,19 @@ class AssetCoins {
 	}
 
 	/**
-	 * Makes the one transaction of all confirmed coins but those of `kept`, of
-	 * which at least `leastSats` arrive. It is not sent yet. The one that ends
-	 * `leaving` is noted there too.
+	 * Makes the one transaction of all confirmed coins but those that stay
+	 * `beside` a channel. At least `leastSats` arrive of it. It is not sent yet.
+	 * The one that ends `leaving` is noted there too.
 	 */
-	async _sign(rec, rt, { address, leastSats, satsPerVbyte, kept, leaving }) {
+	async _sign(rec, rt, { address, leastSats, satsPerVbyte, beside = false, leaving }) {
 		await this._look(rec, rt);
-		const coins = (await this._ask(rec, 'GET', '/utxos')).filter(({ txid, height, frozen }) => height > 0 && !frozen && txid !== kept);
+		const coins = free((await this._ask(rec, 'GET', '/utxos')).filter(({ height }) => height > 0), beside);
 		if (!coins.length) throw httpError(409, 'NO_COINS', 'This wallet has no confirmed coins to send.');
 		const requestId = crypto.randomUUID();
 		this.assets._save(rec, { sending: requestId, sends: coins.map(pointOf), ...(leaving && { leaving: { ...leaving, sending: requestId } }) });
 		const debitSats = sum(coins);
 		return this._call(rec, 'POST', '/onchain/sweep/prepare', {
-			requestId, address, debitSats, maxFeeSats: debitSats - leastSats, satsPerVbyte,
+			requestId, address, debitSats, maxFeeSats: debitSats - Math.max(leastSats, 1), satsPerVbyte,
 			inputOutpoints: coins.map(({ txid, vout }) => ({ txid, vout }))
 		});
 	}
@@ -183,14 +197,14 @@ class AssetCoins {
 			throw httpError(400, 'BAD_ADDRESS', `This is not a bitcoin address on ${rec.network}.`);
 	}
 
-	/** The transaction whose coin stays for the channel. While one closes all of them do: they pay for bringing home what was in it. */
-	async _keeps(rec) {
-		const { kept, unsure } = await this.assets.channel.keeps(rec);
+	/** Whether a channel stands beside the coins. While one closes none can be sent: they pay for bringing home what was in it. */
+	async _beside(rec) {
+		const { stands, beside, unsure } = await this.assets.channel.keeps(rec);
 		const { channel, othersClosing, onChain } = await this._ask(rec, 'GET', '/x/assets/state');
 		if (!Array.isArray(onChain?.assets)) throw httpError(409, 'CHANNELS_UNKNOWN', 'This wallet cannot be emptied: what it holds cannot be read.');
-		if (!unsure && ((channel && !kept) || othersClosing > 0))
+		if (!unsure && ((channel && !stands) || othersClosing > 0))
 			throw httpError(409, 'WALLET_HAS_CHANNELS', 'This wallet cannot be emptied while something of a channel is on its way back.');
-		return kept;
+		return beside;
 	}
 
 	async _look(rec, { asset, proc }) {
@@ -214,11 +228,7 @@ class AssetCoins {
 		const { asset } = rt;
 		const { electrumConnected, blockHeight: tip } = await this._ask(rec, 'GET', '/health');
 		if (!electrumConnected) asset.looked = undefined;
-		// A primary has to come back too, after whatever was away.
-		if (asset.looked !== rt.proc) {
-			asset.stuckSince = null;
-			if (asset.noOffer) asset.noOffer.last = null;
-		}
+		if (asset.looked !== rt.proc) this.assets.channel._stuck(rt, null);
 		if (!electrumConnected) throw httpError(503, 'SERVER_AWAY', 'The Bitcoin server of this wallet does not answer now.');
 		if (asset.looked !== rt.proc) {
 			asset.looking ??= this._look(rec, rt).catch(() => {}).finally(() => { asset.looking = null; });
@@ -239,7 +249,7 @@ class AssetCoins {
 		return {
 			confirmedSats: sum(confirmed),
 			arrivingSats: sum(held.coins) - sum(confirmed),
-			freeSats: sum(confirmed.filter(({ txid }) => txid !== now.kept)),
+			freeSats: sum(free(confirmed, now.beside)),
 			...DEPOSIT,
 			sending: shown(held.sweep),
 			...told
@@ -257,4 +267,4 @@ function shown(sweep) {
 	return { requestId, address, amountSats, feeSats, txid, status: status === 'waiting' && broadcastAccepted ? 'sent' : status };
 }
 
-module.exports = { AssetCoins, DEPOSIT, REVIEW_MS, sum };
+module.exports = { AssetCoins, DEPOSIT, REVIEW_MS, pointOf, sum };

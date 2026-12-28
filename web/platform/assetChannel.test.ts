@@ -62,10 +62,10 @@ test('a channel is what the wallet and the chain say of it', () => {
       ['The payment of 2,797 sats to the primary node did not work after five tries. The wallet tries again when you ask for it.', text.part], 'Try again', true],
     [channel('waiting'), text.steps.waiting, both, []],
     [channel('closing'), text.steps.closing, both, []],
-    [channel('trouble'), text.steps.trouble, both, [], null, true],
+    [channel('trouble'), text.steps.trouble, [['Size', '274,650 sats']], [], null, true],
     [channel('asset'), text.steps.asset, both, []],
     [channel('closed', { owedSats: 271493 }), text.steps.closed, [['Coming back', '271,493 sats']], [text.slow]],
-    [channel('forced', { owedSats: 270709 }), text.steps.forced, [['Coming back', '270,709 sats']], []],
+    [channel('forced', { owedSats: 270709 }), text.steps.forced, [['Coming back', '270,709 sats']], [text.slow]],
     [channel('closed', { owedSats: null }), text.unknown, [], []],
     [channel('forced', { owedSats: null }), text.unknown, [], []],
   ] as [Channel, string, ChannelFace['figures'], string[], string?, boolean?][])
@@ -109,13 +109,28 @@ test('the review names each step with its fee, and its sum holds', () => {
   assert.equal(300000 - 350 - 360 - 380, 298910);
 });
 
+test('where the fees can take all of it, the page says so before any press', () => {
+  const dear = ' If the fees rise, they could take all of it. It is better to wait until they are lower.';
+  const none = { aboutSats: 32253, leastSats: 0 };
+  const first = leavingFace(beside({ leaving: { ...review(), ...none } as Leaving }))!;
+  assert.deepEqual([first.says, first.wrong], ['About 32,253 sats would arrive at this address now.' + dear, true]);
+  assert.deepEqual(first.agree!.value, { requestId: 'l1', leastSats: 0 });
+  const less = leavingFace(coins({ leaving: agreed('LESS', { why: 'FEE', now: none }) }))!;
+  assert.equal(less.says, 'The fees are higher than they were. About 32,253 sats would arrive, and you agreed to 295,373 sats or more. ' +
+    'Nothing is sent before you agree again.' + dear);
+  assert.deepEqual(less.agree, { label: 'Go on with what the fees leave', value: { requestId: 'l1', leastSats: 0 } });
+  const { force, figures } = leavingFace(beside({ channel: channel('waiting'), leaving: agreed('PRIMARY', { leastSats: 0, force: none }) }))!;
+  assert.equal(force!.notes[1], 'That costs more and cannot be undone. About 32,253 sats would arrive now.' + dear);
+  assert.deepEqual(figures, [], 'nobody agreed to a figure');
+});
+
 test('once it is agreed to, the page says what the wallet waits for and what stays true for one who stops', () => {
   const { channel: goes, closing, coins: stay, nothing } = out.stops;
   for (const [waits, step, stops, slow = false] of [
     ['OPENING', 'opening', goes], ['BLOCKS', 'confirming', goes], ['PAYMENT', 'open', goes], ['PRIMARY', 'waiting', goes], ['NO_FEE', 'open', goes],
     ['ASSET', 'asset', nothing], ['TROUBLE', 'trouble', nothing],
     ['CLOSING', 'open', closing], ['CLOSING', 'closing', closing], ['NO_FEE', 'closing', closing],
-    ['CLOSED', 'closed', stay, true], ['FORCED', 'forced', stay], ['UNKNOWN', 'closed', stay],
+    ['CLOSED', 'closed', stay, true], ['FORCED', 'forced', stay, true], ['UNKNOWN', 'closed', stay],
     ['HELD', null, stay], ['SENDING', null, stay], ['NO_FEE', null, stay], ['EARLIER', null, stay, true], ['NOT_WORTH', null, stay],
   ] as [Extract<Leaving, { status: 'agreed' }>['waits'], Channel['step'] | null, string, boolean?][]) {
     assert.deepEqual(leavingFace(beside({ channel: step && channel(step), leaving: agreed(waits, waits === 'BLOCKS' ? { blocks: 1 } : {}) })), {
@@ -126,6 +141,8 @@ test('once it is agreed to, the page says what the wallet waits for and what sta
     }, `${waits}, ${step}`);
   }
   assert.ok(leavingFace(beside({ channel: channel('confirming'), leaving: agreed('BLOCKS', { blocks: 0 }) }))!.notes.includes(text.slow));
+  const { says, wrong, notes, stop } = leavingFace(coins({ leaving: agreed('REFUSED') }))!;
+  assert.deepEqual([says, wrong, notes, stop!.says], [out.waits.REFUSED, true, [], stay], 'nothing goes on by itself');
 });
 
 test('what has left cannot be stopped any more', () => {
@@ -158,7 +175,7 @@ test('to end the channel alone is offered only when the server offers it, with w
   const face = at({ force: { aboutSats: 294029, leastSats: 292349 } });
   assert.deepEqual(face.force, {
     value: { requestId: 'l1', leastSats: 292349 },
-    notes: [out.alone.why, 'That costs more and cannot be undone. About 294,029 sats would arrive, and at least 292,349 sats.', out.alone.late],
+    notes: [out.alone.why, 'That costs more and cannot be undone. About 294,029 sats would arrive, and at least 292,349 sats.', out.alone.late, text.slow],
   });
   assert.deepEqual([face.says, face.stop!.says, face.wrong], [out.waits.PRIMARY, out.stops.channel, true]);
   assert.match(out.alone.late, /away for about a day/);

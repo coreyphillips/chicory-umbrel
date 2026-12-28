@@ -151,9 +151,10 @@ function transactionsOn(chain) {
  * says.json as `coins: [{ sats, height }]`. A sweep is one signed transaction:
  * `prepare` keeps it, `submit` sends that one, however often it is asked, and
  * another request is another one. With `network: false` nothing that is sent
- * arrives, and without a chain `mined` is what a block has taken in.
+ * arrives, with `unfit` no request is ever fit for the engine, and without a
+ * chain `mined` is what a block has taken in.
  */
-function coins({ disk, chain, says: { coins: all = [], network = true, mined = false, age = 0, rate = 2, estimated = 0, frozen = false }, pledged = [], sent }) {
+function coins({ disk, chain, says: { coins: all = [], network = true, unfit = false, mined = false, age = 0, rate = 2, estimated = 0, frozen = false }, pledged = [], sent }) {
 	const kept = () => disk.read('sweeps') ?? {};
 	const taken = ({ txid }) => (chain ? chain.depth(txid) > 0 : mined);
 	const shown = ({ inputs, hex, ...sweep }) => ({ ...sweep, status: sweep.status === 'submitted' && taken(sweep) ? 'confirmed' : sweep.status });
@@ -173,6 +174,7 @@ function coins({ disk, chain, says: { coins: all = [], network = true, mined = f
 		'GET /fees/estimates': () => ({ fast: 2 * rate, normal: rate, slow: 1, minimum: 1, timestamp: Date.now() - estimated }),
 		'POST /onchain/sweep/prepare'({ requestId, address, satsPerVbyte, inputOutpoints, debitSats, maxFeeSats }) {
 			if (kept()[requestId]) return shown(kept()[requestId]);
+			if (!(maxFeeSats < debitSats) || unfit) return refuse('INVALID_PARAMS', 400);
 			const inputs = inputOutpoints.map(({ txid, vout }) => txid + vout);
 			const spent = listed().filter((coin) => inputs.includes(coin.txid + coin.vout) && !coin.frozen);
 			if (spent.length !== inputs.length) return refuse('SWEEP_INPUT_UNAVAILABLE');
@@ -204,8 +206,6 @@ function coins({ disk, chain, says: { coins: all = [], network = true, mined = f
 
 // How long our part of a channel that we end alone has to wait. The engine's own number is 144.
 const DELAY = 6;
-// After this many blocks on all of it the engine calls an ending by one side closed, like any other.
-const RESOLVED = 100;
 // How long the coins of an opening stay held once nobody speaks of it any more.
 const HOLD_MS = 600000;
 // The routes on which the engine takes the name of a call, and does it once for each.
@@ -215,8 +215,11 @@ const NAMED = ['POST /channel/open-v2', 'POST /keysend'];
  * A daemon on `chain`, whose primary is `peer`. In `says`, `primary: true` is
  * a primary that is there. `opens`, `pays`, `closes` and `forces` are what
  * becomes of each step where it does not simply work (one that `leaks` keeps
- * the coins of an opening that came to nothing), `ends` is what the
+ * the coins of an opening that came to nothing, and one that is `unsent` is
+ * signed and has not reached the network), `ends` is what the
  * primary does by itself, and `sees: false` is a Bitcoin server that is gone.
+ * `trouble` is a channel that has gone further than this disk: the daemon
+ * neither knows what is in it nor ends it, nor fetches our part of its end.
  */
 function node({ disk, memory, chain, says, peer }) {
 	const { primary = false, converts = true, opens, pays, closes, forces, ends, sweeps = true, sees = true, rate = 2, trouble = false } = says;
@@ -246,7 +249,7 @@ function node({ disk, memory, chain, says, peer }) {
 		Object.assign(opening, { delay: byThem ? 0 : DELAY, back: { units } });
 	};
 	const claim = (opening) => {
-		if (!sweeps || opening.state !== 'FORCE_CLOSED' || chain.depth(opening.end) <= opening.delay) return;
+		if (!sweeps || trouble || opening.state !== 'FORCE_CLOSED' || chain.depth(opening.end) <= opening.delay) return;
 		const vout = chain.get(opening.end).tx.outs.findIndex(({ script }) => script.equals(locked('part' + opening.id)));
 		if (vout < 0) return;
 		// Units come home to a place that the wallet lists nowhere.
@@ -254,13 +257,12 @@ function node({ disk, memory, chain, says, peer }) {
 		const tx = transaction([{ txid: opening.end, vout }], [[to, chain.get(opening.end).tx.outs[vout].value - 130 * Math.max(10, Math.ceil(1.5 * rate))]]);
 		chain.send(tx);
 		opening.home = tx.getId();
-		if (chain.depth(tx.getId()) > RESOLVED) opening.state = 'CLOSED';
 	};
 	const row = (opening) => {
-		const state = opening.state ?? (trouble || turns.held(opening) ? 'ERRORED' : !opening.signed ? 'AWAITING_TX_SIGNATURES' : opening.closing ? 'SHUTTING_DOWN'
+		const state = trouble ? 'ERRORED' : opening.state ?? (turns.held(opening) ? 'ERRORED' : !opening.signed ? 'AWAITING_TX_SIGNATURES' : opening.closing ? 'SHUTTING_DOWN'
 			: !isOpen(opening) ? 'AWAITING_FUNDING_CONFIRMED' : !primary ? 'AWAITING_REESTABLISH' : opening.units ? 'CHANNEL_READY' : 'NORMAL');
-		return { channelId: opening.id, peerPubkey: opening.peer, state, isOpener: true, capacitySats: opening.sats, localBalanceSats: here(opening),
-			remoteBalanceSats: theirs(opening), fundingTxid: opening.txid, fundingOutputIndex: 0,
+		return { channelId: opening.id, peerPubkey: opening.peer, state, isOpener: true, capacitySats: opening.sats, localBalanceSats: trouble ? 0 : here(opening),
+			remoteBalanceSats: trouble ? 0 : theirs(opening), fundingTxid: opening.txid, fundingOutputIndex: 0,
 			htlcCount: inFlight(opening), htlcUsable: state === 'NORMAL', ...turns.row(opening) };
 	};
 	const find = ({ channelId }) => now.openings.find(({ id }) => id === channelId);
@@ -268,7 +270,9 @@ function node({ disk, memory, chain, says, peer }) {
 	// What went on by itself since the last request.
 	for (const payment of now.payments) if (payment.status === 'PENDING' && primary && pays !== 'PENDING') payment.status = pays === 'FAILED' ? 'FAILED' : 'COMPLETED';
 	for (const opening of now.openings) {
-		if (!opening.signed && primary && opens !== 'unsigned') opening.signed = chain.send(Transaction.fromHex(opening.hex));
+		const tx = Transaction.fromHex(opening.hex);
+		if (!opening.signed && primary && opens !== 'unsigned') opening.signed = opens === 'unsent' || chain.send(tx);
+		if (opening.signed && opens !== 'unsent') chain.send(tx);
 		if (!opening.state && ends === 'force' && chain.depth(opening.txid) > 0) alone(opening, true);
 		if (!opening.state && ends === 'close' && isOpen(opening)) together(opening, true);
 		if (!opening.state && opening.closing && primary && closes !== 'hangs') together(opening);
@@ -278,7 +282,7 @@ function node({ disk, memory, chain, says, peer }) {
 	}
 
 	// What an opening takes is frozen on the disk, and held in the memory of each daemon that finds it there.
-	const pledged = now.openings.filter(({ signed }) => !signed).flatMap(({ inputs }) => inputs);
+	const pledged = now.openings.filter(({ txid }) => !chain.get(txid)).flatMap(({ inputs }) => inputs);
 	const holds = (memory.holds ??= new Map(Object.entries(now.frozen)));
 	const release = (inputs) => inputs.forEach((input) => {
 		holds.delete(input);

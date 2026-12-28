@@ -268,10 +268,7 @@ try {
   await until('the end of its channels to be settled', () => request('POST', own + '/stop'), answer => answer.ok);
   await result('POST', own + '/start');
   await ready();
-  // A hundred blocks later the engine calls every ending closed, as if both sides had signed it. It counts them when a block comes.
   mine(100);
-  const states = async () => { mine(); return (await result('GET', daemon + '/channels')).map(({ state }: any) => state); };
-  await until('the engine to be done with its channels', states, all => all.length === 2 && all.every((state: string) => state === 'CLOSED'));
   await until('its removal', () => request('DELETE', '/api/wallets/' + made.wallet.id, { name }), answer => answer.ok);
   await refused('NOT_FOUND', 'GET', own);
   assert.deepEqual((await result('GET', '/api/asset-wallets')).wallets, []);

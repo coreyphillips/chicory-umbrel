@@ -12,7 +12,7 @@
  */
 const crypto = require('node:crypto');
 const { ANCHOR_SATS, LEFTOVER_SATS, askChain, endOf } = require('./asset-close');
-const { DEPOSIT, REVIEW_MS, sum } = require('./asset-coins');
+const { DEPOSIT, REVIEW_MS, pointOf, sum } = require('./asset-coins');
 const { httpError } = require('./asset-maker');
 const { BITCOIN, goesOn, holds, unitOf } = require('./asset-switch');
 
@@ -48,6 +48,8 @@ const SEND_AGAIN_MS = 60000;
 const FORCE_MS = 3600000;
 const NO_OFFER_MS = 172800000;
 const NOTE_MS = 600000;
+// More than this between two looks is a machine that slept.
+const LOOK_MS = 60000;
 const ENDS_MS = 10000;
 const SETTLED_MS = 600000;
 const OFFERS_MS = 60000;
@@ -60,24 +62,29 @@ const MIN_CLAIM_RATE = 10;
 // How much less of an asset's worth may arrive than its first offer said.
 const PRICE_PART = 50;
 // Why there is no offer now, where that lies with this wallet and not with its primary.
+const UNPAYABLE = new Set(['SWITCH_NOTHING', 'SWITCH_FEE_SHORT']);
 const OURS = new Set(['SWITCH_FEERATE', 'ASSETS_STARTING', 'SERVICE_DRAINING', 'RECORDS_UNREADABLE', 'WALLET_ERROR', 'QUOTE_EXPIRED', 'SWITCH_CHANGED']);
 
 const over = ({ state }) => OVER.has(state);
 /** Whether the asset module has a say in what is in this channel. */
 const switched = ({ auxiliary, conversion }) => !!(auxiliary || conversion);
-/** The transaction that opened the channel. A switch brings another, and the coin that stays for the channel is in this one. */
-const openedBy = ({ opening }, live) => (live ? opening?.txid ?? live.fundingTxid : null);
 const funded = ({ state, fundingTxid }) => !!fundingTxid && state !== 'AWAITING_TX_SIGNATURES';
 const home = ({ end }) => end?.depth > 0;
 const endedAlone = ({ row, end }) => end?.alone ?? row.state !== 'CLOSED';
+/** Whether coins have to stay beside this channel. One that has gone further than this disk needs none, and one that a switch holds still has to be ended. */
+const keepsSome = (live) => !!live && (live.state !== 'ERRORED' || !!live.conversion?.held);
 const active = (sweep) => !!sweep && !['cancelled', 'confirmed'].includes(sweep.status);
 /** Whether an opening has had its time, of which a daemon that was started since only gets `resumesMs`. */
 const hangs = ({ opening }, { startedAt }, resumesMs = RESUMES_MS) => {
 	const at = opening?.at ?? 0;
 	return Date.now() - at > HANGS_MS || (startedAt > at && Date.now() - startedAt > resumesMs);
 };
-/** Whether the last opening came to nothing. The coins that are still frozen then are held for it, and for no sending. */
-const inVain = ({ opening }, { rows, sweep }) => !!opening?.key && rows.length === opening.after && !active(sweep);
+/**
+ * The coins that are still held for an opening that came to nothing. The engine freezes others too, for a sending and
+ * for the fee of claiming a payment, and those are not this app's to free.
+ */
+const heldInVain = ({ opening }, { rows, coins, sweep }) =>
+	(opening?.takes && rows.length === opening.after && !active(sweep) ? coins.filter((coin) => coin.frozen && opening.takes.includes(pointOf(coin))) : []);
 const reserveOf = (sizeSats) => Math.max(Math.ceil(sizeSats / 100), MIN_RESERVE_SATS);
 const closeFee = (rate) => Math.ceil(CLOSE_VBYTES * rate);
 const claimFee = (rate) => Math.ceil(CLAIM_VBYTES * Math.max(MIN_CLAIM_RATE, CLAIM_RATE * rate));
@@ -88,8 +95,8 @@ const arrives = (sats, fees, risk = 0) => {
 	const leastSats = sats - 2 * fees - risk;
 	return { aboutSats: Math.max(0, sats - fees), leastSats: leastSats < LEFTOVER_SATS ? 0 : leastSats };
 };
-/** With whom it lies that there is no offer for an asset: with this wallet, with nobody since all of it is spent, or with the primary. */
-const whoRefuses = (code, { units }) => (OURS.has(code) ? undefined : code === 'SWITCH_NOTHING' && String(units) === '0' ? 'useless' : 'offers');
+/** With whom it lies that there is no offer for an asset: with this wallet, with nobody since none of it is left to pay the fee with, or with the primary. */
+const whoRefuses = (code, { units }) => (OURS.has(code) ? 'ours' : UNPAYABLE.has(code) && String(units) === '0' ? 'useless' : 'offers');
 const agreedTo = ({ leaving: { leastSats } }, { aboutSats }) => leastSats !== null && aboutSats >= leastSats;
 
 class AssetChannel {
@@ -116,8 +123,14 @@ class AssetChannel {
 	again(id) {
 		return this._press(id, async (rec, rt) => {
 			const rows = await this._ask(rec, 'GET', '/channels');
-			if (rows.every(over)) this.assets._save(rec, { opening: { ...rec.opening, after: rows.length, tries: 0 } });
-			else rt.asset.paid.again = true;
+			if (!rows.every(over)) {
+				rt.asset.paid.again = true;
+				return;
+			}
+			const opening = { ...rec.opening, after: rows.length, tries: 0 };
+			// What an opening took that became a channel is spent.
+			if (rows.length !== rec.opening?.after) delete opening.takes;
+			this.assets._save(rec, { opening });
 		});
 	}
 
@@ -128,6 +141,7 @@ class AssetChannel {
 			if (rec.leaving?.agreed) throw httpError(409, 'ALREADY_LEAVING', 'The money is already being taken out.');
 			await coins._refuseBadAddress(rec, address);
 			await this._clear(rec);
+			await this._readEnds(rec, rt, true);
 			const { channel, now } = await this._see(rec, rt);
 			if (!channel) throw httpError(409, 'NO_CHANNEL', 'This wallet has no channel. Send its coins back.');
 			const { step, asset, payments } = channel;
@@ -208,17 +222,16 @@ class AssetChannel {
 	}
 
 	/**
-	 * Coins can be sent when no channel is about to take or to give some. Of one
-	 * that stands, the change of its opening stays too: it pays for ending the
-	 * channel alone. `kept` is that opening, or null, and `unsure` that nobody
-	 * can tell what came back of a channel that is over.
+	 * Coins can be sent when no channel is about to take or to give some.
+	 * `stands` is that there is one, `beside` that some of them stay for it, and
+	 * `unsure` that nobody can tell what came back of one that is over.
 	 */
 	async keeps(rec) {
 		const rows = await this._rows(rec, 'emptied');
 		const live = rows.find((row) => !over(row));
 		if (live && !funded(live)) throw httpError(409, 'CHANNEL_OPENING', 'The channel is opening now. Look again in some minutes.');
 		const ends = live ? [] : await this._refuseUnlessEnded(rec, rows, 'emptied', 1, true);
-		return { kept: openedBy(rec, live), unsure: ends.some(({ unsure }) => unsure) };
+		return { stands: !!live, beside: keepsSome(live), unsure: ends.some(({ unsure }) => unsure) };
 	}
 
 	/** What there is now, and `act`, what is to be done about it. A page is told of the primary and of ends what the last step found. */
@@ -235,11 +248,11 @@ class AssetChannel {
 		}
 		const live = rows.find((row) => !over(row));
 		const ends = rows.filter(over).map((row) => ({ row, end: asset.ends.get(row.channelId)?.end ?? null }));
-		const now = { rec, rt, rows, live, ends, state, turn, kept: openedBy(rec, live), away: !asset.info?.primary?.connected, ...held };
+		const now = { rec, rt, rows, live, beside: keepsSome(live), ends, state, turn, away: !asset.info?.primary?.connected, ...held };
 		const channel = live ? await this._standing(now) : ending(ends, state);
 
 		// What was agreed to goes on under every review.
-		const first = this._noteOpening(now) ?? switches.act(now);
+		const first = switches.act(now);
 		const frees = this._frees(now);
 		const answer = { now, channel, opening: null, leaving: null, switching: switches.shown({ ...now, channel }),
 			offers: channel?.step === 'open' ? asset.offers.list : [], onChain: onChain(state) };
@@ -248,8 +261,8 @@ class AssetChannel {
 			const { requestId, address, leastSats } = rec.leaving;
 			return { ...answer, act: first ?? frees ?? act, leaving: { status: 'agreed', requestId, address, leastSats, ...where } };
 		}
-		const holding = ['waiting', 'closing', 'held'].includes(channel?.step) || (channel?.step === 'switching' && now.away);
-		this._stuck(asset, holding && !!(await this.assets.coins.feerate(rec, rt)));
+		const holds = ['waiting', 'closing', 'held'].includes(channel?.step) || (channel?.step === 'switching' && now.away);
+		this._stuck(rt, holds && ((await this.assets.coins.feerate(rec, rt)) ? true : null));
 		const { act, reserve = null, opening = null } = live ? await this._live(now, channel) : await this._opening(now);
 		Object.assign(answer, { act: first ?? frees ?? act, channel: channel && { ...channel, reserve }, opening });
 		if (!rec.leaving) return answer;
@@ -279,19 +292,14 @@ class AssetChannel {
 		const { channel, conversion } = state ?? {};
 		if (conversion ? holds(conversion) : channel?.held) return told('held');
 		if (conversion || goesOn(turn)) return told('switching');
-		if (live.state === 'ERRORED') return told('trouble');
+		if (live.state === 'ERRORED') return told(keepsSome(live) ? 'held' : 'trouble');
 		if (live.auxiliary && state.unit === null) return told('unread');
 		if (READY.has(live.state)) return told(away || (channel && channel.state !== 'open') ? 'waiting' : 'open');
-		if (switched(live) || fundingTxid !== openedBy(rec, live)) return told('waiting');
+		// Its transaction is not of this wallet any more, and is settled.
+		if (switched(live)) return told('waiting');
 		const { height } = (await this._ask(rec, 'GET', '/transactions')).find(({ txid }) => txid === fundingTxid) ?? {};
 		const blocks = height > 0 && height <= tip ? tip - height + 1 : 0;
 		return told(blocks < OPEN_BLOCKS ? 'confirming' : 'waiting', blocks);
-	}
-
-	/** Once a channel has switched, nothing says any more which transaction opened it. */
-	_noteOpening({ rec, live }) {
-		if (!live || !funded(live) || switched(live) || rec.opening?.txid) return undefined;
-		return () => this.assets._save(rec, { opening: { ...rec.opening, txid: live.fundingTxid } });
 	}
 
 	/** A channel that nobody leaves: an opening that hangs is given up, and an open one gets its reserve. */
@@ -360,9 +368,9 @@ class AssetChannel {
 		const rate = await this.assets.coins.feerate(rec, rt);
 		if (!rate) return waits('NO_FEE');
 
-		// The engine may still hold the coins of a try that came to nothing.
+		if (heldInVain(rec, now).length) return waits('AGAIN');
 		const free = coins.filter(({ frozen }) => !frozen);
-		if (sum(free) < DEPOSIT.minSats) return waits('AGAIN');
+		if (sum(free) < DEPOSIT.minSats) return {};
 		const { ok, result: quote } = await this._call(rec, 'POST', '/channel/funding-quote', { peerPubkey: pubkey, satsPerVbyte: rate });
 		if (!ok || quote.method !== 'v2') return waits('PRIMARY_SILENT');
 		const { feeSats, feeratePerKw } = quote;
@@ -382,7 +390,7 @@ class AssetChannel {
 		if (tries && !unheard && Date.now() - at < (asset.freed === rt.proc ? FREED_AGAIN_MS : OPEN_AGAIN_MS)) return waits('AGAIN', plan);
 		return { ...waits('NOW', plan), act: () => {
 			if (!unheard) this.assets._save(rec, { opening: {
-				key: crypto.randomUUID(), amountSats, feeratePerKw, feeSats, after, tries: tries + 1, at: Date.now()
+				key: crypto.randomUUID(), amountSats, feeratePerKw, feeSats, takes: free.map(pointOf), after, tries: tries + 1, at: Date.now()
 			} });
 			return this._open(rec, rt, pubkey);
 		} };
@@ -418,9 +426,9 @@ class AssetChannel {
 	 * opens another channel.
 	 */
 	_frees(now) {
-		const { rec, rt, coins } = now;
+		const { rec, rt } = now;
 		const { asset, proc } = rt;
-		const { txid, vout: index } = (inVain(rec, now) && hangs(rec, rt, 0) && coins.find(({ frozen }) => frozen)) || {};
+		const [{ txid, vout: index } = {}] = hangs(rec, rt, 0) ? heldInVain(rec, now) : [];
 		asset.heldSince = txid ? (asset.heldSince ?? Date.now()) : null;
 		if (!txid || Date.now() - asset.heldSince < SEND_AGAIN_MS) return undefined;
 		return this._due(asset, 'free' + txid + index, SEND_AGAIN_MS, () => {
@@ -436,13 +444,15 @@ class AssetChannel {
 		const rate = await this.assets.coins.feerate(rec, rt);
 		if (live) {
 			const { act, primary, ...more } = this._closing(now, channel, rate);
-			// Only what lies with the primary leads to an end without it, and never while the fee of that is not known.
-			const holding = this._stuck(asset, !!rate && primary === 'holds');
-			const { long, note } = this._withoutOffer(now, !!rate && !!primary);
-			const alone = rate && (primary === 'useless' || holding || long);
-			return { act: act ?? note, ...more, ...(alone && { force: forced(now, channel, rate) }) };
+			// Trouble on our side stops both clocks, and never leads to an end without the primary.
+			const who = primary && !rate ? 'ours' : primary;
+			const hour = this._stuck(rt, who === 'ours' ? null : who === 'holds');
+			const { long, note } = this._withoutOffer(now, !!who && who !== 'ours');
+			if (hour && !rate) return { act: note, waits: 'NO_FEE' };
+			const why = who === 'useless' ? 'NOTHING' : hour ? 'HOLDS' : long ? 'OFFERS' : null;
+			return { act: act ?? note, ...more, ...(why && { force: { why, ...forced(now, channel, rate) } }) };
 		}
-		this._stuck(asset, false);
+		this._stuck(rt, false);
 		if (ends.some(({ end }) => !end)) return { waits: 'UNKNOWN' };
 		if (!ends.every(home)) return { waits: channel.step === 'forced' ? 'FORCED' : 'CLOSED' };
 		if (ends.some(({ end }) => end.unsure)) return { waits: 'UNSURE' };
@@ -457,7 +467,7 @@ class AssetChannel {
 				? this._due(asset, 'submit', CLOSE_AGAIN_MS, () => this.assets.coins._submit(rec))
 				: () => this.assets.coins._cancel(rec) };
 		}
-		if (inVain(rec, now) && now.coins.some(({ frozen }) => frozen)) return { waits: 'HELD' };
+		if (heldInVain(rec, now).length) return { waits: 'HELD' };
 		const sure = now.coins.filter(({ height, frozen }) => height > 0 && !frozen);
 		if (sum(sure) < LEFTOVER_SATS) return { waits: 'NOT_WORTH', act: done };
 		if (!rate) return { waits: 'NO_FEE' };
@@ -472,7 +482,8 @@ class AssetChannel {
 			return { waits: 'LESS', why: units ? 'UNITS' : back.some(endedAlone) ? 'FORCED' : whyLess(rec, heldSats), now: result };
 		}
 		if (result.aboutSats < LEFTOVER_SATS) return { waits: 'NOT_WORTH' };
-		return { waits: 'SENDING', act: this._due(asset, 'sign', SEND_AGAIN_MS, () => this._sendAll(rec, rt, rate)) };
+		const act = this._due(asset, 'sign', SEND_AGAIN_MS, () => this._sendAll(rec, rt, rate));
+		return { waits: asset.did.sign === Infinity ? 'REFUSED' : 'SENDING', act };
 	}
 
 	/** The way out of a channel that stands. `primary` says that it waits for nothing but that one. */
@@ -484,9 +495,9 @@ class AssetChannel {
 		if (step === 'confirming') return { waits: 'BLOCKS', blocks };
 		if (step === 'closing') return { waits: 'CLOSING', primary: 'holds' };
 		if (step === 'switching') return { waits: 'SWITCHING', ...(away && { primary: 'holds' }) };
-		if ((step === 'waiting' || step === 'held') && rate) return { waits: step === 'held' ? 'STUCK' : 'PRIMARY', primary: 'holds' };
+		if (step === 'waiting' || step === 'held') return { waits: !rate ? 'NO_FEE' : step === 'held' ? 'STUCK' : 'PRIMARY', primary: 'holds' };
 		if (payments) return { waits: 'PAYMENT' };
-		if (!rate) return { waits: 'NO_FEE' };
+		if (!rate) return { waits: 'NO_FEE', primary: 'ours' };
 		if (asset) return this._back(now, channel, rate);
 		const { heldSats, count } = whole(now, channel);
 		const result = arrives(heldSats, closeFee(rate) + sendFee(count, rate));
@@ -516,6 +527,8 @@ class AssetChannel {
 		this._log(rec, 'sending all coins to the address of the owner');
 		const { ok, error } = await this.assets.coins._sign(rec, rt, { ...leaving, satsPerVbyte, leaving });
 		if (!ok) this._log(rec, 'the last transaction was not made: ' + error?.message);
+		// Whoever asks the same again is refused again.
+		if (error?.code === 'INVALID_PARAMS') rt.asset.did.sign = Infinity;
 	}
 
 	/** An act that is not done again at once when it changed nothing. */
@@ -527,10 +540,19 @@ class AssetChannel {
 		};
 	}
 
-	/** Whether nothing but the primary has stood in the way for so long that the channel may be ended without it. */
-	_stuck(asset, now) {
-		asset.stuckSince = now ? asset.stuckSince ?? Date.now() : null;
-		return now && Date.now() - asset.stuckSince >= FORCE_MS;
+	/**
+	 * Whether the primary has stood in the way for so long that the channel may
+	 * be ended without it. `holds` is false once it does not, and null while the
+	 * trouble is on our side: that stops this clock and the next one, and sets
+	 * neither back. A new daemon begins this one anew, as its primary has to come
+	 * back first.
+	 */
+	_stuck({ asset, proc }, holds) {
+		if (holds === null && asset.noOffer) asset.noOffer.last = null;
+		const { ms, at } = asset.stuck.proc === proc ? asset.stuck : { ms: 0, at: null };
+		const passed = holds && at ? Math.min(Date.now() - at, LOOK_MS) : 0;
+		asset.stuck = { proc, ms: holds === false ? 0 : ms + passed, at: holds ? Date.now() : null };
+		return asset.stuck.ms >= FORCE_MS;
 	}
 
 	/**
@@ -538,14 +560,14 @@ class AssetChannel {
 	 * `long` once that was so for two days in all. The time is written down now
 	 * and then, since the app does not run as long without a new start.
 	 */
-	_withoutOffer({ rec, rt: { asset } }, now) {
+	_withoutOffer({ rec, rt: { asset } }, counts) {
 		const { requestId, withoutMs = 0 } = rec.leaving;
 		if (asset.noOffer?.of !== requestId) asset.noOffer = { of: requestId, ms: withoutMs, last: null };
 		const time = asset.noOffer;
-		if (now && time.last) time.ms += Math.min(NOTE_MS, Date.now() - time.last);
-		time.last = now ? Date.now() : null;
+		if (counts && time.last) time.ms += Math.min(NOTE_MS, Date.now() - time.last);
+		time.last = counts ? Date.now() : null;
 		const note = time.ms - withoutMs >= NOTE_MS ? () => this.assets._save(rec, { leaving: { ...rec.leaving, withoutMs: time.ms } }) : undefined;
-		return { long: now && time.ms >= NO_OFFER_MS, note };
+		return { long: counts && time.ms >= NO_OFFER_MS, note };
 	}
 
 	/** Gives up a sending that is only looked at. One that has left goes on beside this. */
@@ -554,12 +576,12 @@ class AssetChannel {
 		if ((await coins._sweep(rec))?.status !== 'submitted') await coins._cancel(rec);
 	}
 
-	/** Without an answer nothing is known of an end, whatever was known before. */
-	async _readEnds(rec, rt) {
+	/** Without an answer nothing is known of an end, whatever was known before. One that is not settled is read anew for a review. */
+	async _readEnds(rec, rt, fresh = false) {
 		const { ends } = rt.asset;
 		const known = ({ channelId }) => ends.get(channelId) ?? { at: -Infinity, end: null };
 		const old = (await this._ask(rec, 'GET', '/channels')).filter((row) =>
-			over(row) && Date.now() - known(row).at >= (known(row).end?.depth >= SETTLED_BLOCKS ? SETTLED_MS : ENDS_MS));
+			over(row) && Date.now() - known(row).at >= (known(row).end?.depth >= SETTLED_BLOCKS ? SETTLED_MS : fresh ? 0 : ENDS_MS));
 		if (!old.length) return;
 		const found = await this._ends(rec, old).catch(() => []);
 		// The wallet may not have seen the block yet that brought its part home.
@@ -660,12 +682,13 @@ function ending(ends, state) {
 		owedSats: known ? end?.owedSats ?? null : null, units: end?.units ?? null, asset: assetIn(state) };
 }
 
-/** What will be in the wallet once its channel is over, and in how many coins. */
-function whole({ live, kept, ends, coins }, { step }) {
-	const ours = new Set([live?.fundingTxid, kept, ...ends.flatMap(({ end }) => end?.txids ?? [])]);
-	const there = coins.filter(({ txid, height }) => height > 0 || ours.has(txid));
+/** What will be in the wallet once its channel is over, and in how many coins. What the opening took is listed until the network has it. */
+function whole({ live, ends, coins }, { step }) {
+	const ours = new Set([live?.fundingTxid, ...ends.flatMap(({ end }) => end?.txids ?? [])]);
+	const signed = live && step !== 'opening';
+	const there = coins.filter(({ txid, height, frozen }) => (height > 0 || ours.has(txid)) && !(signed && frozen));
 	const owedSats = ends.reduce((sats, { end }) => sats + (end?.owedSats ?? 0), 0);
-	const inside = live && step !== 'opening' ? live.localBalanceSats : 0;
+	const inside = signed ? live.localBalanceSats : 0;
 	return { heldSats: sum(there) + owedSats + inside, inside, owedSats, count: there.length + 1 };
 }
 

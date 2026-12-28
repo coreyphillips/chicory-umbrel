@@ -196,6 +196,11 @@ function bench(says = {}) {
 	own.disk = () => disk.read('node') ?? { openings: [], payments: [] };
 	/** Somebody else than this app asks the daemon: a phone, or a request that comes late. */
 	own.other = (route, body) => daemon(route, body);
+	/** The engine keeps this coin for something of its own, such as the fee of claiming a payment. */
+	own.holds = (txid, vout = 0) => {
+		const now = own.disk();
+		disk.write('node', { ...now, frozen: { ...now.frozen, [txid + vout]: Number.MAX_SAFE_INTEGER } });
+	};
 	/** The wallet pays somebody, from wherever that was asked. */
 	own.pays = (channel, sats, status = 'COMPLETED') => {
 		const now = own.disk();

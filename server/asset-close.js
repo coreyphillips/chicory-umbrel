@@ -46,7 +46,7 @@ const spends = (tx, txid, index) =>
  * wallet's transactions. `depth` counts the blocks on all of the end, and is 0
  * until our part is in the wallet. `owedSats` is what the wallet does not see
  * yet, and `txids` what brings the rest. `alone` is that one side ended it,
- * and null while nothing has: the engine's own word for that changes later.
+ * and null while nothing has.
  *
  * `units` is that an asset came back. Only the asset module sees that it is
  * all there, and `settled` is that it waits for nothing more. When the switch

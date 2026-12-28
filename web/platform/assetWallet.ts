@@ -4,8 +4,11 @@
  * and what each press asks of it. AssetWalletDialog.tsx draws this. The channel
  * and the way out of it are in assetChannel.ts.
  */
-import { channelFace, channelWords, leavingFace, leavingWords, sats } from './assetChannel.ts';
+import { sats } from './assetAmounts.ts';
+import type { Unit, Units } from './assetAmounts.ts';
+import { channelFace, channelWords, leavingFace, leavingWords } from './assetChannel.ts';
 import type { Agreed, Channel, ChannelFace, Leaving, LeavingFace, Opening } from './assetChannel.ts';
+import type { Switching } from './assetSwitch.ts';
 
 const PATH = '/api/asset-wallets';
 const READ_MS = 10000;
@@ -50,6 +53,12 @@ export type Coins = {
   /** What stands in the way of a channel that the wallet opens next. */
   opening: Opening | null;
   leaving: Leaving | null;
+  /** The switch that somebody looks at, that is under way, or that came to nothing. */
+  switching: Switching | null;
+  /** What the primary node offers for the bitcoin in the open channel. */
+  offers: Unit[];
+  /** What came back from a channel and is no bitcoin. Null is not known now. */
+  onChain: Units[] | null;
 };
 
 /** What the server said last. Null is what it has not said, or cannot say now. */
@@ -165,6 +174,7 @@ export const words = {
       'Chicory forgets this wallet and its history. Its words still bring back coins on the chain, so keep them. Its files stay on this Umbrel, with the words in them. Do not remove it while a deposit is on its way.',
     notNow: 'What it holds cannot be read now, so it cannot be removed.',
     channel: 'This wallet cannot be removed while money is in its channel or on its way out. Take the money out first.',
+    trouble: 'This wallet cannot be removed, because money of yours can still be in its channel.',
     name: (name: string) => `Type its name: ${name}`,
     remove: 'Remove the wallet',
   },
@@ -220,7 +230,7 @@ export const words = {
     ALREADY_SENDING: 'The wallet is already sending the coins.',
     ALREADY_LEAVING: 'The wallet is already taking the money out.',
     NO_CHANNEL: 'This wallet has no channel any more. Send its coins back instead.',
-    CHANNEL_ASSET: channelWords.steps.asset,
+    CHANNEL_UNREAD: channelWords.steps.unread,
     CHANNEL_TROUBLE: channelWords.steps.trouble,
     CHANNEL_OPENING: 'A channel is opening with these coins. Try again in some minutes.',
     CHANNEL_CLOSING:
@@ -502,17 +512,18 @@ function depositFace({ coins, address }: Seen): WalletFace['deposit'] {
   };
 }
 
-/** The channels beside which other coins can be sent. */
-const STANDS = new Set<Channel['step']>(['confirming', 'open', 'waiting', 'closing', 'trouble']);
+/** The channels that keep a coin beside them, and let the others go. */
+const STANDS = new Set<Channel['step']>(['confirming', 'open', 'waiting', 'closing']);
 
 function sendingFace({ coins }: Seen): WalletFace['sending'] {
   // What is sent at the end of the way out is told there.
   if (!coins || coins.leaving) return null;
   const { channel, freeSats, sending: last } = coins;
   const { sending } = words;
-  const free = freeSats > 0 && (!channel || STANDS.has(channel.step));
+  const keeps = !!channel && STANDS.has(channel.step);
+  const free = freeSats > 0 && (!channel || keeps || channel.step === 'trouble');
   if (!free && !last) return null;
-  const how = channel ? sending.beside : sending.how;
+  const how = keeps ? sending.beside : sending.how;
   if (!last) return { form: true, how, says: how, last };
   return {
     form: free && last.status === 'confirmed',
@@ -554,6 +565,7 @@ export function faceOf(seen: Seen): Face {
     leaving: coins && leavingFace(coins),
     sending: usable ? sendingFace(seen) : null,
     kept: !ready && code !== 'CANNOT_START_HERE' ? words.remove.notNow
+      : coins?.channel?.step === 'trouble' ? words.remove.trouble
       : coins?.channel || coins?.leaving?.status === 'agreed' ? words.remove.channel : null,
   };
 }

@@ -353,11 +353,11 @@ test('the way out from an asset', async (t) => {
 		const { leaving } = await own.review();
 		assert.deepEqual([leaving.aboutSats, leaving.leastSats, leaving.code], [undefined, null, null], 'nobody knows now what arrives');
 		assert.equal((await own.agree(leaving)).leaving.waits, 'PRIMARY');
-		await own.step(59 * MINUTE);
+		for (let i = 0; i < 59; i++) await own.step(MINUTE);
 		assert.equal((await own.page()).leaving.force, undefined);
 		await own.step(MINUTE);
 		const { force } = (await own.page()).leaving;
-		assert.equal(force.units, true);
+		assert.deepEqual([force.why, force.units], ['HOLDS', true]);
 		assert.ok(force.aboutSats < 25000 && force.leastSats > 20000, JSON.stringify(force));
 		const page = await own.force(leaving.requestId, force);
 		const { step, units, asset, owedSats } = page.channel;

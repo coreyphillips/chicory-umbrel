@@ -65,7 +65,7 @@ export type Leaving = { requestId: string; address: string } & (
     status: 'agreed';
     leastSats: number | null;
     waits: 'OPENING' | 'BLOCKS' | 'PAYMENT' | 'PRIMARY' | 'SWITCHING' | 'STUCK' | 'UNREAD' | 'OFFER' | 'CLOSING' | 'CLOSED' | 'FORCED'
-      | 'UNKNOWN' | 'UNSURE' | 'NO_FEE' | 'LESS' | 'HELD' | 'SENDING' | 'SENT' | 'EARLIER' | 'NOT_WORTH' | 'TROUBLE';
+      | 'UNKNOWN' | 'UNSURE' | 'NO_FEE' | 'LESS' | 'HELD' | 'SENDING' | 'REFUSED' | 'SENT' | 'EARLIER' | 'NOT_WORTH' | 'TROUBLE';
     blocks?: number | null;
     /** Why there was no offer, what the channel lacks for one, and when the wallet asks for the next. */
     code?: string | null;
@@ -82,6 +82,7 @@ export type Leaving = { requestId: string; address: string } & (
 const block = 'A block comes about every ten minutes.';
 const alone = 'The channel was ended by one side alone.';
 const late = 'That can take a day or longer, and Chicory has to run all that time.';
+const dear = 'If the fees rise, they could take all of it. It is better to wait until they are lower.';
 
 export const channelWords = {
   title: 'Channel',
@@ -126,10 +127,10 @@ export const channelWords = {
     switching: 'The channel is switching, and carries no payment until that is done.',
     held: 'The channel is held because of a switch, and carries no payment any more. Take the money out.',
     unread: 'What is in the channel cannot be read now. The wallet keeps trying.',
-    trouble: 'Something is wrong with this channel, so this wallet does nothing with it. Only the primary node can end it now.',
+    trouble: 'The data of this wallet is older than its channel, so the primary node ends the channel. This version of Chicory cannot bring back what is yours in it yet. Keep this wallet.',
   } satisfies Record<Channel['step'], string | ((channel: Channel) => string)>,
   unknown: 'What became of the channel is not known now. The wallet keeps asking your Bitcoin server.',
-  slow: 'If its fee turns out too low, this takes much longer, and nothing here can raise it.',
+  slow: 'If the fee turns out too low, this takes much longer, and nothing here can raise it.',
   size: 'Size',
   yours: 'Yours',
   theirs: 'The primary node’s',
@@ -156,7 +157,7 @@ export const leavingWords = {
   review: ({ aboutSats, leastSats }: Arrives) =>
     leastSats
       ? `About ${sats(aboutSats)} arrive at this address. If it would be less than ${sats(leastSats)}, nothing is sent there, and this page asks you again.`
-      : `About ${sats(aboutSats)} would arrive at this address now. But fees can rise until then, and could take all of it.`,
+      : `About ${sats(aboutSats)} would arrive at this address now. ${dear}`,
   unsaid: {
     offer: (code: string | null) => `What arrives is not known now, because there is no offer for the asset. ${code ? refusalText(code) : 'The primary node has to make one.'}`,
     switching: 'What arrives is not known before the switch is done.',
@@ -198,8 +199,9 @@ export const leavingWords = {
     UNSURE: 'Nobody can say for certain what came back of the channel, so the wallet sends nothing by itself. Stop here, and send the coins back.',
     NO_FEE: 'The fee cannot be estimated now. The wallet waits until it can.',
     LESS: 'Less would arrive now than you agreed to.',
-    HELD: 'The channel did not open. The wallet takes back the coins that it held for it.',
+    HELD: 'The wallet takes back coins that it held for a channel that did not open.',
     SENDING: 'The wallet is sending everything to this address.',
+    REFUSED: 'The wallet cannot make the last transaction, and does not try again by itself. Stop here, and send the coins back.',
     SENT: 'Sent. It waits for its first confirmation.',
     EARLIER: 'The wallet waits until the transaction it sent before is confirmed. Then it sends the rest.',
     NOT_WORTH: 'What is left is not worth the fee of sending it now.',
@@ -215,9 +217,10 @@ export const leavingWords = {
     UNITS: `${alone} The asset has come back to this wallet and lies on the chain. Only bitcoin can go to your address.`,
     FORCED: `${alone} That costs more.`,
   } satisfies Record<NonNullable<Going['why']>, string>,
-  first: ({ aboutSats }: Arrives) => `About ${sats(aboutSats)} would arrive now. The wallet goes on when you agree to it.`,
-  instead: ({ aboutSats }: Arrives, least: number) =>
-    `About ${sats(aboutSats)} would arrive, and you agreed to ${sats(least)} or more. Nothing is sent before you agree again.`,
+  first: ({ aboutSats, leastSats }: Arrives) =>
+    `About ${sats(aboutSats)} would arrive now. The wallet goes on when you agree to it.${leastSats ? '' : ' ' + dear}`,
+  instead: ({ aboutSats, leastSats }: Arrives, least: number) =>
+    `About ${sats(aboutSats)} would arrive, and you agreed to ${sats(least)} or more. Nothing is sent before you agree again.${leastSats ? '' : ' ' + dear}`,
   accept: (least: number) => (least ? `Go on with ${sats(least)} or more` : 'Go on with what the fees leave'),
   least: 'You agreed to at least',
   sent: 'Arrives there',
@@ -238,12 +241,12 @@ export const leavingWords = {
       NOTHING: 'All of the asset is spent, and this channel cannot be switched back without any of it. You can end it without the primary node.',
     },
     costs: ({ aboutSats, leastSats }: Arrives) =>
-      `That costs more and cannot be undone. About ${sats(aboutSats)} would arrive, and at least ${sats(leastSats)}.`,
+      `That costs more and cannot be undone. About ${sats(aboutSats)} would arrive${leastSats ? `, and at least ${sats(leastSats)}.` : ` now. ${dear}`}`,
     asset: 'That cannot be undone. The asset comes back to this wallet and then lies on the chain. This version of Chicory cannot send it from there, and you cannot remove the wallet while it holds the asset.',
     either: 'That cannot be undone. The chain decides whether bitcoin comes back or the asset. If it is the asset, it then lies on the chain, and this version of Chicory cannot send it from there.',
     beside: ({ aboutSats, leastSats }: Arrives) =>
       aboutSats
-        ? `After that the bitcoin beside the channel goes to your address, about ${sats(aboutSats)} and at least ${sats(leastSats)}. Sending the asset later will need some bitcoin for the fee.`
+        ? `After that the bitcoin beside the channel goes to your address, about ${sats(aboutSats)}${leastSats ? ` and at least ${sats(leastSats)}` : ''}. Sending the asset later will need some bitcoin for the fee.`
         : 'What lies beside the channel is not worth the fee of sending it.',
     late: 'The money is away for about a day, sometimes longer. A payment that is on its way can come back later still. Chicory has to run all that time.',
     press: 'End the channel alone',
@@ -279,9 +282,11 @@ export type LeavingFace = {
 const say = <T>(text: string | ((of: T) => string) | undefined, of: T) => (typeof text === 'function' ? text(of) : text ?? '');
 
 /** What a channel that stands holds, where the wallet knows it. */
+/** The channels of which nobody can say now who holds what. */
+const SIZE_ONLY = new Set<Channel['step']>(['opening', 'switching', 'held', 'unread', 'trouble']);
 function inside({ step, sizeSats, oursSats, theirsSats = 0, asset }: Channel): Figure[] {
   const text = channelWords;
-  if (step === 'opening' || step === 'switching' || step === 'held' || step === 'unread' || oursSats === null) return [[text.size, sats(sizeSats)]];
+  if (SIZE_ONLY.has(step) || oursSats === null) return [[text.size, sats(sizeSats)]];
   if (!asset) return [[text.yours, sats(oursSats)], [text.theirs, sats(theirsSats)]];
   return [
     [text.yours, unitsText(asset.units, asset)],
@@ -311,7 +316,7 @@ export function channelFace({ channel, opening, leaving, minSats, keptSats }: Co
       wrong: step === 'trouble' || step === 'held' || asks,
       figures: over ? owed(channel) : inside(channel),
       notes: [
-        ...(step === 'closed' || (step === 'confirming' && !blocks) ? [text.slow] : []),
+        ...(over || (step === 'confirming' && !blocks) ? [text.slow] : []),
         ...(units ? [text.lies] : []),
         ...(payments ? [text.payment] : []),
         ...(reserve ? [say(text.reserve[reserve.status], reserve.sats), text.part] : []),
@@ -394,16 +399,16 @@ export function leavingFace({ channel, leaving, sending }: Coins): LeavingFace |
   }
   const less = now && why && (leastSats === null ? text.first(now) : `${text.less[why]} ${text.instead(now, leastSats)}`);
   return {
-    ...plain, address, wrong: waits === 'LESS' || waits === 'UNSURE' || !!force,
+    ...plain, address, wrong: waits === 'LESS' || waits === 'REFUSED' || waits === 'UNSURE' || !!force,
     says: less || say(text.waits[waits], leaving),
-    figures: waits === 'NOT_WORTH' || leastSats === null ? [] : [[text.least, sats(leastSats)]],
+    figures: waits === 'NOT_WORTH' || !leastSats ? [] : [[text.least, sats(leastSats)]],
     notes: [
-      ...(waits === 'CLOSED' || waits === 'EARLIER' || (waits === 'BLOCKS' && !leaving.blocks) ? [channelWords.slow] : []),
-      ...(waits === 'LESS' || waits === 'UNSURE' ? [] : [text.goesOn]),
+      ...(waits === 'CLOSED' || waits === 'FORCED' || waits === 'EARLIER' || (waits === 'BLOCKS' && !leaving.blocks) ? [channelWords.slow] : []),
+      ...(waits === 'LESS' || waits === 'REFUSED' || waits === 'UNSURE' ? [] : [text.goesOn]),
     ],
     agree: now ? { label: text.accept(now.leastSats), value: { requestId, leastSats: now.leastSats } } : null,
     stop: { says: stopped(step, waits), label: text.stop, requestId },
-    force: force ? { notes: ending(force), value: { requestId, leastSats: force.leastSats } } : null,
+    force: force ? { notes: [...ending(force), channelWords.slow], value: { requestId, leastSats: force.leastSats } } : null,
   };
 }
 

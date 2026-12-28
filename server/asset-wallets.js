@@ -570,7 +570,7 @@ function nothingKnown() {
 		freed: null,
 		paid: {},
 		did: {},
-		stuckSince: null,
+		stuck: {},
 		noOffer: null
 	};
 }
