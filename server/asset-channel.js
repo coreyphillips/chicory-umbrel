@@ -512,8 +512,8 @@ class AssetChannel {
 	/** Out of an asset: back to bitcoin, by the next offer with which enough arrives. */
 	_back(now, channel, rate) {
 		const { rec } = now;
-		const { offer, lasts, code, nextMs, act } = this.assets.switches.back(now, channel.asset);
-		if (!offer) return { waits: 'OFFER', code, nextMs, act, primary: whoRefuses(code, channel.asset) };
+		const { offer, lasts, code, shortSats, nextMs, act } = this.assets.switches.back(now, channel.asset);
+		if (!offer) return { waits: 'OFFER', code, shortSats, nextMs, act, primary: whoRefuses(code, channel.asset) };
 		const { heldSats, count } = whole(now, channel);
 		const result = arrives(heldSats + offer.gets.sats, closeFee(rate) + sendFee(count, rate), offer.feeSats + Math.ceil(offer.gets.sats / PRICE_PART));
 		if (!agreedTo(rec, result)) return { waits: 'LESS', why: rec.leaving.leastSats === null ? 'FIRST' : 'PRICE', now: result, act, primary: 'offers' };
@@ -701,14 +701,16 @@ const whyLess = ({ leaving }, heldSats) => (leaving.heldSats === null ? 'CHANGED
 
 /**
  * What arrives after an ending by our side alone, whose own fee was fixed at
- * the opening. Of a channel that holds an asset, or may, only the coins beside
- * it are counted, and they pay for the asset's way home.
+ * the opening. Of a channel that was switched to an asset, or may be, only the
+ * coins beside it are counted, and they pay for the asset's way home. `units`
+ * is whether some of it comes back, and null that the chain decides that.
  */
 function forced(now, channel, rate) {
+	const { step, asset } = channel;
 	const { heldSats, inside, count } = whole(now, channel);
 	const claims = claimFee(rate) + sendFee(count, rate);
-	const units = channel.step === 'switching' || channel.step === 'held' ? null : !!channel.asset;
-	if (units !== false) return { units, ...arrives(heldSats - inside, claims) };
+	const units = step === 'switching' || step === 'held' ? null : !!asset && String(asset.units) !== '0';
+	if (asset || units === null) return { units, ...arrives(heldSats - inside, claims) };
 	const fixed = Math.floor((COMMITMENT_WEIGHT * (now.rec.opening?.feeratePerKw ?? 250 * rate)) / 1000) + 2 * ANCHOR_SATS;
 	return { units, ...arrives(heldSats - fixed, claims) };
 }

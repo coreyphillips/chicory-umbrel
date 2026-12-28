@@ -29,7 +29,11 @@ const goesOn = (turn) => !!turn && !ENDED.has(turn.phase);
 const holds = ({ phase, held }) => phase === 'stuck' || (!!held && !PASSING.has(phase));
 const lasts = ({ until }) => Date.now() < until - LAST_MS;
 const unitOf = ({ assetId, shortId, name, ticker, decimals, source }) => ({ assetId, shortId, name, ticker, decimals, source });
-const refusalOf = ({ code, extension }) => ({ code: extension?.code ?? code ?? null, retryAt: extension?.details?.retryAt ?? null });
+/** Why there is none, what this side of the channel lacks for it, and from when on it can be asked again. */
+function refusalOf({ code, extension }) {
+	const { needs, retryAt = null } = extension?.details ?? {};
+	return { code: extension?.code ?? code ?? null, shortSats: needs?.side === 'wallet' ? needs.sats : null, retryAt };
+}
 const leftOf = (at) => Math.max(0, at - Date.now());
 /** Of a switch that this app did not begin only the ID of the asset is told, and who is known by it. */
 function unitIn({ to, gives, gets }, units) {
@@ -54,7 +58,8 @@ class AssetSwitch {
 			if (now?.step !== 'open') throw httpError(409, 'NOT_OPEN', 'The channel is not open now.');
 			if (now.payments) throw httpError(409, 'PAYMENT_FIRST', 'A payment is on its way through the channel.');
 			if (now.reserve) throw httpError(409, 'RESERVE_FIRST', 'The primary node has not been paid its part of the channel yet.');
-			const unit = to === BITCOIN ? now.asset : offers.find(({ assetId }) => assetId === to);
+			// From one asset to another it goes by bitcoin.
+			const unit = to === BITCOIN ? now.asset : !now.asset && offers.find(({ assetId }) => assetId === to);
 			if (!unit) throw httpError(409, 'NOT_OFFERED', 'The primary node does not offer this now.');
 			const switching = await this.offer(rec, to, unit);
 			this.assets._save(rec, { leaving: null, switching });
@@ -87,7 +92,7 @@ class AssetSwitch {
 		if (!ok) return { ...asked, id: null, status: 'refused', ...refusalOf(error) };
 		const { quoteId: id, gives, getsAbout: gets, feeSats, keepsSats, receiveUnits, expiresAt: until, warnings } = result;
 		// The primary has one offer at a time, and this one is as good as over.
-		if (!lasts({ until })) return { ...asked, id: null, status: 'refused', code: 'SWITCH_BUSY', retryAt: until };
+		if (!lasts({ until })) return { ...asked, id: null, status: 'refused', code: 'SWITCH_BUSY', shortSats: null, retryAt: until };
 		const unpaid = warnings.find(({ code }) => code === 'UNPAID_INVOICES')?.count ?? 0;
 		return { ...asked, id, status: 'offer', gives, gets, feeSats, keepsSats, receiveUnits, unpaid, until };
 	}
@@ -113,10 +118,10 @@ class AssetSwitch {
 		const { switching } = rec;
 		if (!switching) return undefined;
 		const note = (next) => () => this.assets._save(rec, { switching: next });
-		if (turn?.never) return note({ ...switching, status: 'over', code: 'QUOTE_EXPIRED', retryAt: null });
+		if (turn?.never) return note({ ...switching, status: 'over', code: 'QUOTE_EXPIRED', shortSats: null, retryAt: null });
 		const start = () => this.assets.channel._due(rt.asset, 'start' + switching.id, START_AGAIN_MS, () => this._start(rec));
 		if (turn?.missing) return lasts(switching) ? start() : undefined;
-		if (turn?.phase === 'returned') return note({ ...switching, status: 'over', code: turn.reason, retryAt: null });
+		if (turn?.phase === 'returned') return note({ ...switching, status: 'over', code: turn.reason, shortSats: null, retryAt: null });
 		if (turn) return ENDED.has(turn.phase) ? note(null) : undefined;
 		if (!live) return note(null);
 		// The way out counts by the last one how often it has asked.
@@ -148,9 +153,9 @@ class AssetSwitch {
 				gives: going.gives ?? known.gives ?? null, gets: going.gets ?? known.gets ?? null };
 		}
 		if (!switching || leaving || turn || (switching.status === 'offer' && channel?.step !== 'open')) return null;
-		const { status, id, to, unit, gives, gets, feeSats, keepsSats, receiveUnits, unpaid, until, code, retryAt } = switching;
+		const { status, id, to, unit, gives, gets, feeSats, keepsSats, receiveUnits, unpaid, until, code, shortSats, retryAt } = switching;
 		if (status === 'offer') return { status, id, to, unit, gives, gets, feeSats, keepsSats, receiveUnits, unpaid, leftMs: leftOf(until - LAST_MS) };
-		return { status, id, to, unit, code, retryMs: retryAt === null ? null : leftOf(retryAt) };
+		return { status, id, to, unit, code, shortSats, retryMs: retryAt === null ? null : leftOf(retryAt) };
 	}
 
 	/**
@@ -165,7 +170,7 @@ class AssetSwitch {
 		const tries = last?.tries ?? 0;
 		const next = last ? Math.max(last.at + Math.min(ASK_AGAIN_MOST_MS, ASK_AGAIN_MS * 2 ** (tries - 1)), last.retryAt ?? 0) : 0;
 		const ask = async () => this.assets._save(rec, { switching: await this.offer(rec, BITCOIN, asset, tries + 1) });
-		return { offer, lasts: false, code: last?.code ?? null, nextMs: leftOf(next), act: Date.now() >= next ? ask : undefined };
+		return { offer, lasts: false, code: last?.code ?? null, shortSats: last?.shortSats ?? null, nextMs: leftOf(next), act: Date.now() >= next ? ask : undefined };
 	}
 
 	/** What of the last offer a press on the way out goes on from: a switch under way, an offer that still holds, or why there was none. */
