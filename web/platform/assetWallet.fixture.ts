@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import type { Channel, Leaving, Opening } from './assetChannel.ts';
+import type { Switching } from './assetSwitch.ts';
 import type { AssetWalletState, Coins, Sending } from './assetWallet.ts';
 
 /* What the tests put in place of Chicory's server, for the asset wallet's page and for nothing else. */
@@ -40,6 +41,13 @@ export const channel = (step: Channel['step'], over: Partial<Channel> = {}): Cha
 /** Of a wallet with that channel. */
 export const beside = (over: Partial<Coins> = {}): Coins => coins({ confirmedSats: 25000, freeSats: 0, channel: channel('open'), ...over });
 export const leaving = { requestId: 'l1', address: TO, leastSats: 295373 };
+/** What the primary node offers for that channel. */
+export const offered = (over = {}): Switching =>
+  ({ status: 'offer', id: 'q1', to: offer.assetId, unit: offer, gives: { sats: 264053 }, gets: { assetId: offer.assetId, units: '25695' },
+    feeSats: 4500, keepsSats: 7800, receiveUnits: '12847', unpaid: 0, leftMs: 115000, ...over } as Switching);
+export const turning = (over = {}): Switching =>
+  ({ status: 'agreed', phase: 'confirming', confirmations: 1, needed: 3, to: offer.assetId, unit: offer, feeSats: 4500,
+    gives: { sats: 264053 }, gets: { assetId: offer.assetId, units: '25695' }, ...over });
 export const review = (over = {}): Leaving =>
   ({ ...leaving, status: 'review', heldSats: 296853, openSats: 0, closeSats: 360, sendSats: 380, aboutSats: 296113, ...over });
 export const agreed = (waits: Extract<Leaving, { status: 'agreed' }>['waits'], over = {}): Leaving => ({ ...leaving, status: 'agreed', waits, ...over });
@@ -108,6 +116,9 @@ export class Host {
     }
     if (route === 'POST sending/cancel') this.coins = { ...this.coins, sending: null };
     if (route === 'POST channel') this.coins = { ...this.coins, opening: opening('NOW', plan) };
+    if (route === 'POST switch') this.coins = { ...this.coins, switching: offered({ to: body.to }) };
+    if (route === 'POST switch/confirm') this.coins = { ...this.coins, channel: channel('switching'), switching: turning() };
+    if (route === 'POST switch/cancel') this.coins = { ...this.coins, switching: null };
     if (route === 'POST leaving') this.coins = { ...this.coins, leaving: review() };
     if (route.startsWith('POST leaving/')) assert.equal(body.requestId, this.coins.leaving?.requestId);
     if (route === 'POST leaving/confirm') this.coins = { ...this.coins, leaving: agreed('CLOSING', { leastSats: body.leastSats }) };
