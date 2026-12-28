@@ -189,6 +189,15 @@ function bench(says = {}) {
 	};
 
 	own.disk = () => disk.read('node') ?? { openings: [], payments: [] };
+	/** What the app says to a removal. Its processes and its folder are not of this bench. */
+	own.remove = () => own.ask(async (assets) => {
+		await assets._turn('w', async (rec, rt) => {
+			await assets._refuseIfChannels(rec, rt, 'removed');
+			await assets.coins.refuseIfSending(rec);
+			await assets._refuseIfCoins(rec);
+		}, () => null);
+		return {};
+	});
 	/** The wallet pays somebody, from wherever that was asked. */
 	own.pays = (channel, sats) => {
 		const now = own.disk();

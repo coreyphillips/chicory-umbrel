@@ -134,6 +134,9 @@ test('beside a channel there is no address, and only what it does not need is se
     const { sending: none, deposit } = face({ ...later, channel: channel(step) });
     assert.deepEqual([none, deposit!.note], [null, null], step);
   }
+  // One in trouble needs no coin any more.
+  const trouble = face({ freeSats: 25000, channel: channel('trouble') });
+  assert.deepEqual([trouble.deposit!.note, trouble.sending!.says, trouble.kept], [null, words.sending.how, words.remove.trouble]);
   const { deposit, free, kept, sending: last } = face({ channel: null, leaving: agreed('SENT'), sending: sending('sent') });
   assert.deepEqual([deposit!.title, free, kept, last], ['Coins on the chain', true, words.remove.channel, null]);
   assert.equal(faceOf(seen(wallet(), { address: null, addressFor: null })).kind === 'wallet'

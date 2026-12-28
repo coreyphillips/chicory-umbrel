@@ -31,8 +31,9 @@ export const sending = (status: Sending['status'], requestId = 'r1'): Sending =>
 /** What a deposit of 300,000 sats becomes. */
 export const plan = { amountSats: 274650, feeSats: 350, keptSats: 25000, reserveSats: 2797, laterSats: 0 };
 export const opening = (waits: Opening['waits'], over: Partial<Opening> = {}): Opening => ({ waits, tries: 0, ...over });
+/** Of one in trouble the engine lists nothing on either side. */
 export const channel = (step: Channel['step'], over: Partial<Channel> = {}): Channel =>
-  ({ step, sizeSats: 274650, oursSats: 271853, theirsSats: 2797, payments: 0, blocks: null, needed: 3, reserve: null, ...over });
+  ({ step, sizeSats: 274650, oursSats: step === 'trouble' ? 0 : 271853, theirsSats: step === 'trouble' ? 0 : 2797, payments: 0, blocks: null, needed: 3, reserve: null, ...over });
 /** Of a wallet with that channel. */
 export const beside = (over: Partial<Coins> = {}): Coins => coins({ confirmedSats: 25000, freeSats: 0, channel: channel('open'), ...over });
 export const leaving = { requestId: 'l1', address: TO, leastSats: 295373 };
