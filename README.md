@@ -20,6 +20,10 @@ Chicory mobile build that includes pairing.
 
 ## Wallet features
 
+- A third symbol under a receive QR means Beignet can fund the Lightning
+  channel directly. Share the full Bitcoin URI with its `bgnq` field, keep
+  the receiving wallet online and choose **Pay as direct funding** in
+  Beignet. An Iroh primary works without a Tor fallback.
 - Wide browsers use Chicory desktop’s navigation rail and persistent Activity
   column. Compact browsers use the native panes. Hosts with multiple wallets
   can switch between them in **Settings > Switch wallet**.
