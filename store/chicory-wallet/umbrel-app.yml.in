@@ -26,10 +26,13 @@ gallery:
 dependencies: []
 path: ""
 releaseNotes: >-
-  A wallet starts again after the app's container ends unexpectedly.
-  Before, it could stay down until you restarted the app. If the sender
-  of a deposit cancels it, the channel it went into goes on hold, and the
-  app now shows how much is held, why, and what ends it. A wallet that
-  still has a channel can no longer be removed. All wallets move to
-  Beignet 0.47.11. Before going back to 0.1.13, wait until every deposit
-  and address payment has confirmed and no channel is on hold.
+  Beignet can now fund your Lightning channel directly over Iroh
+  without a Tor fallback. Look for a third symbol under the Receive
+  QR code. Share the full Bitcoin link and keep your wallet online.
+  In Beignet, paste the link into Send on-chain and choose Pay as
+  direct funding. A Lightning invoice alone leaves out this option.
+
+
+  Chicory now uses Beignet 0.47.12. Before going back to 0.1.13,
+  wait until every deposit and address payment has confirmed and
+  no channel is on hold.
