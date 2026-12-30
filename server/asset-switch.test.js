@@ -500,6 +500,32 @@ test('the way out from an asset', async (t) => {
 		}
 	});
 
+	for (const [what, turns, why] of [['on hold', 'held', 'HOLDS'], ['only waits for its blocks']])
+		await t.test(`a switch that ${what === 'on hold' ? 'is ' : ''}${what} beside a primary that is there can ${why ? '' : 'not '}be ended alone after an hour`, async () => {
+			const own = await dollars();
+			own.says.turns = turns;
+			const { leaving: { requestId } } = await own.leave();
+			await own.until(({ channel }) => channel.step === 'switching');
+			for (let i = 0; i < 40; i++) await own.step(MINUTE);
+			own.says.turns = undefined;
+			await own.step();
+			own.says.turns = turns;
+			for (let i = 0; i < 58; i++) await own.step(MINUTE);
+			assert.equal((await own.page()).leaving.force, undefined);
+			for (let i = 0; i < 5; i++) await own.step(MINUTE);
+			const { waits, force } = (await own.page()).leaving;
+			assert.deepEqual([waits, force?.why, force?.units], ['SWITCHING', why, why && null]);
+			if (why) assert.equal((await own.force(requestId, force)).channel.step, 'forced');
+		});
+
+	await t.test('the hour of a hold counts from before anybody asks for the money', async () => {
+		const own = await opened({ turns: 'held' });
+		await agrees(own);
+		for (let i = 0; i < 63; i++) await own.step(MINUTE);
+		const { leaving } = await own.review();
+		assert.equal((await own.agree(leaving)).leaving.force?.why, 'HOLDS');
+	});
+
 	await t.test('no reason of our own leads to the way without the primary', async () => {
 		for (const [says, waits] of [
 			[{ estimated: 31 * MINUTE }, 'NO_FEE'],

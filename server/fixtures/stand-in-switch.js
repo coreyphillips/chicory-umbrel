@@ -56,6 +56,7 @@ function switches({ now, chain, says, node: { live, here, inFlight, save, transa
 	function goOn(opening) {
 		const turn = turnOf(opening);
 		if (!turn || !goesOn(turn)) return;
+		if (turn.phase === 'confirming') turn.held = turns === 'held';
 		if (opening.state) turn.phase = 'closed';
 		else if (turn.phase === 'agreeing' && primary && turns !== 'hangs') {
 			if (turns === 'returns') Object.assign(turn, { phase: 'returned', reason: 'PRIMARY_DECLINED' });
@@ -67,7 +68,7 @@ function switches({ now, chain, says, node: { live, here, inFlight, save, transa
 				Object.assign(turn, { phase: 'confirming', txid: tx.getId() });
 			}
 		} else if (turn.phase === 'confirming' && turns === 'stuck') Object.assign(turn, { phase: 'stuck', held: true });
-		else if (turn.phase === 'confirming' && primary && chain.depth(turn.txid) >= NEEDED) {
+		else if (turn.phase === 'confirming' && !turn.held && primary && chain.depth(turn.txid) >= NEEDED) {
 			const { sats, units } = after(opening, turn);
 			Object.assign(opening, { txid: turn.txid, traded: (opening.traded ?? 0) + here(opening) - sats, units, spent: false });
 			turn.phase = 'done';

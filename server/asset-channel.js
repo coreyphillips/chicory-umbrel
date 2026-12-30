@@ -77,6 +77,8 @@ const endedAlone = ({ row, end }) => end?.alone ?? row.state !== 'CLOSED';
 const costsMore = (one) => endedAlone(one) && (!one.row.auxiliary || one.end.turned);
 /** Whether coins have to stay beside this channel. One that has gone further than this disk needs none, and one that a switch holds still has to be ended. */
 const keepsSome = (live) => !!live && (live.state !== 'ERRORED' || !!live.conversion?.held);
+/** Whether nothing goes on in a switch: its primary is away, or its channel is on hold. Such a hold can end by itself, and then the hour begins anew. */
+const halts = ({ away, state }) => away || !!state?.conversion?.held;
 const active = (sweep) => !!sweep && !['cancelled', 'confirmed'].includes(sweep.status);
 /** Whether an opening has had its time, of which a daemon that was started since only gets `resumesMs`. */
 const hangs = ({ opening }, { startedAt }, resumesMs = RESUMES_MS) => {
@@ -273,7 +275,7 @@ class AssetChannel {
 			const { requestId, address, leastSats } = rec.leaving;
 			return { ...answer, act: first ?? frees ?? act, leaving: { status: 'agreed', requestId, address, leastSats, ...where } };
 		}
-		const holds = ['waiting', 'closing', 'held'].includes(channel?.step) || (channel?.step === 'switching' && now.away);
+		const holds = ['waiting', 'closing', 'held'].includes(channel?.step) || (channel?.step === 'switching' && halts(now));
 		this._stuck(rt, holds && ((await this.assets.coins.feerate(rec, rt)) ? true : null));
 		const { act, reserve = null, opening = null } = live ? await this._live(now, channel) : await this._opening(now);
 		Object.assign(answer, { act: first ?? frees ?? act, channel: channel && { ...channel, reserve }, opening });
@@ -515,7 +517,7 @@ class AssetChannel {
 		if (step === 'opening') return { waits: 'OPENING', act: away || hangs(rec, rt) ? () => this._giveUp(now) : undefined };
 		if (step === 'confirming') return { waits: 'BLOCKS', blocks };
 		if (step === 'closing') return { waits: 'CLOSING', primary: 'holds' };
-		if (step === 'switching') return { waits: 'SWITCHING', ...(away && { primary: 'holds' }) };
+		if (step === 'switching') return { waits: 'SWITCHING', ...(halts(now) && { primary: 'holds' }) };
 		if (step === 'waiting' || step === 'held') return { waits: !rate ? 'NO_FEE' : step === 'held' ? 'STUCK' : 'PRIMARY', primary: 'holds' };
 		if (payments) return { waits: 'PAYMENT' };
 		if (!rate) return { waits: 'NO_FEE', primary: 'ours' };
