@@ -322,7 +322,7 @@ function refusesWithoutModule(bin = process.env.BEIGNET_BIN) {
 function assetModule(bin = process.env.BEIGNET_BIN) {
 	if (!bin) return null;
 	const root = path.resolve(bin, '../../../../..');
-	const [loader, ...packages] = ['assets/loader.js', 'node_modules/@ts-tap/beignet/package.json', 'node_modules/ts-tap/package.json']
+	const [loader, ...packages] = ['assets/loader.js', 'node_modules/@doberge/beignet/package.json', 'node_modules/doberge/package.json']
 		.map((file) => path.join(root, file));
 	return [loader, ...packages].every((file) => fs.existsSync(file)) ? loader : null;
 }
