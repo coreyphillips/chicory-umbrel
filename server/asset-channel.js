@@ -15,6 +15,7 @@ const { ANCHOR_SATS, LEFTOVER_SATS, askChain, endOf } = require('./asset-close')
 const { DEPOSIT, REVIEW_MS, pointOf, sum } = require('./asset-coins');
 const { httpError } = require('./asset-maker');
 const { BITCOIN, goesOn, holds, unitOf } = require('./asset-switch');
+const { config } = require('./config');
 
 const OVER = new Set(['CLOSED', 'FORCE_CLOSED']);
 const CLOSING = new Set(['SHUTTING_DOWN', 'NEGOTIATING_CLOSING']);
@@ -44,8 +45,8 @@ const RESUMES_MS = 120000;
 const PAY_AGAIN_MS = 60000;
 const CLOSE_AGAIN_MS = 30000;
 const SEND_AGAIN_MS = 60000;
-// How long a primary may be away or hold the channel, and how long it may offer nothing that is agreed to.
 const FORCE_MS = 3600000;
+// How long one that is there may offer nothing that is agreed to.
 const NO_OFFER_MS = 172800000;
 const NOTE_MS = 600000;
 // More than this between two looks is a machine that slept.
@@ -66,6 +67,8 @@ const UNPAYABLE = new Set(['SWITCH_NOTHING', 'SWITCH_FEE_SHORT']);
 // Why there is no offer now, where that lies with this wallet and not with its primary.
 const OURS = new Set(['SWITCH_FEERATE', 'ASSETS_STARTING', 'SERVICE_DRAINING', 'RECORDS_UNREADABLE', 'WALLET_ERROR', 'QUOTE_EXPIRED', 'SWITCH_CHANGED']);
 
+/** So long a primary may be away or hold the channel before it can be ended without it. */
+const forceMs = ({ network }) => (network === 'regtest' && config.regtestForceMs) || FORCE_MS;
 const over = ({ state }) => OVER.has(state);
 /** Whether the asset module has a say in what is in this channel. */
 const switched = ({ auxiliary, conversion }) => !!(auxiliary || conversion);
@@ -451,7 +454,7 @@ class AssetChannel {
 			const { act, primary, ...more } = this._closing(now, channel, rate);
 			// Trouble on our side stops both clocks, and never leads to an end without the primary.
 			const who = primary && !rate ? 'ours' : primary;
-			const hour = this._stuck(rt, who === 'ours' ? null : who === 'holds');
+			const hour = this._stuck(rt, who === 'ours' ? null : who === 'holds') >= forceMs(rec);
 			const { long, note } = this._withoutOffer(now, !!who && who !== 'ours');
 			if (hour && !rate) return { act: note, waits: 'NO_FEE' };
 			const why = who === 'useless' ? 'NOTHING' : hour ? 'HOLDS' : long ? 'OFFERS' : null;
@@ -546,18 +549,17 @@ class AssetChannel {
 	}
 
 	/**
-	 * Whether the primary has stood in the way for so long that the channel may
-	 * be ended without it. `holds` is false once it does not, and null while the
-	 * trouble is on our side: that stops this clock and the next one, and sets
-	 * neither back. A new daemon begins this one anew, as its primary has to come
-	 * back first.
+	 * How long the primary has stood in the way by now. `holds` is false once it
+	 * does not, and null while the trouble is on our side: that stops this clock
+	 * and the next one, and sets neither back. A new daemon begins this one anew,
+	 * as its primary has to come back first.
 	 */
 	_stuck({ asset, proc }, holds) {
 		if (holds === null && asset.noOffer) asset.noOffer.last = null;
 		const { ms, at } = asset.stuck.proc === proc ? asset.stuck : { ms: 0, at: null };
 		const passed = holds && at ? Math.min(Date.now() - at, LOOK_MS) : 0;
 		asset.stuck = { proc, ms: holds === false ? 0 : ms + passed, at: holds ? Date.now() : null };
-		return asset.stuck.ms >= FORCE_MS;
+		return asset.stuck.ms;
 	}
 
 	/**

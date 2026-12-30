@@ -49,7 +49,10 @@ const config = {
 	// listen port at (umbrel #193): the container's 9101 to 9130 answer on the
 	// host at this base and the twenty-nine ports after it. Unset outside
 	// Docker, where a listen port is reachable as itself.
-	publicPortBase: process.env.PUBLIC_PORT_BASE ? parseInt(process.env.PUBLIC_PORT_BASE, 10) || null : null
+	publicPortBase: process.env.PUBLIC_PORT_BASE ? parseInt(process.env.PUBLIC_PORT_BASE, 10) || null : null,
+	// For the scripted run of the asset wallet, which cannot wait an hour for
+	// its primary. No other network reads it.
+	regtestForceMs: parseInt(process.env.REGTEST_FORCE_MS || '0', 10)
 };
 
 // One-click Electrum presets. The Umbrel Electrs/Fulcrum apps use fixed
