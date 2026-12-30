@@ -734,6 +734,33 @@ test('a switch from the phone', async (t) => {
 		assert.equal(own.disk().turns.length, 0);
 	});
 
+	await t.test('is one switch when it is pressed twice at once, as a payment is one', async () => {
+		const { own, phone } = await paired(t);
+		const twice = async (action, review) => (await Promise.all([1, 2].map(() => phone.ask(action, review)))).map(({ error, phase, status }) => error ?? phase ?? status);
+		assert.deepEqual(await twice('send', await phone.ask('prepareSend', { request: invoice })), ['completed', 'ALREADY_SUBMITTED']);
+		assert.deepEqual(await twice('convert', await phone.ask('quoteConversion', { to: ASSET })), ['starting', 'SWITCH_IN_PROGRESS']);
+		await own.step();
+		assert.deepEqual([own.calls(PAYS[0]).length, own.calls(START).length, own.disk().turns.length], [1, 1, 1]);
+	});
+
+	await t.test('puts away the look at the way out that somebody has open on the page, and never what was agreed to there', async () => {
+		for (const holds of [opened, dollars]) {
+			const { own, phone } = await paired(t, { holds });
+			const { leaving } = await own.review();
+			const price = await phone.ask('quoteConversion', { to: holds === opened ? ASSET : null });
+			assert.equal(price.error, undefined);
+			const from = own.events.length;
+			assert.equal((await own.agree(leaving)).error, 'REVIEW_GONE');
+			assert.deepEqual(names(own.events.slice(from)).filter((what) => !what.startsWith('GET')), []);
+			assert.equal((await own.leave()).leaving.status, 'agreed');
+			await own.step();
+			const turns = own.disk().turns.length;
+			await phone.ask('convert', price);
+			assert.equal((await phone.ask('quoteConversion', { to: ASSET })).error, 'ALREADY_LEAVING');
+			assert.deepEqual([own.disk().turns.length, own.record().leaving.agreed], [turns, true], holds.name);
+		}
+	});
+
 	await t.test('goes on when the server stops right after the answer', async () => {
 		const { own, phone } = await paired(t);
 		const review = await phone.ask('quoteConversion', { to: ASSET });
@@ -931,6 +958,49 @@ test('a payment in bitcoin and a switch at the same time', async (t) => {
 			seen.add(went.length ? 'paid' : 'switched');
 		}
 		assert.deepEqual([...seen].sort(), ['paid', 'switched']);
+	});
+});
+
+test('the phone is at something, and at any event of that the owner agrees to something else on the page', async (t) => {
+	clock(t);
+	const pays = ['a payment', 'prepareSend', 'send', () => ({ request: invoiceOf({ sats: 1000 }) })];
+	const paysAll = ['a payment of everything', 'prepareSend', 'send', () => ({ request: invoiceOf(), max: true })];
+	const asksFor = (what) => ['a request', 'quoteReceive', 'receive', () => what];
+	const inUnits = [[dollars, ...pays], [dollars, ...asksFor({ amountUnits: '100' })]];
+	const cases = {
+		'a switch': inUnits,
+		'the way out': [...inUnits, [dollars, 'the same switch back', 'quoteConversion', 'convert', () => ({ to: null })], [opened, ...pays], [opened, ...paysAll], [spent, ...asksFor({ amountSats: 100 })]]
+	};
+	for (const [on, list] of Object.entries(cases)) for (const [holds, what, asks, uses, input] of list) await t.test(`${on} during ${what} in ${holds === dollars ? 'units' : 'bitcoin'}`, async () => {
+		const seen = new Set();
+		for (let at = 1, more = true; more; at++) {
+			const { own, phone } = await paired(t, { holds });
+			const review = await phone.ask(asks, input());
+			assert.equal(review.error, undefined);
+			const { switching, leaving } = await (on === 'a switch' ? own.offer(BITCOIN) : own.review());
+			const agree = () => (on === 'a switch' ? own.assets.switches.agree('w', { id: switching.id }) : own.assets.channel.agree('w', leaving));
+			const from = own.events.length;
+			const late = [];
+			let pressed = null;
+			own.before = (event) => {
+				const { switching: turn, leaving: out } = own.record();
+				if ((out?.agreed || turn?.status === 'agreed') && [...PAYS, 'POST /invoice/create', 'POST /x/assets/receive'].includes(event)) late.push(event);
+				if (own.events.length === from + at) pressed = agree().then(() => true, () => false);
+			};
+			const said = await phone.ask(uses, review);
+			more = !!pressed;
+			await pressed;
+			own.before = undefined;
+			assert.deepEqual(late, [], `agreed to at ${at}`);
+			await own.step();
+			await own.block(3);
+			const { sent, payments, turns = [] } = own.disk();
+			const went = [...payments.filter(({ feeSats }) => feeSats), ...sent].filter(({ status }) => status !== 'FAILED').length;
+			const begun = turns.filter(({ id }) => id === review.id).length;
+			assert.deepEqual([went, begun], [uses === 'send' && said.status === 'completed' ? 1 : 0, uses === 'convert' ? 1 : 0], `agreed to at ${at}: ${JSON.stringify(said)}`);
+			seen.add(said.error || said.status === 'failed' ? 'the page' : 'the phone');
+		}
+		assert.deepEqual([...seen].sort(), uses === 'convert' ? ['the phone'] : ['the page', 'the phone']);
 	});
 });
 
