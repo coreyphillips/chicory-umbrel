@@ -49,8 +49,8 @@ test('every route of the engine and of its module is on one side of the fence', 
 	const ofModule = known.filter((route) => route.includes(' /x/'));
 	assert.deepEqual(ROUTES.map(({ method, path }) => `${method} ${path}`).sort(), known.filter((route) => !ofModule.includes(route)).sort(), hint);
 	assert.deepEqual([...ALLOWED].sort(), sides['let through']);
-	if (!installed('@ts-tap/beignet')) return;
-	const { createAssetExtension } = require(path.join(engine, '@ts-tap/beignet/dist/extension.js'));
+	if (!installed('@doberge/beignet')) return;
+	const { createAssetExtension } = require(path.join(engine, '@doberge/beignet/dist/extension.js'));
 	const { id, routes } = createAssetExtension({ role: 'wallet', primaryPeer: () => undefined, backup: 'app' });
 	assert.deepEqual(routes.map(({ method, path }) => `${method} /x/${id}${path}`).sort(), ofModule.sort(), hint);
 });

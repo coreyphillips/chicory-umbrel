@@ -372,13 +372,20 @@ test('asset wallets need an engine that makes and extends them, and the module w
 			fs.writeFileSync(bin, cli);
 			assert.equal(assetWalletsAvailable(bin), available, cli);
 		}
-		const parts = ['assets/loader.js', 'node_modules/@ts-tap/beignet/package.json', 'node_modules/ts-tap/package.json'];
+		const parts = ['assets/loader.js', 'node_modules/@doberge/beignet/package.json', 'node_modules/doberge/package.json'];
 		for (const part of parts) {
 			assert.equal(assetModule(bin), null, `without ${part}`);
 			write(part);
 		}
 		assert.equal(assetModule(bin), path.join(root, 'assets/loader.js'));
 		assert.equal(assetModule(undefined), null);
+
+		const library = path.dirname(parts[1]);
+		write(library + '/package.json', JSON.stringify({ exports: { './extension': './extension.js' } }));
+		write(library + '/extension.js', 'exports.createAssetExtension = (options) => options;');
+		fs.copyFileSync(path.join(__dirname, '../engine/assets/loader.js'), assetModule(bin));
+		const { role, primaryPeer } = require(assetModule(bin)).beignetExtension({ env: { CHICORY_ASSET_PRIMARY: 'a node' } });
+		assert.deepEqual([role, primaryPeer()], ['wallet', 'a node'], "the app's own loader finds the module where the app looks for it");
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
 	}
