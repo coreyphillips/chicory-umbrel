@@ -204,6 +204,11 @@ function bench(says = {}) {
 		const now = own.disk();
 		disk.write('node', { ...now, frozen: { ...now.frozen, [txid + vout]: Number.MAX_SAFE_INTEGER } });
 	};
+	/** By itself, at a later block. */
+	own.lets = (txid, vout = 0) => {
+		const { frozen: { [txid + vout]: gone, ...frozen }, ...now } = own.disk();
+		disk.write('node', { ...now, frozen });
+	};
 	/** The wallet pays somebody, from wherever that was asked. */
 	own.pays = (channel, sats, status = 'COMPLETED') => {
 		const now = own.disk();

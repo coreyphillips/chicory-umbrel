@@ -575,7 +575,7 @@ test('the way out', async (t) => {
 		assert.equal(own.calls('POST /utxo/unfreeze').length, 0);
 	});
 
-	await t.test('a coin that pays for claiming a payment is not sent away, nor waited for', async () => {
+	await t.test('a coin that pays for claiming a payment is not taken from the engine, and whoever does not wait for it goes on without it', async () => {
 		const own = await started({ closes: 'refused' });
 		// It is there when the channel opens, which has enough without it.
 		const claims = own.chain.deposit(20000);
@@ -587,9 +587,12 @@ test('the way out', async (t) => {
 		await own.step();
 		own.holds(claims);
 		for (let i = 0; i < 4; i++) await own.block();
-		const { leaving } = await own.page();
-		await own.agree({ requestId: leaving.requestId, leastSats: leaving.now.leastSats });
-		for (let i = 0; i < 20; i++) await own.step(MINUTE);
+		for (const waits of ['LESS', 'KEPT']) {
+			const { leaving } = await own.page();
+			assert.equal(leaving.waits, waits);
+			await own.agree({ requestId: leaving.requestId, leastSats: leaving.now.leastSats });
+			for (let i = 0; i < 20; i++) await own.step(MINUTE);
+		}
 		await own.block();
 		const page = await own.page();
 		assert.deepEqual([page.leaving, page.confirmedSats, own.calls('POST /utxo/unfreeze').length], [null, 20000, 0]);
