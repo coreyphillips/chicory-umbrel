@@ -1,6 +1,6 @@
 {
   "name": "chicory-umbrel",
-  "version": "0.1.14",
+  "version": "0.1.15",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -20,7 +20,7 @@
     "test:regtest:asset-wallet": "node scripts/regtest/asset-wallet.ts"
   },
   "dependencies": {
-    "@beignet/wallet-core": "github:coreyphillips/beignet-wallet-core#169406b2a2a98afcd7215a6cf81678972f2bd5c9",
+    "@beignet/wallet-core": "github:coreyphillips/beignet-wallet-core#a896f8cdc43d3169f4f95ca2a09ed3c00b60e94c",
     "@coreyphillips/paykit-discovery": "https://codeload.github.com/coreyphillips/paykit-discovery/tar.gz/16ee1577ed6468b26ad8f511238da8a43d43a18a",
     "@nuintun/qrcode": "5.1.0",
     "@zxing/browser": "^0.1.5",
