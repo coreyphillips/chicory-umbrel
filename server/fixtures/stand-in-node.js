@@ -14,6 +14,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { Transaction } = require('bitcoinjs-lib');
+const { invoices } = require('./stand-in-payments');
 const { switches } = require('./stand-in-switch');
 
 const sha256 = (data) => crypto.createHash('sha256').update(data).digest();
@@ -140,10 +141,12 @@ function coinsOn(chain) {
 }
 function transactionsOn(chain) {
 	const known = new Map(chain.all().map((one) => [one.txid, one]));
-	return [...known.values()].filter(({ tx }) => tx.outs.some(isOurs) || tx.ins.some((input) => {
-		const from = known.get(idOf(input))?.tx.outs[input.index];
-		return from && isOurs(from);
-	})).map(({ txid, height }) => ({ txid, confirmed: height > 0, ...(height && { height }) }));
+	return [...known.values()].map(({ tx, txid, height }) => {
+		const spent = tx.ins.map((input) => known.get(idOf(input))?.tx.outs[input.index]).filter((from) => from && isOurs(from));
+		const came = tx.outs.filter(isOurs);
+		const valueSats = sum(came, ({ value }) => value) - sum(spent, ({ value }) => value);
+		return { ours: came.length + spent.length, row: { txid, type: valueSats < 0 ? 'sent' : 'received', valueSats, confirmed: height > 0, ...(height && { height }) } };
+	}).filter(({ ours }) => ours).map(({ row }) => row);
 }
 
 /**
@@ -230,7 +233,7 @@ function node({ disk, memory, chain, says, peer }) {
 	const here = (opening) => opening.sats - theirs(opening) - paymentsOf(opening, 'PENDING');
 	const isOpen = ({ txid }) => chain.depth(txid) >= 3;
 	const live = () => now.openings.find((opening) => !opening.state);
-	const inFlight = ({ id }) => now.payments.filter(({ channel, status }) => channel === id && status === 'PENDING').length;
+	const inFlight = ({ id }) => [...now.payments.filter(({ channel }) => channel === id), ...(now.sent ?? [])].filter(({ status }) => status === 'PENDING').length;
 	const turns = switches({ now, chain, says, node: { live, here, inFlight, save, transaction, locked } });
 	const end = (opening, state, outputs, txid = opening.txid) => {
 		const tx = transaction([{ txid, vout: 0 }], outputs);
@@ -283,6 +286,8 @@ function node({ disk, memory, chain, says, peer }) {
 		turns.settle(opening);
 	}
 
+	const payments = invoices({ now, memory, says, node: { live, here, isAsset: turns.isAsset, isOpen, busy: turns.busy, save } });
+
 	// What an opening takes is frozen on the disk, and held in the memory of each daemon that finds it there.
 	const pledged = now.openings.filter(({ txid }) => !chain.get(txid)).flatMap(({ inputs }) => inputs);
 	const holds = (memory.holds ??= new Map(Object.entries(now.frozen)));
@@ -302,6 +307,11 @@ function node({ disk, memory, chain, says, peer }) {
 		'GET /health': () => ({ status: 'ready', blockHeight: chain.height(), electrumConnected: sees }),
 		'GET /x/assets/info': () => ({ role: 'wallet', ready: runs, reason: runs ? null : 'ASSETS_STARTING', primary: { peer, connected: primary, converts: primary ? converts : null } }),
 		...turns.routes,
+		...payments.routes,
+		'GET /x/assets/history': () => ({ rows: [...turns.rows(), ...payments.rows()].sort((a, b) => b.at - a.at), next: null, now: Date.now() }),
+		'GET /info': () => ({ nodeId: '02' + 'ab'.repeat(32), network: 'regtest', blockHeight: chain.height() }),
+		'GET /peers': () => (peer ? [{ pubkey: peer, state: primary ? 'connected' : 'disconnected' }] : []),
+		'GET /liquidity': () => ({ maxSendableSats: live() && !turns.isAsset(live()) && row(live()).state === 'NORMAL' ? here(live()) : 0 }),
 		'POST /wallet/refresh': () => ({}),
 		'GET /balance': () => ({ onchain: sum(own['GET /utxos'](), ({ valueSats }) => valueSats), lightning: live() ? here(live()) : 0 }),
 		'GET /transactions': () => transactionsOn(chain),
@@ -348,7 +358,7 @@ function node({ disk, memory, chain, says, peer }) {
 		'POST /keysend'({ pubkey, amountSats: sats, metadata }) {
 			const opening = live();
 			if (!opening || row(opening).state !== 'NORMAL' || pubkey !== peer || pays === 'refused') return refuse('PAYMENT_FAILED', 502);
-			now.payments.push({ channel: opening.id, sats, metadata, status: pays ?? 'COMPLETED', createdAt: Date.now() });
+			now.payments.push({ channel: opening.id, paymentHash: crypto.randomBytes(32).toString('hex'), sats, metadata, status: pays ?? 'COMPLETED', createdAt: Date.now() });
 			save();
 			return pays === 'FAILED' ? refuse('PAYMENT_FAILED', 502) : pays === 'PENDING' ? 'silence' : { amountSats: sats, status: 'COMPLETED' };
 		},
@@ -359,7 +369,8 @@ function node({ disk, memory, chain, says, peer }) {
 			return { unfrozen: `${txid}:${index}` };
 		},
 		'GET /payments': ({ metadataKey, metadataValue }) => now.payments.filter(({ metadata }) => metadata[metadataKey] === metadataValue)
-			.map(({ sats, status, metadata, createdAt }) => ({ amountSats: sats, status, direction: 'OUTGOING', metadata, createdAt })),
+			.map(({ sats, incoming, channel, ...payment }) => ({ ...payment, amountSats: sats, direction: incoming ? 'INCOMING' : 'OUTGOING' }))
+			.concat(metadataKey ? [] : payments.listed()),
 		'POST /channel/close'(body) {
 			const opening = find(body);
 			// Neither an asset nor a switch that is under way lets both sides close it together.

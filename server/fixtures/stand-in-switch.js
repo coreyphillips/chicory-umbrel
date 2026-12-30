@@ -100,15 +100,22 @@ function switches({ now, chain, says, node: { live, here, inFlight, save, transa
 		held, reason, at, now: Date.now()
 	});
 
-	function ask(to) {
-		const at = Date.now();
+	/** Why there can be none now, as far as this side alone can say. */
+	function stops(to) {
 		const opening = live();
 		if (to !== BITCOIN && to !== ASSET) return refuse('INVALID_PARAMS', undefined, 400);
 		if (!opening) return refuse('NO_CHANNEL');
 		if (open()) return refuse(open().held ? 'CHANNEL_HELD' : 'SWITCH_IN_PROGRESS');
 		if (!primary) return refuse('PEER_UNREACHABLE', undefined, 503);
 		if (inFlight(opening)) return refuse('SWITCH_BUSY');
-		if ((to === BITCOIN) !== isAsset(opening)) return refuse('SWITCH_NOTHING');
+		return (to === BITCOIN) === isAsset(opening) ? null : refuse('SWITCH_NOTHING');
+	}
+
+	function ask(to) {
+		const at = Date.now();
+		const stopped = stops(to);
+		if (stopped) return stopped;
+		const opening = live();
 		const holds = holdsOf(opening);
 		const last = now.quote?.expiresAt > at && !now.turns.some(({ id }) => id === now.quote.quoteId) ? now.quote : null;
 		if (last) return last.to === to && last.holds === holds ? shown(last) : refuse('SWITCH_BUSY', { retryAt: last.expiresAt });
@@ -183,7 +190,8 @@ function switches({ now, chain, says, node: { live, here, inFlight, save, transa
 		return said;
 	};
 	return {
-		goOn, settle, sideOf,
+		goOn, settle, sideOf, isAsset,
+		rows: () => now.turns.map((turn) => ({ ...answer(turn), kind: 'switch' })),
 		/** What the engine's row of a channel says of it. */
 		row(opening) {
 			const turn = turnOf(opening);
@@ -197,6 +205,10 @@ function switches({ now, chain, says, node: { live, here, inFlight, save, transa
 		routes: {
 			'GET /x/assets/assets': () => (primary && says.offers !== null ? Array(says.offers ?? 1).fill(UNIT) : refuse('PEER_UNREACHABLE', undefined, 503)),
 			'GET /x/assets/state': kept(state),
+			'GET /x/assets/switch'({ to }) {
+				const { code = null, details } = stops(to)?.error.extension ?? {};
+				return { can: !code, reason: code, ...details, warnings: [], now: Date.now() };
+			},
 			'POST /x/assets/switch/quote': kept(({ to }) => ask(to)),
 			'POST /x/assets/switch/start': kept(({ quoteId }) => start(quoteId)),
 			'GET /x/assets/switch/status'({ id }) {
@@ -208,4 +220,4 @@ function switches({ now, chain, says, node: { live, here, inFlight, save, transa
 	};
 }
 
-module.exports = { ASSET, BITCOIN, UNIT, switches };
+module.exports = { ASSET, BITCOIN, UNIT, refuse, switches };

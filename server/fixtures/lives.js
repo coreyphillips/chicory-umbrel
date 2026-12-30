@@ -60,20 +60,23 @@ function emptied(own, least) {
 /** Everything at most this often, in one state of the wallet, its daemon and the chain. */
 const ALIKE = 4;
 
-/** The same life again for everything that can go wrong at each different moment of it. */
-async function wherever(t, says, live) {
+/** The same life again for everything that can go wrong at each different moment of it. Nothing goes wrong in what comes `first`. */
+async function wherever(t, says, live, first = async () => {}) {
 	const plain = bench(says);
+	await first(plain);
+	const from = plain.events.length;
 	plain.tracing = true;
 	await live(plain);
 	const seen = new Map();
 	let runs = 0;
-	for (const [i, event] of plain.events.entries()) {
+	for (const [i, event] of plain.events.slice(from).entries()) {
 		const moment = event.what + event.state;
 		seen.set(moment, (seen.get(moment) ?? 0) + 1);
 		if (seen.get(moment) > ALIKE) continue;
 		for (const fault of plain.faultsOf(event)) {
 			const own = bench(says);
-			own.faults.set(i + 1, fault);
+			await first(own);
+			own.faults.set(own.events.length + i + 1, fault);
 			await live(own).catch((err) => {
 				err.message = `${fault} at ${i + 1}, ${event.what} ${JSON.stringify(event.given)}: ${err.message}`;
 				throw err;

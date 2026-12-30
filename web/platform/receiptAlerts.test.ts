@@ -165,3 +165,36 @@ test('internal, unavailable, reverted and incomplete channel funding evidence st
     assert.equal(observer.isConfirmed(`funding:${txid}`), false);
   }
 });
+
+test('units that arrive are a receipt by their payment hash, whatever they are worth in bitcoin', () => {
+  const unit = { assetId: 'd'.repeat(64), shortId: 'dddddd\u{2026}dddddd', name: 'Regtest dollars', ticker: 'TUSD', decimals: 2, source: 'issuer' };
+  const inUnits = (letter: string, units: string | null, over: Partial<Activity> = {}) =>
+    row({ id: `payment:${letter.repeat(64)}`, paymentHash: letter.repeat(64), amountSats: 0, asset: { unit, units }, ...over });
+  const known = (letter: string) => `lightning:${letter.repeat(64)}` as const;
+  const observer = new ReceiptObserver();
+  assert.deepEqual(observer.observe(snap([inUnits('1', '500')])), [], 'what was there before is no news');
+  assert.deepEqual(observer.observe(snap([
+    inUnits('2', '500'), inUnits('3', '18446744073709551115', { amountSats: 5000 }), inUnits('4', '700', { asset: { unit: { ...unit, assetId: 'e'.repeat(64) }, units: '700' } }),
+    inUnits('5', '900', { asset: { unit: 'unknown', units: '900' } }), inUnits('6', null), row({ id: 'payment:7', paymentHash: '7'.repeat(64) }),
+    inUnits('8', '100', { kind: 'request', status: 'pending' }), inUnits('9', '100', { kind: 'sent' }), inUnits('a', '100', { status: 'failed', asset: { unit, units: '100', lost: true } }),
+  ])), ['2', '3', '4', '5', '6', '7'].map(known));
+  const said = (...letters: string[]) => observer.summarize(letters.map(known));
+  assert.deepEqual(said('2'), { count: 1, method: 'lightning', amountText: '5.00 TUSD' });
+  assert.deepEqual(said('2', '3'), { count: 2, method: 'lightning', amountText: '184,467,440,737,095,516.15 TUSD' });
+  for (const other of ['4', '5', '6', '7']) assert.deepEqual(said('2', other), { count: 2, method: 'lightning' }, other);
+  for (const alone of ['5', '6']) assert.deepEqual(said(alone), { count: 1, method: 'lightning' }, alone);
+  assert.deepEqual(said('7'), { count: 1, method: 'lightning', amountSats: 150 });
+  assert.deepEqual(observer.observe(snap([inUnits('2', '500'), inUnits('8', '100')])), [known('8')], 'each once');
+
+  const textOf = (over: Partial<typeof unit | { [key in keyof typeof unit]: null }>, units = '123456') => {
+    observer.observe(snap([inUnits('2', units, { asset: { unit: { ...unit, ...over } as typeof unit, units } })]));
+    return said('2')?.amountText;
+  };
+  assert.equal(textOf({ ticker: null }), '1,234.56 Regtest dollars');
+  assert.equal(textOf({ decimals: 0 }, '18446744073709551615'), '18,446,744,073,709,551,615 TUSD');
+  assert.equal(textOf({ ticker: null, name: 'x'.repeat(64) }), '1,234.56 ' + 'x'.repeat(31));
+  assert.equal(textOf({ ticker: null, name: '\u{1F4B5}'.repeat(64) }), '1,234.56 ' + '\u{1F4B5}'.repeat(15), 'the phone counts to 40 as this does, and no character is cut in half');
+  assert.equal(textOf({ ticker: null, name: 'Dollars\n\tof \u{0}\u{202e}\u{2028}the "test"' }), '1,234.56 Dollars of the "test"');
+  assert.equal(textOf({ ticker: null, name: null }), undefined, 'an asset that nobody names');
+  assert.equal(textOf({ decimals: null }), undefined);
+});
