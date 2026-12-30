@@ -1040,13 +1040,16 @@ test('what comes home from the wallet\'s own channel is told as no payment that 
 		const came = ({ activity }) => activity.filter(({ kind }) => kind === 'received').map(({ amountSats }) => amountSats);
 		const seen = await phone.ask('snapshot');
 		assert.deepEqual([seen.balance.totalSats, came(seen)], [0, [DEPOSIT]], holds.name);
-		// Nor is it one when a part of the look is lost.
-		for (let at = 1, more = true; more; at++) {
+		// Nor is it one when a part of the first look after a start is lost, other than what the chain says, nor in the next look.
+		for (let at = 1; ; at++) {
+			own.boot();
 			const from = own.events.length;
 			own.faults.set(from + at, 'lost');
 			const said = await phone.ask('snapshot');
-			more = own.events.length >= from + at;
-			if (!said.error) assert.deepEqual(came(said), [DEPOSIT], own.events[from + at - 1]?.what);
+			if (own.events.length < from + at) break;
+			const { what } = own.events[from + at - 1];
+			if (!said.error && what !== 'chain') assert.deepEqual(came(said), [DEPOSIT], what);
+			assert.deepEqual(came(await phone.ask('snapshot')), [DEPOSIT], 'after a lost ' + what);
 		}
 	}
 });
