@@ -116,6 +116,7 @@ test('asset wallets', { concurrency: 8 }, async (t) => {
 		const before = standIn.asked(id).length;
 		await own.run();
 		await reaches(id, 'STARTING');
+		await until(async () => (await state(id)).module, 'the first word of the module');
 		await sleep(1000);
 		const waiting = await state(id);
 		assert.deepEqual([waiting.running, waiting.ready, waiting.reason.code, waiting.module.reason], [true, false, 'STARTING', 'ASSETS_STARTING']);
