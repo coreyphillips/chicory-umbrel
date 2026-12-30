@@ -1101,10 +1101,29 @@ test('what the chain says of an end', async (t) => {
 		chain.mine();
 		assert.deepEqual(await end(first), alone(0, 28840, commitment, first));
 		chain.send(second);
-		assert.deepEqual(await end(first, second), alone(0, 0, commitment, first, second));
+		assert.deepEqual(await end(first, second), alone(0, 0, commitment, second, first));
 		chain.mine(4);
 		assert.equal((await end(first, second)).depth, 4);
 		assert.equal((await end(second)).depth, 0);
+	});
+
+	for (const [localSats, payment] of [[20000, 45000], [50000, 20000]]) await t.test(`a payment of ${payment} sats that comes back before our part is not taken for it`, async () => {
+		const { chain, funding, end } = channel(localSats, 'FORCE_CLOSED');
+		const send = (from, vout, ...outputs) => transaction([{ txid: from.getId(), vout }], outputs);
+		const owedSats = localSats - 500 - 660;
+		const commitment = numbered(send(funding, 1, [locked('a'), 330], [locked('b'), 330], [locked('payment'), payment], [locked('ours'), owedSats],
+			[locked('primary'), 98840 - payment - owedSats]));
+		const claim = send(commitment, 2, [ours('payment'), payment - 1000]);
+		const part = send(commitment, 3, [ours('ours'), owedSats - 1000]);
+		chain.send(commitment);
+		chain.send(claim);
+		chain.mine(5);
+		const alone = (depth, still, ...txs) => ({ ...plain, alone: true, depth, owedSats: still, txids: txs.map((tx) => tx.getId()) });
+		assert.deepEqual(await end(claim), alone(0, owedSats, commitment));
+		chain.send(part);
+		assert.deepEqual(await end(claim, part), alone(0, 0, commitment, part), 'it is not in a block yet');
+		chain.mine(2);
+		assert.deepEqual(await end(claim, part), alone(2, 0, commitment, part));
 	});
 
 	/** One side's own ending of a channel in this transaction: two small outputs, ours and the other one's. */

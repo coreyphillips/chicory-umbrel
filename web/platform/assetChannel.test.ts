@@ -79,7 +79,7 @@ test('a channel is what the wallet and the chain say of it', () => {
     [channel('forced', { oursSats: null, owedSats: null, units: true, asset: null }), text.steps.forced, [], [text.slow, text.lies]],
     [channel('forced', { oursSats: null, owedSats: null, units: false }), text.steps.forced, [], [text.slow]],
     [channel('closed', { owedSats: null, units: null }), text.unknown, [], []],
-    [channel('forced', { owedSats: null }), text.unknown, [], []],
+    [channel('forced', { owedSats: null, units: null }), text.unknown, [], []],
   ] as [Channel, string, ChannelFace['figures'], string[], string?, boolean?][])
     assert.deepEqual(channelFace(beside({ channel: one })), { about: null, says, wrong, figures, notes, press }, JSON.stringify(one));
   assert.equal(channelFace(coins({ leaving: agreed('SENDING') })), null, 'the way out tells the rest');

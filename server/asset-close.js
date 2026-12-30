@@ -102,13 +102,18 @@ async function endOf(ask, { fundingTxid, fundingOutputIndex, localBalanceSats, a
 	// beside it, and comes in a transaction of its own, a day later or more.
 	const values = end.tx.outs.map(({ value }) => value);
 	const fee = funding.outs[fundingOutputIndex].value - values.reduce((sum, value) => sum + value, 0);
-	let owedSats = turned ? Infinity : localBalanceSats - fee - ANCHOR_SATS * values.filter((value) => value === ANCHOR_SATS).length;
+	const partSats = turned ? Infinity : localBalanceSats - fee - ANCHOR_SATS * values.filter((value) => value === ANCHOR_SATS).length;
+	const off = ({ value }) => Math.abs(value - partSats);
+	const fits = (part) => partSats >= LEFTOVER_SATS && off(part) < LEFTOVER_SATS;
+	const parts = [];
+	for (const [index, value] of values.entries()) if (value >= LEFTOVER_SATS) parts.push({ value, by: await spender(end.txid, end.tx, index) });
+	const taken = parts.filter(({ by }) => by && own.has(by.txid)).sort((a, b) => off(a) - off(b));
+	// A payment that was on its way comes back beside our part. While an output of just our size lies there, that one is still to come.
+	const locked = !taken.some(fits) && parts.some((part) => !part.by && fits(part));
+	let owedSats = partSats;
 	const came = [end];
-	for (const [index, value] of values.entries()) {
+	for (const { value, by } of locked ? [] : taken) {
 		if (owedSats < LEFTOVER_SATS) break;
-		if (value < LEFTOVER_SATS) continue;
-		const by = await spender(end.txid, end.tx, index);
-		if (!by || !own.has(by.txid)) continue;
 		owedSats -= value;
 		came.push(by);
 	}
