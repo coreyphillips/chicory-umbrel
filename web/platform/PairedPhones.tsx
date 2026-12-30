@@ -3,7 +3,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { copyText } from './clipboard';
 import { AndroidReceiptSettings } from './AndroidReceiptSettings';
-import { phoneAdmin } from './phoneAdmin';
+import { phoneAdmin, phonesPath, phoneWords } from './phoneAdmin';
 import { Glyph } from '../chicory/src/design/glyphs';
 import { palette } from '../chicory/src/design/palette';
 
@@ -40,11 +40,12 @@ function PairingCode({ invite, onExpire }: { invite: Invite; onExpire: () => voi
   </section>;
 }
 
-export function PairedPhones({ walletId, name, network, children }: {
-  walletId: string; name: string; network: string;
+export function PairedPhones({ walletId, name, network, asset = false, children }: {
+  walletId: string; name: string; network: string; asset?: boolean;
   children: (open: () => void) => ReactNode;
 }) {
-  const phonesPath = '/api/wallets/' + encodeURIComponent(walletId) + '/phones';
+  const path = phonesPath(walletId, asset);
+  const text = phoneWords[asset ? 'asset' : 'bitcoin'];
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
   const [phones, setPhones] = useState<Phones>({ pending: [], devices: [] });
@@ -74,7 +75,7 @@ export function PairedPhones({ walletId, name, network, children }: {
       const version = sequence.current;
       try {
         if (changing.current) return;
-        const result = await phoneAdmin<Phones>(phonesPath);
+        const result = await phoneAdmin<Phones>(path);
         if (stopped || version !== sequence.current) return;
         applyList(result);
       } catch { if (!stopped && version === sequence.current) setRefreshFailed(true); }
@@ -86,7 +87,7 @@ export function PairedPhones({ walletId, name, network, children }: {
     }
     void refresh();
     return () => { stopped = true; clearTimeout(timer); modal?.close(); };
-  }, [open, phonesPath]);
+  }, [open, path]);
 
   const expires = invite?.expires ?? phones.pending[0]?.expires;
   function expire() {
@@ -131,7 +132,7 @@ export function PairedPhones({ walletId, name, network, children }: {
       if (!current()) return;
       succeeded?.();
       try {
-        const result = await phoneAdmin<Phones>(phonesPath);
+        const result = await phoneAdmin<Phones>(path);
         if (current()) applyList(result);
       } catch { if (current()) setRefreshFailed(true); }
     } catch (e) {
@@ -157,7 +158,7 @@ export function PairedPhones({ walletId, name, network, children }: {
   }
   async function showCode() {
     const version = sequence.current;
-    const { uri, expires } = await phoneAdmin<{ uri: string; expires: number }>(phonesPath + '/invite', 'POST');
+    const { uri, expires } = await phoneAdmin<{ uri: string; expires: number }>(path + '/invite', 'POST');
     const image = await QRCode.toDataURL(uri, {
       scale: 6, margin: 4, errorCorrectionLevel: 'M', color: { dark: palette.ink, light: palette.cream },
     });
@@ -171,16 +172,18 @@ export function PairedPhones({ walletId, name, network, children }: {
       </header>
       <p className="host-wallet-caption">{name} · {network}</p>
       {invite && <PairingCode invite={invite} onExpire={expire} />}
+      {invite && text.scan && <p>{text.scan}</p>}
       {phones.pending.map(phone => <section key={phone.deviceId} className="pairing-claim">
         <h3>{phone.label}</h3>
         <p>Compare this code with the one displayed on your phone.</p>
         <strong className="paired-phones-code">{phone.code}</strong>
-        <label><input type="checkbox" checked={spend === phone.code} onChange={e => setSpend(e.target.checked ? phone.code : '')} /> Allow this phone to send payments</label>
+        <label><input type="checkbox" checked={spend === phone.code} onChange={e => setSpend(e.target.checked ? phone.code : '')} /> {text.spend}</label>
+        {text.gives && <p>{text.gives}</p>}
         <button type="button" className="host-dialog-primary" disabled={!!busy}
-          onClick={() => void change(phone.code, () => phoneAdmin(phonesPath + '/approve', 'POST',
+          onClick={() => void change(phone.code, () => phoneAdmin(path + '/approve', 'POST',
             { deviceId: phone.deviceId, code: phone.code, spend: spend === phone.code }), () => setSpend(''))}>Codes match, approve phone</button>
         <button type="button" className="host-dialog-link" disabled={!!busy}
-          onClick={() => void change(phone.code, () => phoneAdmin(phonesPath + '/' + phone.deviceId, 'DELETE'))}>Decline</button>
+          onClick={() => void change(phone.code, () => phoneAdmin(path + '/' + phone.deviceId, 'DELETE'))}>Decline</button>
         {errorFor(phone.code)}
       </section>)}
       {expired && <p role="status">Pairing code expired.</p>}
@@ -191,7 +194,7 @@ export function PairedPhones({ walletId, name, network, children }: {
       {errorFor('invite')}
       {phones.devices.map(phone => <section key={phone.deviceId} className="paired-device">
         <div className="paired-device-row">
-          <div><h3>{phone.label}</h3><p>{phone.spend ? 'Can view, receive and send payments' : 'Can view and receive payments'}</p></div>
+          <div><h3>{phone.label}</h3><p>{phone.spend ? text.can : 'Can view and receive payments'}</p></div>
           <button type="button" className="paired-device-action" hidden={confirming === phone.deviceId} disabled={!!busy}
             onClick={event => {
               revokeButton.current = event.currentTarget; setActionError(null);
@@ -203,7 +206,7 @@ export function PairedPhones({ walletId, name, network, children }: {
           <div className="paired-revoke-actions">
             <button type="button" ref={keepButton} disabled={!!busy} onClick={cancelRevoke}>Keep paired</button>
             <button type="button" className="paired-confirm-revoke" disabled={!!busy}
-              onClick={() => void change(phone.deviceId, () => phoneAdmin(phonesPath + '/' + phone.deviceId, 'DELETE'), () => {
+              onClick={() => void change(phone.deviceId, () => phoneAdmin(path + '/' + phone.deviceId, 'DELETE'), () => {
                 setPhones(list => ({ ...list, devices: list.devices.filter(device => device.deviceId !== phone.deviceId) }));
                 setConfirming(null);
               })}>{busy === phone.deviceId ? 'Revoking…' : 'Revoke phone'}</button>

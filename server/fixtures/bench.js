@@ -8,6 +8,7 @@
 const { mock } = require('node:test');
 const { AssetWallets } = require('../asset-wallets');
 const { chainOf, inMemory, node } = require('./stand-in-node');
+const { paid } = require('./stand-in-payments');
 const { ASSET } = require('./stand-in-switch');
 
 const PEER = '02' + '11'.repeat(32);
@@ -30,7 +31,8 @@ function bench(says = {}) {
 		asked: 0
 	};
 	const disk = inMemory();
-	let kept = JSON.stringify({ id: 'w', name: 'Dollars', network: 'regtest', assets: true, electrum: {}, primary: PEER + '@127.0.0.1:9735', phrasePending: false });
+	let kept = JSON.stringify({ id: 'w', name: 'Dollars', network: 'regtest', assets: true, electrum: {}, primary: PEER + '@127.0.0.1:9735', phrasePending: false,
+		files: 'f1'.repeat(32) });
 	let memory;
 	let life;
 	let late = [];
@@ -49,14 +51,16 @@ function bench(says = {}) {
 		const record = JSON.parse(kept);
 		const runtime = {};
 		const registry = {
-			asset: () => record,
+			get: () => undefined,
+			asset: (id = 'w') => (id === 'w' ? record : undefined),
 			assetList: () => [record],
 			upsertPersisted(rec) {
 				own.write(rec);
 				Object.assign(record, rec);
 			}
 		};
-		own.assets = new AssetWallets({ registry, runtimeState: () => runtime, _log: (id, line) => own.log.push(line) });
+		own.assets = new AssetWallets({ registry, runtimeState: () => runtime, _log: (id, line) => own.log.push(line),
+			paths: () => ({ base: own.folder }), engineVersion: '0.47.12' });
 		own.rt = own.assets._live('w');
 		daemonStarts();
 		const mine = life;
@@ -109,8 +113,8 @@ function bench(says = {}) {
 	own.event = async (mine, what, given, does) => {
 		if (life !== mine) throw new Stopped();
 		const at = note(what, given);
-		const fault = own.faults.get(at);
 		own.before?.(what);
+		const fault = own.faults.get(at);
 		for (const act of late.splice(0)) await act().catch(() => {});
 		const really = async () => {
 			own.events[at - 1].done = true;
@@ -135,6 +139,7 @@ function bench(says = {}) {
 		return answer;
 	};
 
+	own.stopped = () => !life;
 	/** What can go wrong at this event. */
 	own.faultsOf = ({ what }) => (what === 'write' ? ['stops before', 'fails', 'stops after']
 		: LOOKS.test(what) ? ['lost', 'stops before', 'daemon ends before']
@@ -218,6 +223,12 @@ function bench(says = {}) {
 	own.spends = (units = 0) => {
 		const { openings, ...now } = own.disk();
 		disk.write('node', { ...now, openings: openings.map((opening) => (opening.state ? opening : { ...opening, units, spent: !units })) });
+	};
+	/** Somebody pays a request of the wallet's. */
+	own.paid = (paymentHash, sats) => {
+		const now = own.disk();
+		paid(now, paymentHash, sats);
+		disk.write('node', now);
 	};
 	/** What the app says to a removal. Its processes and its folder are not of this bench. */
 	own.remove = (consent) => own.ask(async (assets) => {

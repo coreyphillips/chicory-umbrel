@@ -5,11 +5,14 @@ const { mountAmountFormat } = require('./amount-format');
 const path = require('node:path');
 const { PhonePairing, fail } = require('./phone-pairing');
 const { PhoneTransport } = require('./phone-transport');
+const { createAssetPhones } = require('./asset-phone');
 const { createControllerWalletClient } = require('./controller-wallet');
 const { createReceiptDelivery } = require('./receipt-delivery');
 
-function mountPhoneControl(app, { manager, dataDir, origin, strictGuard }) {
-  const createClient = options => createControllerWalletClient({ ...options, origin });
+function mountPhoneControl(app, { manager, assets, dataDir, origin, strictGuard }) {
+  const { registry } = manager;
+  const phones = createAssetPhones(assets);
+  const createClient = options => registry.asset(options.walletId) ? phones.client(options) : createControllerWalletClient({ ...options, origin });
   const pairing = new PhonePairing({ manager, file: path.join(dataDir, 'phone-control', 'pairing.json'), createClient });
   const getAmountFormat = mountAmountFormat(app, dataDir, strictGuard);
   let delivery;
@@ -51,8 +54,10 @@ function mountPhoneControl(app, { manager, dataDir, origin, strictGuard }) {
   // Close the endpoint after the last invitation or grant goes away.
   const timer = setInterval(() => { void resume().catch(() => {}); }, 60_000);
   timer.unref();
-  const base = '/api/wallets/:id/phones';
-  app.use(base, strictGuard, browserOrigin('x-chicory-pairing', 'Open paired phones in Chicory settings.'));
+  // The page asks for those of an asset wallet beside all else of one.
+  const bases = ['/api/wallets/:id/phones', '/api/asset-wallets/:id/phones'];
+  const at = route => bases.map(base => base + route);
+  app.use(bases, strictGuard, browserOrigin('x-chicory-pairing', 'Open paired phones in Chicory settings.'));
   function handle(fn) {
     return async (req, res) => {
       try { res.json({ ok: true, result: await fn(req) }); }
@@ -77,15 +82,19 @@ function mountPhoneControl(app, { manager, dataDir, origin, strictGuard }) {
   });
   app.get(settingsRoute, receiptSettings);
   app.put(settingsRoute, receiptSettings);
-  app.get(base, handle(req => pairing.list(req.params.id)));
-  app.post(base + '/invite', handle(async req => {
+  app.use(bases[1], (req, res, next) => {
+    if (registry.asset(req.params.id)) next();
+    else handle(() => fail('WALLET_UNAVAILABLE', 'Choose an available wallet.', 404))(req, res);
+  });
+  app.get(bases, handle(req => pairing.list(req.params.id)));
+  app.post(at('/invite'), handle(async req => {
     pairing.record(req.params.id);
     issuing++;
     try { return pairing.invite(req.params.id, await listener.address()); }
     finally { issuing--; }
   }));
-  app.post(base + '/approve', handle(req => pairing.approve(req.params.id, req.body || {})));
-  app.delete(base + '/:deviceId', handle(req => pairing.revoke(req.params.id, req.params.deviceId)));
+  app.post(at('/approve'), handle(req => pairing.approve(req.params.id, req.body || {})));
+  app.delete(at('/:deviceId'), handle(req => pairing.revoke(req.params.id, req.params.deviceId)));
   return {
     resume,
     async close() {

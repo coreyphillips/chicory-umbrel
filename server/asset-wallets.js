@@ -578,4 +578,4 @@ function nothingKnown() {
 	};
 }
 
-module.exports = { AssetWallets };
+module.exports = { AssetWallets, REASONS };

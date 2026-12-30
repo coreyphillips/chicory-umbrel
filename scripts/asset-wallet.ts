@@ -11,6 +11,7 @@ import {
 } from '../web/platform/assetWallet.fixture.ts';
 import { words, type Coins } from '../web/platform/assetWallet.ts';
 import { decodeQrPixels } from '../web/platform/decodeQrImage.ts';
+import { phoneWords } from '../web/platform/phoneAdmin.ts';
 
 /*
  * The asset wallet's dialog in a browser, over a stand-in for Chicory's server
@@ -79,10 +80,13 @@ const flaws = (dialog: Locator, size: string) => dialog.evaluate((node, fontSize
   document.documentElement.style.fontSize = fontSize;
   const found = [...node.querySelectorAll<HTMLElement>('*')].flatMap(each => {
     const control = each.matches('button, [role="button"], input, textarea');
-    const name = each.ariaLabel || each.innerText || (each as HTMLInputElement).labels?.[0]?.innerText;
+    const label = (each as HTMLInputElement).labels?.[0];
+    const name = each.ariaLabel || each.innerText || label?.innerText;
+    // A box is touched anywhere on its label.
+    const touched = each.matches('[type="checkbox"]') && label ? label : each;
     // One pixel wide is a line that is only read out.
     const flaw = !each.matches('input, textarea') && each.clientWidth > 1 && each.scrollWidth > each.clientWidth + 1 ? 'is cut off'
-      : control && each.getBoundingClientRect().height < 43.5 ? 'is too small'
+      : control && touched.getBoundingClientRect().height < 43.5 ? 'is too small'
       : control && !name ? 'has no name' : null;
     return flaw ? [`${each.outerHTML.slice(0, 120)} ${flaw}`] : [];
   });
@@ -265,6 +269,40 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     await sound('words-again');
     await button('Hide phrase').press('Enter');
     await expect(word).toHaveCount(0);
+
+    // A phone gets the code of this wallet, and what it can do here is said before it is let do it.
+    const paired = { pending: [] as object[], devices: [] as object[] };
+    const asked: [string, unknown][] = [];
+    await page.route('**/api/asset-wallets/w1/phones**', async route => {
+      const request = route.request();
+      const act = request.method() + ' ' + new URL(request.url()).pathname.split('/phones')[1];
+      if (act !== 'GET ') asked.push([act, request.postDataJSON()]);
+      assert.equal(request.headers()['x-chicory-pairing'], '1');
+      if (act === 'POST /approve') Object.assign(paired, { pending: [], devices: [{ deviceId: 'd1', label: 'My phone', spend: true }] });
+      await route.fulfill({ json: { ok: true, result: act === 'POST /invite' ? { uri: 'chicory://pair?v=2', expires: Date.now() + 300000 } : paired } });
+    });
+    const opener = button(words.phones.open);
+    await opener.press('Enter');
+    const phones = page.getByRole('dialog', { name: 'Paired phones' });
+    await phones.getByRole('button', { name: 'Pair a phone', exact: true }).press('Enter');
+    await expect(phones.getByText(phoneWords.asset.scan!)).toBeVisible();
+    paired.pending = [{ deviceId: 'd1', label: 'My phone', code: '012345', expires: Date.now() + 300000 }];
+    const consent = phones.getByRole('checkbox', { name: phoneWords.asset.spend });
+    await expect(consent).not.toBeChecked();
+    await expect(phones.getByText(phoneWords.asset.gives!)).toBeVisible();
+    for (const size of [DESKTOP, PHONE, NARROW]) {
+      await page.setViewportSize(size);
+      assert.deepEqual(await flaws(phones, '100%'), [], `the phones, ${size.width} wide`);
+    }
+    await page.setViewportSize(DESKTOP);
+    await picture('phones', phones);
+    await consent.check();
+    await phones.getByRole('button', { name: 'Codes match, approve phone' }).press('Enter');
+    await expect(phones.getByText(phoneWords.asset.can)).toBeVisible();
+    assert.deepEqual(asked, [['POST /invite', {}], ['POST /approve', { deviceId: 'd1', code: '012345', spend: true }]]);
+    await page.keyboard.press('Escape');
+    await expect(phones).toHaveCount(0);
+    await expect(opener).toBeFocused();
 
     // One node. The one of the wallet beside it is there already.
     const uri = field(words.primary.label);
