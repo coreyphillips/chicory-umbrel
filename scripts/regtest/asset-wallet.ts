@@ -211,8 +211,8 @@ function between(deposit: string, last: string) {
   };
 }
 
-/** A payment moves parts of a sat, and the wallet names whole ones. */
-const same = (sats: number, others: number) => Math.abs(sats - others) <= 1;
+/** A payment moves parts of a sat. The wallet names whole ones, and a switch and a closing each leave only those. */
+const same = (sats: number, others: number) => Math.abs(sats - others) <= 2;
 
 let address: string;
 let assetId: string;
@@ -462,17 +462,33 @@ try {
   await press('/leaving/confirm', { requestId: blind.requestId, leastSats: null });
   const { leaving: { force } } = await settled('the last way out', ({ leaving }) => leaving.force);
   assert.deepEqual([force.why, force.units], ['HOLDS', true]);
-  const endAlone = (least: number) => press('/leaving/force', { requestId: blind.requestId, leastSats: least }).catch(() => {});
-  await killAt('ending the channel without its primary', () => endAlone(force.leastSats));
-  // Killed before the engine heard of it, nothing has happened, and the page offers it again.
-  await until('the end alone', async () => {
+  const pressed: number[] = [];
+  const endAlone = ({ leastSats }: { leastSats: number }) => {
+    pressed.push(leastSats);
+    return press('/leaving/force', { requestId: blind.requestId, leastSats }).catch(() => {});
+  };
+  await killAt('ending the channel without its primary', () => endAlone(force));
+  // Killed before the engine heard of it, nothing has happened: the page offers it again, and nothing counts of what was pressed for.
+  const { leaving: { leastSats: kept } } = await until('the end alone', async () => {
     const now = await coins();
-    if (now.leaving.force) await endAlone(now.leaving.force.leastSats);
+    if (now.leaving.force) {
+      assert.equal(now.leaving.leastSats, null, 'an end that never came leaves its amount behind');
+      await endAlone(now.leaving.force);
+    }
     return now;
   }, ({ channel, leaving }) => channel?.step === 'forced' && leaving.waits === 'FORCED', 240000);
-  const { sending: beside } = await until('the bitcoin beside it to be sent', mined, ({ leaving, sending }) => !leaving && sending?.status === 'confirmed', 600000);
+  // Killed after that and before the amount was written down, the page asks for it once more. Otherwise it goes on by itself.
+  if (kept === null) {
+    const { leaving: asks } = await until('the question for the amount', mined, ({ leaving }) => leaving.waits === 'LESS', 600000);
+    assert.deepEqual([asks.why, asks.now.aboutSats >= pressed.at(-1)!], ['FIRST', true]);
+    await press('/leaving/confirm', { requestId: blind.requestId, leastSats: asks.now.leastSats });
+  } else assert.equal(kept, pressed.at(-1));
+  const { sending: beside } = await until('the bitcoin beside it to be sent', mined, ({ leaving, sending }) => {
+    assert.notEqual(leaving?.waits, 'LESS', 'it asks for an amount that it has');
+    return !leaving && sending?.status === 'confirmed';
+  }, 600000);
   assert.equal(Math.round(rpc('getreceivedbyaddress', home) * 1e8), beside.amountSats);
-  assert.ok(beside.amountSats >= force.leastSats, 'less arrived than was agreed to');
+  assert.ok(beside.amountSats >= pressed.at(-1)!, 'less arrived than was agreed to');
   page = await coins();
   assert.deepEqual([page.confirmedSats, page.channel, page.onChain.map((unit: any) => [unit.assetId, unit.units])], [0, null, [[assetId, String(units)]]]);
   mine(100);
@@ -481,7 +497,7 @@ try {
   await until('the primary', async () => ofPrimary('GET', '/x/assets/info'), info => info.ready);
   await unitsHold(units);
   pass('Without its primary it ended the channel itself: the asset lies on the chain, and the bitcoin beside it arrived',
-    { units, agreedLeast: force.leastSats, arrived: beside.amountSats });
+    { units, agreedLeast: pressed, arrived: beside.amountSats, askedAgain: kept === null });
 } finally {
   for (const node of [primary, payer]) {
     if (process.exitCode || process.env.REGTEST_KEEP_LOGS) console.log(spawnSync('docker', ['logs', '--tail', '40', node], { encoding: 'utf8' }).stdout);
