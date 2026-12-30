@@ -73,6 +73,8 @@ const switched = ({ auxiliary, conversion }) => !!(auxiliary || conversion);
 const funded = ({ state, fundingTxid }) => !!fundingTxid && state !== 'AWAITING_TX_SIGNATURES';
 const home = ({ end }) => end?.depth > 0;
 const endedAlone = ({ row, end }) => end?.alone ?? row.state !== 'CLOSED';
+/** With all of an asset spent it costs less than the way back and the closing together. */
+const costsMore = (one) => endedAlone(one) && (!one.row.auxiliary || one.end.turned);
 /** Whether coins have to stay beside this channel. One that has gone further than this disk needs none, and one that a switch holds still has to be ended. */
 const keepsSome = (live) => !!live && (live.state !== 'ERRORED' || !!live.conversion?.held);
 const active = (sweep) => !!sweep && !['cancelled', 'confirmed'].includes(sweep.status);
@@ -186,7 +188,9 @@ class AssetChannel {
 				throw httpError(409, 'REVIEW_OLD', 'This is older than ten minutes. Look at it again.');
 			}
 			await this._clear(rec);
-			this.assets._save(rec, { switching: this.assets.switches.kept(rec), leaving: { ...leaving, agreed: true, leastSats } });
+			this.assets._save(rec, { switching: this.assets.switches.kept(rec), leaving: { ...leaving, agreed: true, leastSats,
+				// What the review saw is no measure any more for why less arrives than was agreed to a second time.
+				...(leaving.agreed && leaving.switchSats && { heldSats: null }) } });
 			rt.asset.did = {};
 		});
 	}
@@ -490,7 +494,7 @@ class AssetChannel {
 			const back = ends.filter((one) => brought(one).length);
 			const heldSats = back.reduce((sats, one) => sats + one.row.localBalanceSats - sum(brought(one)), sum(sure));
 			const units = ends.some(({ end }) => end.units && end.depth <= Math.min(...ends.map((one) => one.end.depth)));
-			return { waits: 'LESS', why: units ? 'UNITS' : back.some(endedAlone) ? 'FORCED' : whyLess(rec, heldSats), now: result };
+			return { waits: 'LESS', why: units ? 'UNITS' : back.some(costsMore) ? 'FORCED' : whyLess(rec, heldSats), now: result };
 		}
 		if (result.aboutSats < LEFTOVER_SATS) return { waits: 'NOT_WORTH' };
 		const act = this._due(asset, 'sign', SEND_AGAIN_MS, () => this._sendAll(rec, rt, rate));

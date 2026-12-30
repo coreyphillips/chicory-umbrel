@@ -558,6 +558,14 @@ test('the way out from an asset', async (t) => {
 		return leaving;
 	};
 	const back = (own, says) => Object.assign(own.says, { primary: true, ...says });
+	/** The page has asked once more, and its owner agrees to what it says. Then this happens. */
+	const agreedAgain = async (own, says) => {
+		const { leaving: { requestId, now } } = await own.until((page) => page.leaving.waits === 'LESS');
+		own.says.primary = false;
+		await own.step(3 * MINUTE);
+		await own.agree({ requestId, leastSats: now.leastSats });
+		back(own, says);
+	};
 	for (const [happened, why, live] of [
 		['the fees rose', 'FEE', async (own) => {
 			await agreedLate(own);
@@ -583,15 +591,30 @@ test('the way out from an asset', async (t) => {
 			own.says.rate = 20;
 			own.chain.mine(3);
 		}],
-		['it began without an amount, one was agreed to, and then the fees rose', 'CHANGED', async (own) => {
+		...[{ rate: 60 }, { price: 0.8 }].map((says) => [`it began without an amount, one was agreed to, and then ${JSON.stringify(says)}`, 'CHANGED', async (own) => {
 			own.says.primary = false;
-			const { requestId } = await agreedLate(own);
+			await agreedLate(own);
 			back(own);
-			const { leaving: { now } } = await own.until((page) => page.leaving.waits === 'LESS');
-			own.says.primary = false;
-			await own.step(3 * MINUTE);
-			await own.agree({ requestId, leastSats: now.leastSats });
-			back(own, { rate: 60 });
+			await agreedAgain(own, says);
+		}]),
+		['some was spent, that was agreed to, and then the fees rose', 'CHANGED', async (own) => {
+			await agreedLate(own);
+			own.spends(8000);
+			back(own);
+			await agreedAgain(own, { rate: 60 });
+		}],
+		['the primary gave less, that was agreed to, and then the fees rose', 'CHANGED', async (own) => {
+			await agreedLate(own);
+			back(own, { price: 0.8 });
+			await agreedAgain(own, { rate: 60 });
+		}],
+		['all of the asset was spent, the primary ended the channel alone, and the fees rose', 'CHANGED', async (own) => {
+			await agreedLate(own, true);
+			own.says.ends = 'force';
+			await own.step();
+			delete own.says.ends;
+			own.says.rate = 100;
+			await own.until(({ leaving }) => { own.chain.mine(); return leaving.waits !== 'FORCED'; });
 		}]
 	]) await t.test(`says why less arrives than was agreed to: ${happened}`, async () => {
 		const own = await dollars();

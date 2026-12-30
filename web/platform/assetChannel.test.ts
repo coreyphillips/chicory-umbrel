@@ -242,7 +242,7 @@ test('when less would arrive the page says how much and why, and asks', () => {
   for (const [why, because] of [
     ['FEE', 'The fees are higher than they were.'], ['SPENT', 'Some of the money was spent in the meantime.'],
     ['FORCED', 'The channel was ended by one side alone. That costs more.'], ['PRICE', 'The primary node gives less for the asset than before.'],
-    ['CHANGED', 'The fees or what is in this wallet have changed.'], ['UNITS', out.less.UNITS],
+    ['CHANGED', 'The price, the fees or what is in this wallet have changed.'], ['UNITS', out.less.UNITS],
   ]) {
     const face = leavingFace(coins({ leaving: agreed('LESS', { why, now }) }))!;
     assert.deepEqual([face.says, face.wrong, face.notes], [because + sum, true, []]);

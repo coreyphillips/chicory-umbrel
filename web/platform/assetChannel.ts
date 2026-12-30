@@ -227,7 +227,7 @@ export const leavingWords = {
     FEE: 'The fees are higher than they were.',
     SPENT: 'Some of the money was spent in the meantime.',
     PRICE: 'The primary node gives less for the asset than before.',
-    CHANGED: 'The fees or what is in this wallet have changed.',
+    CHANGED: 'The price, the fees or what is in this wallet have changed.',
     UNITS: `${alone} The asset has come back to this wallet and lies on the chain. Only bitcoin can go to your address.`,
     FORCED: `${alone} That costs more.`,
   } satisfies Record<NonNullable<Going['why']>, string>,
