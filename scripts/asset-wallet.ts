@@ -6,7 +6,7 @@ import { answers, config, wallet as bitcoinWallet } from './held-channel.ts';
 import { channelFace, leavingFace } from '../web/platform/assetChannel.ts';
 import { switchFace } from '../web/platform/assetSwitch.ts';
 import {
-  agreed, beside, channel, coins, depositAddress, dollars, electrum, failing, Host, node, offer, offered, opening, PHRASE, plan, review, sending, TO,
+  agreed, beside, channel, coins, depositAddress, dollars, noDollars, electrum, failing, Host, node, offer, offered, opening, PHRASE, plan, review, sending, TO,
   turning, wallet,
 } from '../web/platform/assetWallet.fixture.ts';
 import { words, type Coins } from '../web/platform/assetWallet.ts';
@@ -428,9 +428,13 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     assert.equal(host.of('POST switch/confirm').length, 1);
     const none = { status: 'refused', id: null, to: offer.assetId, unit: offer, code: 'PRIMARY_DAILY_LIMIT', shortSats: null, retryMs: 7000000 } as const;
     const turned = (over = {}) => beside({ channel: channel('switching'), switching: turning({ confirmations: null, ...over }) });
+    const spent = inAsset('open', { oursSats: 7100, asset: noDollars });
     for (const [name, its] of [
       ['offer-to-bitcoin', beside({ channel: inAsset('open'), switching: offered({ to: 'bitcoin', gives: { assetId: offer.assetId, units: dollars.units },
         gets: { sats: 249880 }, receiveUnits: null, unpaid: 1 }) })],
+      ['spent', beside({ channel: spent })],
+      ['offer-spent', beside({ channel: spent, switching: offered({ to: 'bitcoin', gives: { assetId: offer.assetId, units: '0' },
+        gets: { sats: 0 }, ownFeeSats: 4500, keepsSats: 2600, receiveUnits: null }) })],
       ['ran-out', { ...ready, switching: offered({ leftMs: 0 }) }],
       ['no-offer', { ...ready, switching: none }],
       ['over', { ...ready, switching: { ...none, status: 'over', id: 'q1', code: 'SWITCH_FAILED', retryMs: null } }],
@@ -501,6 +505,8 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     for (const [name, its] of [
       ['review-asset', beside({ channel: inAsset('open'),
         leaving: review({ heldSats: 282680, assetSats: 249880, switchSats: 4500, unpaid: 2, aboutSats: 281940, leastSats: 266702 }) })],
+      ['review-spent', beside({ channel: spent,
+        leaving: review({ heldSats: 27600, assetSats: -4500, switchSats: 4500, aboutSats: 26860, leastSats: 21620 }) })],
       ['review-no-offer', beside({ channel: inAsset('open'), leaving: { ...unsaid, code: 'PRIMARY_SHORT' } })],
       ['review-switching', beside({ channel: channel('switching'), switching: back, leaving: { ...unsaid, code: null } })],
       ['review-held', beside({ channel: channel('held'), leaving: { ...unsaid, code: null } })],
@@ -538,8 +544,8 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
       ['less-dear', beside({ leaving: agreed('LESS', { why: 'FEE', now: { aboutSats: 32253, leastSats: 0 } }) })],
       ['alone-asset', beside({ channel: inAsset('waiting'), leaving: agreed('PRIMARY', { force: { ...few, why: 'OFFERS', units: true } }) })],
       ['alone-held', beside({ channel: channel('held'), leaving: agreed('STUCK', { force: { ...few, why: 'HOLDS', units: null } }) })],
-      ['alone-spent', beside({ channel: inAsset('open', { asset: { ...dollars, units: '0' } }), leaving: agreed('OFFER',
-        { code: 'SWITCH_FEE_SHORT', shortSats: 700, nextMs: 230000, force: { aboutSats: 31100, leastSats: 29800, why: 'NOTHING', units: false } }) })],
+      ['alone-spent', beside({ channel: spent, leaving: agreed('OFFER',
+        { code: 'SWITCH_FEE_SHORT', shortSats: 700, nextMs: 230000, force: { aboutSats: 29000, leastSats: 27400, why: 'SHORT', units: false } }) })],
       ['alone-closing', beside({ channel: channel('closing'), leaving: agreed('CLOSING', alone) })],
       ['alone', beside({ channel: channel('waiting'), leaving: agreed('PRIMARY', alone) })],
     ] as [string, Coins][]) {
