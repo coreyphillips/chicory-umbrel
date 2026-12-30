@@ -83,11 +83,13 @@ export const switchWords = {
   see: (unit: Unit | null) => (unit ? `See what you get in ${nameOf(unit)}` : 'See what you get in bitcoin'),
   cost: 'See what it costs',
   offer: 'The primary node offers this for all that can be switched.',
+  nothing: 'All of the asset is spent, so this switch brings nothing. It only costs its fee.',
   gives: 'You give',
   gets: 'You get about',
   fee: 'Fee, already taken off',
   wholeFee: 'Fee',
-  ownFee: 'Paid from the bitcoin in the channel',
+  ownPart: 'Of that, from the bitcoin in the channel',
+  ownFee: 'Fee, from the bitcoin in the channel',
   keeps: 'Bitcoin that stays in the channel',
   stays: 'What stays in the channel is still yours. Payments need some of it, and it can pay the fee of a switch back when the asset does not.',
   receive: 'You can be paid after it, about',
@@ -142,8 +144,11 @@ export type SwitchFace = {
   forget: { id: string; label: string } | null;
 };
 
+/** A channel whose asset is all spent is switched back all the same. */
+const nothing = (gives: Amount | null) => !!gives && 'units' in gives && gives.units === '0';
+
 function amounts(gives: Amount | null, gets: Amount | null, unit: Unit | null): Figure[] {
-  return [
+  return nothing(gives) ? [] : [
     ...(gives ? [[switchWords.gives, amountText(gives, unit)] as Figure] : []),
     ...(gets ? [[switchWords.gets, amountText(gets, unit)] as Figure] : []),
   ];
@@ -152,7 +157,8 @@ function amounts(gives: Amount | null, gets: Amount | null, unit: Unit | null): 
 function fees(feeSats: number | null, ownFeeSats: number): Figure[] {
   const text = switchWords;
   if (feeSats === null) return [];
-  return ownFeeSats ? [[text.wholeFee, sats(feeSats)], [text.ownFee, sats(ownFeeSats)]] : [[text.fee, sats(feeSats)]];
+  if (!ownFeeSats) return [[text.fee, sats(feeSats)]];
+  return ownFeeSats === feeSats ? [[text.ownFee, sats(feeSats)]] : [[text.wholeFee, sats(feeSats)], [text.ownPart, sats(ownFeeSats)]];
 }
 
 /** Null where there is nothing to switch and nothing to tell. */
@@ -184,7 +190,7 @@ export function switchFace({ channel, switching, offers, leaving }: Coins): Swit
     if (leftMs <= 0) return { ...plain, says: text.ranOut, choices: [{ to, label: text.another, unit: null }], forget: cancel };
     const toAsset = to !== BITCOIN;
     return {
-      ...plain, says: text.offer,
+      ...plain, says: nothing(gives) ? text.nothing : text.offer,
       figures: [
         ...amounts(gives, gets, unit),
         ...fees(feeSats, ownFeeSats),
@@ -192,7 +198,7 @@ export function switchFace({ channel, switching, offers, leaving }: Coins): Swit
         ...(receiveUnits ? [[text.receive, unitsText(receiveUnits, unit)] as Figure] : []),
       ],
       asset: toAsset ? unit : null,
-      notes: [text.price, ...(toAsset ? [text.stays] : []), ...(unpaid ? [text.unpaid(unpaid)] : []), text.time, text.left(leftMs)],
+      notes: [...(nothing(gives) ? [] : [text.price]), ...(toAsset ? [text.stays] : []), ...(unpaid ? [text.unpaid(unpaid)] : []), text.time, text.left(leftMs)],
       agree: id, forget: cancel,
     };
   }

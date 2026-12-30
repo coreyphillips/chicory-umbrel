@@ -54,10 +54,17 @@ test('where the asset does not pay the fee of the switch back, the page says wha
   const asks = face({ channel: spent })!;
   assert.deepEqual([asks.says, asks.choices], [text.spent, [{ to: 'bitcoin', label: 'See what it costs', unit: null }]]);
   const all = { to: 'bitcoin', gives: { assetId: offer.assetId, units: '0' }, gets: { sats: 0 }, ownFeeSats: 4500, receiveUnits: null };
-  assert.deepEqual(face({ channel: spent, switching: offered({ ...all, keepsSats: 2600 }) })!.figures, [['You give', '0.00 \u{2068}TUSD\u{2069}'], ['You get about', '0 sats'],
-    ['Fee', '4,500 sats'], ['Paid from the bitcoin in the channel', '4,500 sats'], ['Bitcoin that stays in the channel', '2,600 sats']]);
-  assert.deepEqual(face({ channel: channel('switching'), switching: turning({ ...all, ownFeeSats: 2520 }) })!.figures.slice(2),
-    [['Fee', '4,500 sats'], ['Paid from the bitcoin in the channel', '2,520 sats']]);
+  const own = ['Fee, from the bitcoin in the channel', '4,500 sats'], stays = ['Bitcoin that stays in the channel', '2,600 sats'];
+  const nothing = face({ channel: spent, switching: offered({ ...all, keepsSats: 2600 }) })!;
+  assert.equal(nothing.says, 'All of the asset is spent, so this switch brings nothing. It only costs its fee.');
+  assert.deepEqual([nothing.figures, nothing.notes, nothing.agree], [[own, stays], [text.time, 'This offer lasts 115 seconds more.'], 'q1']);
+  assert.deepEqual(face({ channel: channel('switching'), switching: turning(all) })!.figures, [own]);
+  // What is worth less than the fee pays a part of it.
+  const few = { ...all, gives: { assetId: offer.assetId, units: '200' }, ownFeeSats: 2520 };
+  const part = [['You give', '2.00 \u{2068}TUSD\u{2069}'], ['You get about', '0 sats'], ['Fee', '4,500 sats'], ['Of that, from the bitcoin in the channel', '2,520 sats']];
+  const small = face({ channel: inAsset, switching: offered({ ...few, keepsSats: 2600 }) })!;
+  assert.deepEqual([small.says, small.figures, small.notes[0]], [text.offer, [...part, stays], text.price]);
+  assert.deepEqual(face({ channel: channel('switching'), switching: turning(few) })!.figures, part);
 });
 
 test('an offer that has run out can be agreed to no more', () => {
