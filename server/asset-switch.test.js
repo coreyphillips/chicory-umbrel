@@ -505,6 +505,7 @@ test('the way out from an asset', async (t) => {
 			[{ estimated: 31 * MINUTE }, 'NO_FEE'],
 			[{ estimated: 31 * MINUTE, primary: false }, 'NO_FEE'],
 			[{ quotes: 'WALLET_ERROR' }, 'OFFER'],
+			[{ quotes: 'SWITCH_BUSY', againMs: 2 * MINUTE }, 'OFFER'],
 			[{ sees: false }, 'SERVER_AWAY']
 		]) {
 			const own = await dollars();

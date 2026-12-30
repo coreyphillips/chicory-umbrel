@@ -7,9 +7,10 @@
  * itself with the primary and the blocks, and the channel's money is on the
  * other side once its transaction has three of them.
  *
- * In `says`, `quotes` is why the primary gives no offer, `lacks` which side has
- * too little for one and how much, `price` how much less it pays, `starts` what a start answers and `turns` what becomes of a switch
- * where it does not simply work. With `knows: false` nothing can be read of a
+ * In `says`, `quotes` is why there is no offer and `againMs` when to ask again,
+ * `lacks` which side has too little for one and how much, `price` how much less
+ * the primary pays, `starts` what a start answers and `turns` what becomes of a
+ * switch where it does not simply work. With `knows: false` nothing can be read of a
  * switch, and with `decides: false` nobody ever says which side of one came
  * back.
  */
@@ -34,7 +35,7 @@ const refuse = (code, details, status = 409) =>
 
 /** `node` is the stand-in's daemon, with what this needs of its channel. */
 function switches({ now, chain, says, node: { live, here, inFlight, save, transaction, locked } }) {
-	const { primary = false, quotes, lacks, price = 1, starts, turns, knows = true, decides = true, estimated = 0 } = says;
+	const { primary = false, quotes, againMs, lacks, price = 1, starts, turns, knows = true, decides = true, estimated = 0 } = says;
 	now.turns ??= [];
 	now.onChain ??= 0;
 	const goesOn = ({ phase }) => ['agreeing', 'confirming', 'stuck'].includes(phase);
@@ -111,7 +112,7 @@ function switches({ now, chain, says, node: { live, here, inFlight, save, transa
 		const day = Math.floor(at / DAY_MS);
 		now.day = now.day?.day === day ? now.day : { day, given: 0 };
 		if (quotes === 'PRIMARY_DAILY_LIMIT' || now.day.given >= QUOTES) return refuse('PRIMARY_DAILY_LIMIT', { retryAt: (day + 1) * DAY_MS });
-		if (quotes) return refuse(quotes, lacks && { needs: lacks });
+		if (quotes) return refuse(quotes, { needs: lacks, ...(againMs && { retryAt: Date.now() + againMs }) });
 		now.day.given++;
 		const sats = here(opening) - KEPT_SATS;
 		const units = Math.floor(((sats - FEE_SATS) / SATS_FOR_A_UNIT) * 0.99 * price);
