@@ -77,8 +77,8 @@ function parse(txid, hex) {
 function chainOf(store) {
 	const height = () => store.read('height') ?? 101;
 	const all = () => store.names().filter((name) => name !== 'height').map((txid) => {
-		const { hex, seen, held } = store.read(txid);
-		return { txid, hex, tx: parse(txid, hex), height: !held && seen < height() ? seen + 1 : 0 };
+		const { hex, seen, held, at } = store.read(txid);
+		return { txid, hex, tx: parse(txid, hex), height: !held && seen < height() ? seen + 1 : 0, at };
 	});
 	const chain = {
 		height,
@@ -96,7 +96,7 @@ function chainOf(store) {
 			const known = all();
 			const other = known.find((one) => one.txid !== txid && one.tx.ins.some((a) => tx.ins.some((b) => a.index === b.index && a.hash.equals(b.hash))));
 			if (other) return false;
-			if (!known.some((one) => one.txid === txid)) store.write(txid, { hex: tx.toHex(), seen: height() });
+			if (!known.some((one) => one.txid === txid)) store.write(txid, { hex: tx.toHex(), seen: height(), at: Date.now() });
 			return true;
 		},
 		/** No block takes it from now on, as if its fee were too low. */
@@ -141,11 +141,11 @@ function coinsOn(chain) {
 }
 function transactionsOn(chain) {
 	const known = new Map(chain.all().map((one) => [one.txid, one]));
-	return [...known.values()].map(({ tx, txid, height }) => {
+	return [...known.values()].map(({ tx, txid, height, at }) => {
 		const spent = tx.ins.map((input) => known.get(idOf(input))?.tx.outs[input.index]).filter((from) => from && isOurs(from));
 		const came = tx.outs.filter(isOurs);
 		const valueSats = sum(came, ({ value }) => value) - sum(spent, ({ value }) => value);
-		return { ours: came.length + spent.length, row: { txid, type: valueSats < 0 ? 'sent' : 'received', valueSats, confirmed: height > 0, ...(height && { height }) } };
+		return { ours: came.length + spent.length, row: { txid, type: valueSats < 0 ? 'sent' : 'received', valueSats, confirmed: height > 0, ...(height && { height }), timestamp: at } };
 	}).filter(({ ours }) => ours).map(({ row }) => row);
 }
 
@@ -268,7 +268,7 @@ function node({ disk, memory, chain, says, peer }) {
 			: !isOpen(opening) ? 'AWAITING_FUNDING_CONFIRMED' : !primary ? 'AWAITING_REESTABLISH' : opening.units ? 'CHANNEL_READY' : 'NORMAL');
 		return { channelId: opening.id, peerPubkey: opening.peer, state, isOpener: true, capacitySats: opening.sats, localBalanceSats: trouble ? 0 : here(opening),
 			remoteBalanceSats: trouble ? 0 : theirs(opening), fundingTxid: opening.txid, fundingOutputIndex: 0,
-			htlcCount: inFlight(opening), htlcUsable: state === 'NORMAL', ...(opening.end && { closeStatus: { closingTxid: opening.end } }), ...turns.row(opening) };
+			htlcCount: inFlight(opening), htlcUsable: state === 'NORMAL', ...turns.row(opening) };
 	};
 	const find = ({ channelId }) => now.openings.find(({ id }) => id === channelId);
 

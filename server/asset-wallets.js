@@ -568,6 +568,7 @@ function nothingKnown() {
 		fee: { at: -Infinity, rate: null },
 		offers: { at: -Infinity, some: null, list: [] },
 		ends: new Map(),
+		closings: new Map(),
 		called: null,
 		heldSince: null,
 		freed: null,

@@ -41,6 +41,15 @@ const scriptHash = (script) => crypto.createHash('sha256').update(script).digest
 const spends = (tx, txid, index) =>
 	tx.ins.some((input) => input.index === index && Buffer.from(input.hash).reverse().toString('hex') === txid);
 
+/** Which of these transactions spend what one of these channels had its money in. */
+async function closersOf(ask, txids, channels) {
+	const found = await ask(txids.map((txid) => ['blockchain.transaction.get', txid, false]));
+	return txids.filter((txid, i) => {
+		const tx = parse(found[i], txid);
+		return channels.some(({ fundingTxid, fundingOutputIndex }) => spends(tx, fundingTxid, fundingOutputIndex));
+	});
+}
+
 /**
  * `row` is the engine's row of a channel that is over, `own` the IDs of the
  * wallet's transactions. `depth` counts the blocks on all of the end, and is 0
@@ -136,4 +145,4 @@ async function endOf(ask, { fundingTxid, fundingOutputIndex, localBalanceSats, a
 	return { ...told, depth: all ? Math.min(...came.map(depthOf)) : 0, owedSats: all ? 0 : owedSats, txids: came.map(({ txid }) => txid), unsure: false };
 }
 
-module.exports = { ANCHOR_SATS, LEFTOVER_SATS, askChain, endOf };
+module.exports = { ANCHOR_SATS, LEFTOVER_SATS, askChain, closersOf, endOf };

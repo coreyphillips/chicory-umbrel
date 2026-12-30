@@ -254,6 +254,16 @@ test('when less would arrive the page says how much and why, and asks', () => {
   }
 });
 
+test('while the wallet keeps a coin for fees the page says how much, and lets its owner go on without it', () => {
+  const face = leavingFace(coins({ leaving: agreed('KEPT', { keptSats: 25000, now: { aboutSats: 258687, leastSats: 257851 } }) }))!;
+  assert.deepEqual([face.says, face.wrong, face.notes, face.stop!.says], [
+    'The wallet still keeps 25,000 sats for fees, and waits until they are free. That takes some minutes, until one of the next blocks. ' +
+    'If you go on without them, about 258,687 sats arrive, and they stay in this wallet.', false, [out.goesOn], out.stops.coins]);
+  assert.deepEqual(face.agree, { label: 'Go on with 257,851 sats or more', value: { requestId: 'l1', leastSats: 257851 } });
+  const alone = leavingFace(coins({ leaving: agreed('KEPT', { keptSats: 25000 }) }))!;
+  assert.deepEqual([alone.says, alone.agree], ['The wallet still keeps 25,000 sats for fees, and waits until they are free. That takes some minutes, until one of the next blocks.', null]);
+});
+
 test('to end the channel alone is offered only when the server offers it, with what it costs', () => {
   const at = (over = {}) => leavingFace(beside({ channel: channel('waiting'), leaving: agreed('PRIMARY', over) }))!;
   assert.equal(at().force, null);

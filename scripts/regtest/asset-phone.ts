@@ -191,15 +191,15 @@ try {
   await press('/leaving/confirm', { requestId: leaving.requestId, leastSats: leaving.leastSats });
   const words = [['quoteConversion', { to: assetId }], ['quoteReceive', { amountSats: 1000 }], ['prepareSend', { request: ofPayer('POST', '/invoice/create', { amountSats: 1000, description: 'for a phone' }).bolt11 }]].map(([action, input]) => asks(action as string, input).error);
   assert.deepEqual(new Set(words.map(error => error?.code)), new Set(['ALREADY_LEAVING']));
-  await until('the money to arrive', mined, ({ leaving, sending }) => !leaving && sending?.status === 'confirmed', 300000);
-  // For some minutes after a payment in units the engine holds the coin beside the channel for fees, and it stays then.
-  const { confirmedSats: stays } = await result('GET', own + '/coins');
+  // The new start fell between a payment in units and its next block: the engine keeps the coin beside the channel for ten minutes.
+  const { leaving: { keptSats } } = await until('the wait for the last coin', mined, ({ leaving }) => leaving?.waits === 'KEPT', 300000);
+  const { confirmedSats: stays } = await until('the money to arrive', mined, ({ leaving, sending }) => !leaving && sending?.status === 'confirmed', 900000);
   const last = does('snapshot');
-  assert.equal(last.balance.totalSats, stays);
+  assert.deepEqual([keptSats, stays, last.balance.totalSats], [25000, 0, 0]);
   assert.deepEqual(last.activity.filter((row: any) => row.kind === 'received' && !row.asset).map((row: any) => row.amountSats), [300000], 'the deposit alone was a payment that came');
   await result('DELETE', `${own}/phones/${deviceId}`, {});
   assert.equal(asks('snapshot').error?.code, 'DEVICE_NOT_PAIRED');
-  pass('While the money was taken out the phone could do nothing, and said why. Taken off the list, it reads nothing', { itSays: words[0]!.message, stays });
+  pass('While the money was taken out the phone could do nothing, and said why. Taken off the list, it reads nothing', { itSays: words[0]!.message, waitedFor: keptSats, stays });
 } catch (error) {
   process.exitCode = 1;
   throw error;
