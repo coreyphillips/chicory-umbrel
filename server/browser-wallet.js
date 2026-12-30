@@ -352,13 +352,13 @@ class BrowserWallet {
   }
 }
 
-// Beignet 0.36.1, 0.46.2 and 0.47.11 through 0.47.12 report outgoing amountSats as the rounded total debit.
+// Beignet 0.36.1, 0.46.2, 0.47.11, 0.47.12 and 0.47.14 report outgoing amountSats as the rounded total debit.
 // Name that wire meaning explicitly. A future engine must be verified
 // before opting into this projection; older recipient-amount APIs must not
 // have their fees subtracted a second time. Of a payment in units the
 // asset module says what it took.
 function nameDebits(rows, engineVersion) {
-  if (!['0.36.1', '0.46.2', '0.47.11', '0.47.12'].includes(engineVersion)) return rows;
+  if (!['0.36.1', '0.46.2', '0.47.11', '0.47.12', '0.47.14'].includes(engineVersion)) return rows;
   return rows.map(row => row.direction === 'OUTGOING' && row.status === 'COMPLETED' && !row.payAll && !row.auxiliary
     ? { ...row, amountSemantics: 'total-debit-including-fee' } : row);
 }

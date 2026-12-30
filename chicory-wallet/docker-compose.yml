@@ -6,7 +6,7 @@ services:
       APP_PORT: 3000
   manager:
     container_name: chicory-wallet_manager_1
-    image: ghcr.io/coreyphillips/chicory-umbrel:0.1.15@sha256:95d9b1406887aa6499eb1b0177e0c8fd07315eec4b02652e48d26af9920ffec6
+    image: ghcr.io/coreyphillips/chicory-umbrel:0.1.16@sha256:3defc3de7c21dd39a1c28372aa4889edd483d8d867053f44bf164943c68ce12c
     restart: on-failure
     init: true
     stop_grace_period: 1m
