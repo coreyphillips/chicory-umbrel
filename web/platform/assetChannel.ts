@@ -69,7 +69,7 @@ export type Leaving = { requestId: string; address: string } & (
     status: 'agreed';
     leastSats: number | null;
     waits: 'OPENING' | 'BLOCKS' | 'PAYMENT' | 'PRIMARY' | 'SWITCHING' | 'STUCK' | 'UNREAD' | 'OFFER' | 'CLOSING' | 'CLOSED' | 'FORCED'
-      | 'UNKNOWN' | 'UNSURE' | 'NO_FEE' | 'LESS' | 'HELD' | 'SENDING' | 'REFUSED' | 'SENT' | 'EARLIER' | 'NOT_WORTH' | 'TROUBLE';
+      | 'UNKNOWN' | 'UNSURE' | 'NO_FEE' | 'LESS' | 'HELD' | 'KEPT' | 'SENDING' | 'REFUSED' | 'SENT' | 'EARLIER' | 'NOT_WORTH' | 'TROUBLE';
     blocks?: number | null;
     /** Why there was no offer, what the channel lacks for one, and when the wallet asks for the next. */
     code?: string | null;
@@ -78,6 +78,8 @@ export type Leaving = { requestId: string; address: string } & (
     why?: 'FIRST' | 'FEE' | 'SPENT' | 'PRICE' | 'CHANGED' | 'UNITS' | 'FORCED';
     /** What would arrive now, where that is less than was agreed to. */
     now?: Arrives;
+    /** What the wallet still keeps for fees. */
+    keptSats?: number;
     /** The end without the primary node, whether an asset comes back by it, and why it is offered. */
     force?: Arrives & { units: boolean | null; why: 'HOLDS' | 'OFFERS' | 'SHORT' };
   }
@@ -214,6 +216,9 @@ export const leavingWords = {
     NO_FEE: 'The fee cannot be estimated now. The wallet waits until it can.',
     LESS: 'Less would arrive now than you agreed to.',
     HELD: 'The wallet takes back coins that it held for a channel that did not open.',
+    KEPT: ({ keptSats = 0, now }) =>
+      `The wallet still keeps ${sats(keptSats)} for fees, and waits until they are free. That takes some minutes, until one of the next blocks.` +
+      (now ? ` If you go on without them, about ${sats(now.aboutSats)} arrive, and they stay in this wallet.` : ''),
     SENDING: 'The wallet is sending all its bitcoin to this address.',
     REFUSED: 'The wallet cannot make the last transaction, and does not try again by itself. Stop here, and send the coins back.',
     SENT: 'Sent. It waits for its first confirmation.',

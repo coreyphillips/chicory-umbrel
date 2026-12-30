@@ -484,17 +484,23 @@ class AssetChannel {
 		}
 		if (heldInVain(rec, now).length) return { waits: 'HELD' };
 		const sure = now.coins.filter(({ height, frozen }) => height > 0 && !frozen);
-		if (sum(sure) < LEFTOVER_SATS) return { waits: 'NOT_WORTH', act: done };
+		// Of what is paid in units the engine keeps a coin for the fee of a claim until the next block, or, when its daemon
+		// has started anew before that, until the first one after ten minutes. A payment that is still out needs it longer.
+		const kept = ends.some(({ row }) => row.htlcCount) ? [] : now.coins.filter(({ frozen }) => frozen);
+		const there = [...sure, ...kept];
+		if (sum(there) < LEFTOVER_SATS) return { waits: 'NOT_WORTH', act: done };
 		if (!rate) return { waits: 'NO_FEE' };
 		const result = arrives(sum(sure), sendFee(sure.length, rate));
 		if (!agreedTo(rec, result)) {
-			if (rec.leaving.leastSats === null) return { waits: 'LESS', why: 'FIRST', now: result };
+			const all = arrives(sum(there), sendFee(there.length, rate));
+			if (agreedTo(rec, all)) return { waits: 'KEPT', keptSats: sum(kept), ...(result.aboutSats >= LEFTOVER_SATS && { now: result }) };
+			if (rec.leaving.leastSats === null) return { waits: 'LESS', why: 'FIRST', now: all };
 			// Of the channels that these coins came back from, what was in them counts.
-			const brought = ({ end }) => sure.filter(({ txid }) => end.txids.includes(txid));
+			const brought = ({ end }) => there.filter(({ txid }) => end.txids.includes(txid));
 			const back = ends.filter((one) => brought(one).length);
-			const heldSats = back.reduce((sats, one) => sats + one.row.localBalanceSats - sum(brought(one)), sum(sure));
+			const heldSats = back.reduce((sats, one) => sats + one.row.localBalanceSats - sum(brought(one)), sum(there));
 			const units = ends.some(({ end }) => end.units && end.depth <= Math.min(...ends.map((one) => one.end.depth)));
-			return { waits: 'LESS', why: units ? 'UNITS' : back.some(costsMore) ? 'FORCED' : whyLess(rec, heldSats), now: result };
+			return { waits: 'LESS', why: units ? 'UNITS' : back.some(costsMore) ? 'FORCED' : whyLess(rec, heldSats), now: all };
 		}
 		if (result.aboutSats < LEFTOVER_SATS) return { waits: 'NOT_WORTH' };
 		const act = this._due(asset, 'sign', SEND_AGAIN_MS, () => this._sendAll(rec, rt, rate));
@@ -710,7 +716,7 @@ function ending(ends, state) {
 function whole({ live, ends, coins }, { step }) {
 	const ours = new Set([live?.fundingTxid, ...ends.flatMap(({ end }) => end?.txids ?? [])]);
 	const signed = live && step !== 'opening';
-	const there = coins.filter(({ txid, height, frozen }) => (height > 0 || ours.has(txid)) && !(signed && frozen));
+	const there = coins.filter(({ txid, height, frozen }) => (height > 0 || ours.has(txid)) && !(step === 'confirming' && frozen));
 	const owedSats = ends.reduce((sats, { end }) => sats + (end?.owedSats ?? 0), 0);
 	const inside = signed ? live.localBalanceSats : 0;
 	return { heldSats: sum(there) + owedSats + inside, inside, owedSats, count: there.length + 1 };
