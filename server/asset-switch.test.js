@@ -613,8 +613,10 @@ test('the way out from an asset', async (t) => {
 			own.says.ends = 'force';
 			await own.step();
 			delete own.says.ends;
-			own.says.rate = 100;
+			// So high that less arrives, and low enough that a little of the channel still comes home.
+			own.says.rate = 28;
 			await own.until(({ leaving }) => { own.chain.mine(); return leaving.waits !== 'FORCED'; });
+			assert.ok((await own.page()).confirmedSats > 25000);
 		}]
 	]) await t.test(`says why less arrives than was agreed to: ${happened}`, async () => {
 		const own = await dollars();
