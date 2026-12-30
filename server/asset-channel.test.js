@@ -11,10 +11,12 @@ const test = require('node:test');
 const { mock } = test;
 const assert = require('node:assert/strict');
 const { endOf } = require('./asset-close');
+const { config } = require('./config');
 const { PEER, TO, bench } = require('./fixtures/bench');
 const { emptied, often, onlyOnce, takeOut, wherever } = require('./fixtures/lives');
 const { box, until } = require('./fixtures/stand-in');
 const { chainOf, coinsOn, inMemory, locked, numbered, ours, transaction } = require('./fixtures/stand-in-node');
+const { ASSET } = require('./fixtures/stand-in-switch');
 
 const MINUTE = 60000;
 const OPEN = 'POST /channel/open-v2';
@@ -927,6 +929,19 @@ test('the way out', async (t) => {
 		await own.until((page) => page.leaving.force, { steps: 4 });
 	});
 
+	await t.test('for a run on regtest a setting can shorten that hour, and for no other network', async (t) => {
+		config.regtestForceMs = 5 * MINUTE;
+		t.after(() => { config.regtestForceMs = 0; });
+		for (const [network, offered] of [['regtest', true], ['mainnet', false]]) {
+			const own = await opened();
+			own.assets.manager.registry.asset().network = network;
+			own.says.primary = false;
+			await agreed(own);
+			for (let i = 0; i < 8; i++) await own.step(MINUTE);
+			assert.equal(!!(await own.page()).leaving.force, offered, network);
+		}
+	});
+
 	await t.test('an ending that is refused changes nothing', async () => {
 		const own = await opened();
 		own.says.primary = false;
@@ -1210,8 +1225,20 @@ test('through the server, with a new start in the middle', { timeout: 240000 }, 
 	assert.deepEqual((await ask('POST', '/stop')).body.error.code, 'WALLET_HAS_CHANNELS');
 	assert.deepEqual((await own.remove(id)).body.error.code, 'WALLET_HAS_CHANNELS');
 
+	// Into an asset, and from there all the way out.
+	const { switching } = (await ask('POST', '/switch', { to: ASSET })).body.result;
+	assert.equal((await ask('POST', '/switch/confirm', switching)).status, 200);
+	await page('its switch', ({ channel }) => channel?.step === 'switching');
+	await restart();
+	chain.mine(3);
+	const { channel: { asset } } = await page('its asset', ({ channel }) => channel?.step === 'open' && channel.asset);
+	assert.equal(asset.units, switching.gets.units);
 	const { leaving } = (await ask('POST', '/leaving', { address: TO })).body.result;
+	assert.ok(leaving.assetSats > 0 && leaving.leastSats > 0);
 	assert.equal((await ask('POST', '/leaving/confirm', leaving)).body.result.leaving.status, 'agreed');
+	await page('its way back', ({ channel, leaving: { waits } }) => channel?.step === 'switching' && waits === 'SWITCHING');
+	await restart();
+	chain.mine(3);
 	await page('its end', ({ channel }) => channel?.step === 'closed');
 	await restart();
 	chain.mine();
@@ -1225,5 +1252,6 @@ test('through the server, with a new start in the middle', { timeout: 240000 }, 
 	assert.deepEqual((await own.remove(id)).body.error.code, 'CHANNEL_CLOSING');
 	chain.mine(5);
 	assert.equal((await own.remove(id)).status, 200);
-	assert.equal(standIn.asked(id).filter((line) => line === 'POST /channel/open-v2').length, 1);
+	const times = (line) => standIn.asked(id).filter((one) => one === line).length;
+	assert.deepEqual([times('POST /channel/open-v2'), times('POST /x/assets/switch/start')], [1, 2]);
 });
