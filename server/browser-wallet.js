@@ -375,7 +375,7 @@ function mountBrowserWalletApi(app, manager, { drainActivity } = {}) {
     ...await get(req.params.id).activity(),
   ]));
   const router = express.Router({ mergeParams: true });
-  // Beignet 0.36.1, 0.46.2 and 0.47.11 through 0.47.12 report outgoing amountSats as the rounded total debit.
+  // Beignet 0.36.1, 0.46.2, 0.47.11, 0.47.12 and 0.47.14 report outgoing amountSats as the rounded total debit.
   // Name that wire meaning explicitly. A future engine must be verified
   // before opting into this projection; older recipient-amount APIs must not
   // have their fees subtracted a second time.
@@ -384,7 +384,7 @@ function mountBrowserWalletApi(app, manager, { drainActivity } = {}) {
     if (!record) refuse('NOT_FOUND', 'Wallet not found.', 404);
     const query = req.originalUrl.indexOf('?');
     const rows = await manager._daemonCall(record, 'GET', '/payments' + (query < 0 ? '' : req.originalUrl.slice(query)));
-    if (!['0.36.1', '0.46.2', '0.47.11', '0.47.12'].includes(manager.engineVersion)) return rows;
+    if (!['0.36.1', '0.46.2', '0.47.11', '0.47.12', '0.47.14'].includes(manager.engineVersion)) return rows;
     return rows.map(row => row.direction === 'OUTGOING' && row.status === 'COMPLETED' && !row.payAll
       ? { ...row, amountSemantics: 'total-debit-including-fee' } : row);
   }));

@@ -33,7 +33,7 @@
     "commit": "37b3156491b54957d7bce0fd2e5e4aaf8a4e7f65",
     "destination": "server/dropped-transactions.js"
   },
-  "engineVersion": "0.47.12",
+  "engineVersion": "0.47.14",
   "beignet-portable-engine": {
     "repository": "https://github.com/coreyphillips/beignet-portable-engine",
     "startup": "cf24cd9867cdf563995645f98098ecb1c5bf2d9c",
