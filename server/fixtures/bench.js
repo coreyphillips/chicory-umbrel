@@ -60,7 +60,7 @@ function bench(says = {}) {
 			}
 		};
 		own.assets = new AssetWallets({ registry, runtimeState: () => runtime, _log: (id, line) => own.log.push(line),
-			paths: () => ({ base: own.folder }), engineVersion: '0.47.12' });
+			paths: () => ({ base: own.folder }), engineVersion: '0.47.14' });
 		own.rt = own.assets._live('w');
 		daemonStarts();
 		const mine = life;
