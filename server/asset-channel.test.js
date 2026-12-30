@@ -1189,6 +1189,23 @@ test('what the chain says of an end', async (t) => {
 		assert.deepEqual(await end(), { ...bitcoin(142, 0, over), units: true }, 'the wallet does not list what brings units home');
 	});
 
+	await t.test('closed together it brings units while the asset module waits for them, has them or cannot say, and else bitcoin', async () => {
+		const { chain, funding, spend, row, end } = channel(7106, 'CLOSED');
+		row.auxiliary = true;
+		const close = spend(funding, 1, [ours('back'), 7100], [locked('primary'), 92000]);
+		chain.mine(2);
+		const says = async (module, ...own) => {
+			row.module = module;
+			const { units, depth, owedSats } = await end(...own);
+			return [units, depth, owedSats];
+		};
+		assert.deepEqual(await says({ settled: false, lies: false }), [true, 0, null]);
+		assert.deepEqual(await says({ settled: true, lies: true }), [true, 2, 0]);
+		assert.deepEqual(await says({ settled: true, lies: null }), [true, 2, 0]);
+		assert.deepEqual(await says({ settled: true, lies: false }), [false, 0, 7106]);
+		assert.deepEqual(await says({ settled: true, lies: false }, close), [false, 2, 0]);
+	});
+
 	for (const [direction, turned, units] of [['to-asset', true, true], ['to-asset', false, false], ['to-plain', true, false], ['to-plain', false, true]]) {
 		await t.test(`in the middle of a switch ${direction} the chain decides what comes back: ${turned ? 'what it brought' : 'what was there'}`, async () => {
 			const { chain, funding, row, end } = channel(42000, 'FORCE_CLOSED');

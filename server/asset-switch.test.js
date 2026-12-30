@@ -687,6 +687,23 @@ test('the way out from an asset', async (t) => {
 		assert.deepEqual((await own.page()).onChain, [{ ...UNIT, units: '25695' }]);
 	});
 
+	for (const [module, older] of [['a module that names such a channel', false], ['an older one that does not', true]])
+		for (const [who, ends, step, owedSats, arrivingSats, claimSats] of [['one side', 'force', 'forced', 7800 - 484 - 660, 0, 1300], ['both sides', 'close', 'closed', 0, 7800, 0]])
+			await t.test(`with the asset spent, a channel that ${who} ended brings back its bitcoin and no asset, by the word of ${module}`, async () => {
+				const own = await dollars({ older });
+				own.spends();
+				own.says.ends = ends;
+				await own.step();
+				delete own.says.ends;
+				const { channel, leaving, ...page } = await own.review();
+				assert.deepEqual([channel.step, channel.units, channel.oursSats, channel.owedSats, page.arrivingSats], [step, false, 7800, owedSats, arrivingSats]);
+				const heldSats = 25000 + owedSats + arrivingSats;
+				assert.deepEqual([leaving.heldSats, leaving.closeSats], [heldSats, claimSats]);
+				await own.agree(leaving);
+				await own.until(({ leaving: now }) => { own.chain.mine(); return !now; }, { steps: 30 });
+				assert.deepEqual([own.chain.paidTo('bcrt1qowner'), (await own.page()).onChain], [[heldSats - claimSats - 380], []]);
+			});
+
 	await t.test('says before the press that the fees may take everything', async () => {
 		const own = await dollars({ rate: 2 });
 		own.says.rate = 80;

@@ -12,7 +12,8 @@
  * the primary pays, `starts` what a start answers and `turns` what becomes of a
  * switch where it does not simply work. With `knows: false` nothing can be read of a
  * switch, and with `decides: false` nobody ever says which side of one came
- * back.
+ * back. An `older` module does not say how a channel closes, and names none that
+ * closes without units.
  */
 const crypto = require('node:crypto');
 
@@ -35,7 +36,7 @@ const refuse = (code, details, status = 409) =>
 
 /** `node` is the stand-in's daemon, with what this needs of its channel. */
 function switches({ now, chain, says, node: { live, here, inFlight, save, transaction, locked } }) {
-	const { primary = false, quotes, againMs, lacks, price = 1, starts, turns, knows = true, decides = true, estimated = 0 } = says;
+	const { primary = false, quotes, againMs, lacks, price = 1, starts, turns, knows = true, decides = true, older = false, estimated = 0 } = says;
 	now.turns ??= [];
 	now.onChain ??= 0;
 	const goesOn = ({ phase }) => ['agreeing', 'confirming', 'stuck'].includes(phase);
@@ -80,9 +81,10 @@ function switches({ now, chain, says, node: { live, here, inFlight, save, transa
 	}
 
 	/** Whether nobody knows yet what came back of a channel that is over, or not all of it is there. */
-	const waits = (opening) => opening.state && (opening.back?.units || turnOf(opening)?.phase === 'closed') && !opening.settled;
+	const waits = (opening) => opening.state && (opening.back?.units || (opening.spent && !older) || turnOf(opening)?.phase === 'closed') && !opening.settled;
 	function settle(opening) {
-		if (!waits(opening) || !decides || chain.depth(opening.back?.units ? opening.home : opening.end) < SURE) return;
+		const last = opening.back?.units || (opening.spent && opening.state === 'FORCE_CLOSED') ? opening.home : opening.end;
+		if (!waits(opening) || !decides || chain.depth(last) < SURE) return;
 		opening.settled = true;
 		now.onChain += opening.back?.units ?? 0;
 	}
@@ -147,13 +149,13 @@ function switches({ now, chain, says, node: { live, here, inFlight, save, transa
 		const several = { maxUnits: null, reason: 'SEVERAL_CHANNELS' };
 		// Of these the module shows none, and does not count those that a switch held.
 		if (!live() && closing.length > 1)
-			return { unit: null, assetBalance: null, channel: null, onChain, send: several, receive: several, othersClosing: 0, conversion: null };
+			return { unit: null, assetBalance: null, channel: null, onChain, send: several, receive: several, othersClosing: 0, conversion: null, ...(!older && { close: null }) };
 		const opening = live() ?? closing[0];
 		const turn = opening && turnOf(opening);
 		const shows = turn && (goesOn(turn) || (turn.phase === 'closed' && !opening.settled));
 		const over = !!opening?.state;
-		const units = over ? opening.back.units : opening?.units;
-		const asset = units || (!over && opening?.spent);
+		const units = over ? opening.back?.units ?? 0 : opening?.units;
+		const asset = units || opening?.spent;
 		const undecided = over && turn?.phase === 'closed';
 		const still = over || shows;
 		const balance = () => ({ totalUnits: String(units), availableUnits: still ? '0' : String(units), receivableUnits: still ? '0' : turn?.receiveUnits ?? '0',
@@ -166,7 +168,8 @@ function switches({ now, chain, says, node: { live, here, inFlight, save, transa
 			onChain,
 			send: { maxUnits: '0', reason: null }, receive: { maxUnits: '0', reason: null },
 			othersClosing: live() ? closing.length : 0,
-			conversion: shows ? { ...answer(turn), ...(!knows && { phase: 'uncertain', confirmations: null }) } : null
+			conversion: shows ? { ...answer(turn), ...(!knows && { phase: 'uncertain', confirmations: null }) } : null,
+			...(!older && { close: over && !undecided ? { channelId: opening.id, units: String(units) } : null })
 		};
 	}
 

@@ -76,6 +76,7 @@ test('a channel is what the wallet and the chain say of it', () => {
     [channel('closed', { owedSats: 271493 }), text.steps.closed, [['Coming back', '271,493 sats']], [text.slow]],
     [channel('forced', { owedSats: 270709 }), text.steps.forced, [['Coming back', '270,709 sats']], [text.slow]],
     [inAsset('forced', { oursSats: null, owedSats: null, units: true }), text.steps.forced, [['Coming back', DOLLARS]], [text.slow, text.lies]],
+    [inAsset('forced', { owedSats: 5719, units: false }), text.steps.forced, [['Coming back', '5,719 sats']], [text.slow]],
     [channel('forced', { oursSats: null, owedSats: null, units: true, asset: null }), text.steps.forced, [], [text.slow, text.lies]],
     [channel('forced', { oursSats: null, owedSats: null, units: false }), text.steps.forced, [], [text.slow]],
     [channel('closed', { owedSats: null, units: null }), text.unknown, [], []],
