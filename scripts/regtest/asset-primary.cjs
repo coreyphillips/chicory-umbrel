@@ -5,10 +5,10 @@
  * price, and two routes of the check's own that issue the asset it offers.
  */
 const path = require('node:path');
-const { createAssetExtension } = require('@ts-tap/beignet/extension');
-const { createBeignetAdapter } = require('@ts-tap/beignet');
-const { asset, store } = require('ts-tap');
-const { assetBackend } = require(path.join(path.dirname(require.resolve('@ts-tap/beignet')), 'extension-rows.js'));
+const { createAssetExtension } = require('@doberge/beignet/extension');
+const { createBeignetAdapter } = require('@doberge/beignet');
+const { asset, store } = require('doberge');
+const { assetBackend } = require(path.join(path.dirname(require.resolve('@doberge/beignet')), 'extension-rows.js'));
 
 const extension = createAssetExtension({ role: 'primary', price: () => ({ rate: 10000000, time: Date.now() }) });
 const route = (name) => ({ method: 'POST', path: '/' + name, summary: 'Issues an asset for a check' });

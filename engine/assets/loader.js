@@ -1,6 +1,6 @@
 'use strict';
 
-const { createAssetExtension } = require('@ts-tap/beignet/extension');
+const { createAssetExtension } = require('@doberge/beignet/extension');
 
 exports.beignetExtension = ({ env }) => createAssetExtension({
 	role: 'wallet',

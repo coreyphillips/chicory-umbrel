@@ -68,8 +68,8 @@ function engine(root, { module = true, refusesAlone = false, real } = {}) {
 	write(beignet + 'dist/lightning/channel/auxiliary-api.js', refusesAlone ? "'finalProviderRequired:v1'" : '');
 	if (module) {
 		write('assets/loader.js', '');
-		write('node_modules/ts-tap/package.json', '{}');
-		write('node_modules/@ts-tap/beignet/package.json', '{}');
+		write('node_modules/doberge/package.json', '{}');
+		write('node_modules/@doberge/beignet/package.json', '{}');
 	}
 	const notes = (id) => path.join(root, 'notes', id);
 	return {

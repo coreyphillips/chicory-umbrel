@@ -219,10 +219,12 @@ does not say when the end of such a channel is settled. The manager asks the
 wallet's Bitcoin server for the transaction that ended it
 (`server/asset-close.js`), and removes no wallet before that has six blocks.
 
-The wallet runs with a module whose two packages, `ts-tap` and
-`@ts-tap/beignet`, are not on npm. Put their tarballs into `vendor/` before the
-build, which then starts the packaged engine with the module once and fails if
-it does not run. An image built without them offers no asset wallet.
+The wallet runs with a module of two packages, `doberge` and
+`@doberge/beignet`. This app is built with their two tarballs, as `npm run
+pack:release` of [doberge](https://github.com/coreyphillips/doberge) makes them
+from one commit. Put both into `vendor/` before the build, which then starts the
+packaged engine with the module once and fails if it does not run. An image
+built without them offers no asset wallet.
 
 ```sh
 docker build -f docker/Dockerfile -t "$COMPOSE_PROJECT_NAME:assets" .

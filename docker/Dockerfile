@@ -22,10 +22,10 @@ FROM ${NODE_IMAGE} AS engine
 WORKDIR /opt/beignet
 COPY engine/package.json engine/package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
-# Asset wallets run with a module beside the engine. Its two packages are not on
-# npm yet: a local build takes their tarballs from vendor/, which Git ignores.
-# Without them the app offers no asset wallet. The engine loads no module that
-# its group or anyone else could write.
+# Asset wallets run with a module beside the engine. A local build takes the
+# tarballs of its two packages from vendor/, which Git ignores. Without them
+# the app offers no asset wallet. The engine loads no module that its group or
+# anyone else could write.
 COPY engine/assets/loader.js vendor* /tmp/assets/
 RUN if ls /tmp/assets/*.tgz 2>/dev/null; then \
       npm install --no-save --omit=dev --no-audit --no-fund /tmp/assets/*.tgz \
