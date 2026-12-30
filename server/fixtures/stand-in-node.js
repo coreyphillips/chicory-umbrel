@@ -268,7 +268,7 @@ function node({ disk, memory, chain, says, peer }) {
 			: !isOpen(opening) ? 'AWAITING_FUNDING_CONFIRMED' : !primary ? 'AWAITING_REESTABLISH' : opening.units ? 'CHANNEL_READY' : 'NORMAL');
 		return { channelId: opening.id, peerPubkey: opening.peer, state, isOpener: true, capacitySats: opening.sats, localBalanceSats: trouble ? 0 : here(opening),
 			remoteBalanceSats: trouble ? 0 : theirs(opening), fundingTxid: opening.txid, fundingOutputIndex: 0,
-			htlcCount: inFlight(opening), htlcUsable: state === 'NORMAL', ...turns.row(opening) };
+			htlcCount: inFlight(opening), htlcUsable: state === 'NORMAL', ...(opening.end && { closeStatus: { closingTxid: opening.end } }), ...turns.row(opening) };
 	};
 	const find = ({ channelId }) => now.openings.find(({ id }) => id === channelId);
 

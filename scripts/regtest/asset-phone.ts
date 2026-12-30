@@ -194,7 +194,9 @@ try {
   await until('the money to arrive', mined, ({ leaving, sending }) => !leaving && sending?.status === 'confirmed', 300000);
   // For some minutes after a payment in units the engine holds the coin beside the channel for fees, and it stays then.
   const { confirmedSats: stays } = await result('GET', own + '/coins');
-  assert.equal(does('snapshot').balance.totalSats, stays);
+  const last = does('snapshot');
+  assert.equal(last.balance.totalSats, stays);
+  assert.deepEqual(last.activity.filter((row: any) => row.kind === 'received' && !row.asset).map((row: any) => row.amountSats), [300000], 'the deposit alone was a payment that came');
   await result('DELETE', `${own}/phones/${deviceId}`, {});
   assert.equal(asks('snapshot').error?.code, 'DEVICE_NOT_PAIRED');
   pass('While the money was taken out the phone could do nothing, and said why. Taken off the list, it reads nothing', { itSays: words[0]!.message, stays });

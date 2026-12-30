@@ -23,6 +23,7 @@ const { invoiceOf } = require('./fixtures/stand-in-payments');
 const { ASSET, BITCOIN, UNIT } = require('./fixtures/stand-in-switch');
 const { PhonePairing } = require('./phone-pairing');
 const engineRoutes = require('./fixtures/asset-fence-routes.json');
+const { ReceiptObserver } = require('./receipt-observer.ts');
 
 const READ = 'read';
 const SPEND = 'spend';
@@ -888,6 +889,33 @@ test('to be paid on the phone', async (t) => {
 		const row = (await phone.ask('snapshot')).activity.find(({ paymentHash }) => paymentHash === request.paymentHash);
 		assert.deepEqual([row.kind, row.status, row.asset?.units], ['received', 'completed', holds === spent ? undefined : '500']);
 	});
+});
+
+test('what comes home from the wallet\'s own channel is told as no payment that came', async (t) => {
+	clock(t);
+	for (const holds of [opened, dollars]) {
+		const { own, phone } = await paired(t, { holds, spend: false });
+		const observer = new ReceiptObserver();
+		const news = async () => observer.observe(await phone.ask('snapshot'));
+		await news();
+		assert.equal((await own.leave()).error, undefined);
+		for (let i = 0; i < 12; i++) {
+			own.chain.mine();
+			await own.step(60000);
+			assert.deepEqual(await news(), [], holds.name);
+		}
+		const came = ({ activity }) => activity.filter(({ kind }) => kind === 'received').map(({ amountSats }) => amountSats);
+		const seen = await phone.ask('snapshot');
+		assert.deepEqual([seen.balance.totalSats, came(seen)], [0, [DEPOSIT]], holds.name);
+		// Nor is it one when a part of the look is lost.
+		for (let at = 1, more = true; more; at++) {
+			const from = own.events.length;
+			own.faults.set(from + at, 'lost');
+			const said = await phone.ask('snapshot');
+			more = own.events.length >= from + at;
+			if (!said.error) assert.deepEqual(came(said), [DEPOSIT], own.events[from + at - 1]?.what);
+		}
+	}
 });
 
 test('what goes wrong reaches the phone as a code and a sentence that are known', async (t) => {

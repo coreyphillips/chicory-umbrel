@@ -270,6 +270,12 @@ function createAssetPhones(assets) {
 		/** What is not simply the daemon's answer. */
 		const answers = {
 			'GET /payments': async () => nameDebits(await asked('GET', '/payments'), manager.engineVersion),
+			/** What comes home from the wallet's own channel is no payment that came. */
+			'GET /transactions': async () => {
+				const [rows, channels] = await Promise.all([asked('GET', '/transactions'), asked('GET', '/channels')]);
+				const ends = new Set(channels.map(({ closeStatus }) => closeStatus?.closingTxid));
+				return rows.map((row) => (ends.has(row.txid) ? { ...row, type: 'transfer' } : row));
+			},
 			'GET /receive/requests': async () => ({ requests: requests(walletId).requests() }),
 			'POST /receive/requests': async ({ request }) => ({ request: await requests(walletId).register(request) }),
 			'GET /x/assets/state': state,
