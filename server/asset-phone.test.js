@@ -19,6 +19,7 @@ const { PEER, bench } = require('./fixtures/bench');
 const { wherever } = require('./fixtures/lives');
 const { DEVICE, HOST, SCOPE, phoneOf, scans } = require('./fixtures/phone');
 const { ORDINARY, box, until } = require('./fixtures/stand-in');
+const { transaction } = require('./fixtures/stand-in-node');
 const { invoiceOf } = require('./fixtures/stand-in-payments');
 const { ASSET, BITCOIN, UNIT } = require('./fixtures/stand-in-switch');
 const { PhonePairing } = require('./phone-pairing');
@@ -321,7 +322,7 @@ test('what each action asks of the wallet', async (t) => {
 	const REVIEW = ['GET /x/assets/state', 'POST /invoice/decode', 'GET /payment', 'GET /liquidity', 'GET /peers', 'GET /channels', 'POST /payment/estimate',
 		'POST /invoice/pay-all/quote', 'POST /x/assets/send/quote'];
 	const may = {
-		snapshot: SNAPSHOT,
+		snapshot: [...SNAPSHOT, 'chain'],
 		listAssets: ['GET /x/assets/assets'],
 		canConvert: ['GET /x/assets/switch'],
 		getConversion: ['GET /x/assets/switch/status'],
@@ -1047,6 +1048,98 @@ test('what comes home from the wallet\'s own channel is told as no payment that 
 			more = own.events.length >= from + at;
 			if (!said.error) assert.deepEqual(came(said), [DEPOSIT], own.events[from + at - 1]?.what);
 		}
+	}
+});
+
+/** The way out until the wallet's own closing is sent, and the one that the primary signed for itself. */
+async function closing(own) {
+	assert.equal((await own.leave()).error, undefined);
+	const sent = () => own.chain.get(own.disk().openings.at(-1).end);
+	for (let i = 0; i < 30 && !sent(); i++) {
+		own.chain.mine();
+		await own.step(MINUTE);
+	}
+	const ours = sent().tx;
+	const theirs = ours.clone();
+	theirs.outs[0].value += 100;
+	return { ours, theirs };
+}
+
+test('nor is it a payment whichever side\'s closing gets in', async (t) => {
+	clock(t);
+	const orders = {
+		'the wallet\'s is seen, and the primary\'s comes in a block': ['ours', 'theirs block'],
+		'only the primary\'s is ever seen': ['theirs', 'block'],
+		'the app starts anew between them': ['ours', 'start theirs block', 'start'],
+		'a block is taken back, and the wallet\'s gets in after all': ['theirs block', 'ours block'],
+		'a block is taken back, and the primary\'s gets in after all': ['ours block', 'theirs block']
+	};
+	for (const holds of [opened, dollars]) for (const [order, looks] of Object.entries(orders)) {
+		const { own, phone } = await paired(t, { holds, spend: false });
+		const observer = new ReceiptObserver();
+		const news = async () => {
+			const seen = await phone.ask('snapshot');
+			return [observer.observe(seen), seen.activity.filter(({ kind }) => kind === 'received').map(({ amountSats }) => amountSats)];
+		};
+		await news();
+		const { ours, theirs } = await closing(own);
+		const gets = (version) => () => {
+			for (const tx of [ours, theirs]) if (own.chain.get(tx.getId())) own.chain.drop(tx.getId());
+			own.chain.send(version);
+		};
+		const acts = { ours: gets(ours), theirs: gets(theirs), block: () => own.chain.mine(), start: () => own.boot() };
+		// The phone looks before the app does, whose own look at the end of a channel is seconds old.
+		for (const look of looks) {
+			for (const act of look.split(' ')) acts[act]();
+			assert.deepEqual(await news(), [[], [DEPOSIT]], `${holds.name}, ${order}: ${look}`);
+		}
+		// To the same address, as much, and even from the other output of the transaction that the channel was in.
+		const { script, value } = theirs.outs[0];
+		const [{ fundingTxid }] = (await own.other('GET /channels')).slice(-1);
+		for (const from of [{ txid: HASH, vout: 0 }, { txid: fundingTxid, vout: 5 }]) {
+			const paid = transaction([from], [[script, value]]);
+			own.chain.send(paid);
+			own.chain.mine();
+			assert.deepEqual((await news())[0], ['bitcoin:' + paid.getId()], `${holds.name}, ${order}: a payment`);
+		}
+	}
+});
+
+test('the chain is asked once for each coin that came, and again where it did not answer', async (t) => {
+	clock(t);
+	const { own, phone } = await paired(t, { spend: false });
+	/** What reads as a payment that came, and of how many coins each request to the server was. */
+	const came = async () => {
+		const from = own.events.length;
+		const { activity } = await phone.ask('snapshot');
+		return [activity.filter(({ kind }) => kind === 'received').map(({ amountSats }) => amountSats), own.events.slice(from).filter(({ what }) => what === 'chain').map(({ given }) => given.length)];
+	};
+	assert.deepEqual(await came(), [[DEPOSIT], [1]]);
+	assert.deepEqual(await came(), [[DEPOSIT], []]);
+	await closing(own);
+	own.chain.deposit(8000);
+	own.says.server = false;
+	for (let i = 0; i < 2; i++) {
+		const [sats, asked] = await came();
+		assert.deepEqual([sats.includes(8000), asked], [true, [2]], 'a payment is told all the same, after one request');
+	}
+	own.says.server = true;
+	assert.deepEqual(await came(), [[8000, DEPOSIT], [2]], 'an answer that is lost is none');
+	assert.deepEqual(await came(), [[8000, DEPOSIT], []]);
+	own.boot();
+	assert.deepEqual(await came(), [[8000, DEPOSIT], [3]], 'all of it was there before this start');
+	assert.deepEqual(await came(), [[8000, DEPOSIT], []]);
+	// What no server knows any more stands in the way of no other.
+	const { call } = own.assets;
+	const dead = { txid: ID, type: 'received', valueSats: 7000, confirmed: false, dropped: true };
+	own.assets.call = async (...asked) => {
+		const said = await call(...asked);
+		return asked[2] === '/transactions' ? { ...said, result: [dead, ...said.result] } : said;
+	};
+	own.chain.deposit(9000);
+	for (const requests of [[1], []]) {
+		const [sats, asked] = await came();
+		assert.deepEqual([sats.filter((one) => one !== dead.valueSats).sort(), asked], [[DEPOSIT, 8000, 9000].sort(), requests]);
 	}
 });
 

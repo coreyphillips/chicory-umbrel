@@ -11,7 +11,7 @@
  * says what the page shows and what is done now.
  */
 const crypto = require('node:crypto');
-const { ANCHOR_SATS, LEFTOVER_SATS, askChain, endOf } = require('./asset-close');
+const { ANCHOR_SATS, LEFTOVER_SATS, askChain, closersOf, endOf } = require('./asset-close');
 const { DEPOSIT, REVIEW_MS, pointOf, sum } = require('./asset-coins');
 const { httpError } = require('./asset-maker');
 const { BITCOIN, brings, goesOn, holds, unitOf } = require('./asset-switch');
@@ -619,6 +619,20 @@ class AssetChannel {
 		const units = onChain(await read());
 		const module = { settled: !state || nothingCloses(state), lies: units && units.length > 0 };
 		return Promise.all(rows.map((row) => endOf((questions) => this._askChain(rec, questions), onlyBitcoin(state, row) ? { ...row, auxiliary: false } : row, own, module)));
+	}
+
+	/**
+	 * The wallet's transactions, with a closing as a transfer. The engine does not name it (coreyphillips/beignet#2426), and each
+	 * side signs one of its own. What a transaction spends stays the same, so the chain is asked once for each that brought something.
+	 */
+	async told(rec, rows, channels) {
+		const { closings } = this.assets._live(rec.id).asset;
+		const fresh = rows.filter(({ txid, type, dropped }) => type === 'received' && !dropped && !closings.has(txid)).map(({ txid }) => txid);
+		if (fresh.length) {
+			const closers = await closersOf((questions) => this._askChain(rec, questions), fresh, channels).catch(() => null);
+			if (closers) for (const txid of fresh) closings.set(txid, closers.includes(txid));
+		}
+		return rows.map((row) => (closings.get(row.txid) ? { ...row, type: 'transfer' } : row));
 	}
 
 	_askChain({ electrum }, questions) {
