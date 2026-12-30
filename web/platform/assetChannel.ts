@@ -311,10 +311,10 @@ function inside({ step, sizeSats, oursSats, theirsSats = 0, asset }: Channel): F
   ];
 }
 
-/** What is still on its way from one that is over. */
+/** What is still to come from one that is over. What the wallet has seen already stands with its coins. */
 function owed({ owedSats, units, asset }: Channel): Figure[] {
   if (units) return asset ? [[channelWords.owed, unitsText(asset.units, asset)]] : [];
-  return owedSats == null ? [] : [[channelWords.owed, sats(owedSats)]];
+  return owedSats ? [[channelWords.owed, sats(owedSats)]] : [];
 }
 
 export function channelFace({ channel, opening, leaving, minSats, keptSats }: Coins): ChannelFace | null {

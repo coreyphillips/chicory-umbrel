@@ -605,10 +605,12 @@ class AssetChannel {
 
 	async _ends(rec, rows) {
 		const own = new Set((await this._ask(rec, 'GET', '/transactions')).map(({ txid }) => txid));
-		const state = rows.some(switched) ? await this._ask(rec, 'GET', '/x/assets/state') : null;
-		const units = onChain(state);
+		const read = () => (rows.some(switched) ? this._ask(rec, 'GET', '/x/assets/state') : null);
+		const state = await read();
+		// The module reads its balances before its channels. Units that it took in between are in its next answer.
+		const units = onChain(await read());
 		const module = { settled: !state || nothingCloses(state), lies: units && units.length > 0 };
-		return Promise.all(rows.map((row) => endOf((questions) => this._askChain(rec, questions), row, own, module)));
+		return Promise.all(rows.map((row) => endOf((questions) => this._askChain(rec, questions), onlyBitcoin(state, row) ? { ...row, auxiliary: false } : row, own, module)));
 	}
 
 	_askChain({ electrum }, questions) {
@@ -689,6 +691,9 @@ const surelyOver = (ends) => ends.length > 0 && ends.every(({ depth, units, unsu
 
 /** Of several channels that closed in the middle of a switch the module shows and counts none. */
 const nothingCloses = ({ channel, othersClosing, send }) => !channel?.closing && !(othersClosing > 0) && send?.reason !== 'SEVERAL_CHANNELS';
+
+/** Whether the module says that this channel closes without units. What a payment carries is not in its figure. */
+const onlyBitcoin = (state, { channelId, htlcCount }) => state?.close?.channelId === channelId && state.close.units === '0' && !htlcCount;
 
 /** The last channel that is over and whose money is not all in the wallet, or not known to be. */
 function ending(ends, state) {
