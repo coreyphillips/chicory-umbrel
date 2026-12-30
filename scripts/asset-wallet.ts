@@ -128,14 +128,11 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     const heading = (name: string) => dialog.getByRole('heading', { name, exact: true });
     const field = (name: string) => dialog.getByRole('textbox', { name });
     const says = (text: string) => expect(dialog.getByText(text, { exact: true }).first()).toBeVisible();
-    /**
-     * Holds what has the focus, or what is under the mouse, until the page has taken it, however slow the machine is.
-     * What still comes in lets go of the button, and then it is held once more.
-     */
-    const hold = (device: { down(): Promise<void>; up(): Promise<void> }, taken: () => Promise<unknown>) => expect(async () => {
+    /** Holds what has the focus, or what is under the mouse, until the page has taken it, however slow the machine is. */
+    const hold = async (device: { down(): Promise<void>; up(): Promise<void> }, taken: () => Promise<unknown>) => {
       await device.down();
       try { await taken(); } finally { await device.up(); }
-    }).toPass({ timeout: 30000 });
+    };
     const enter = { down: () => page.keyboard.down('Enter'), up: () => page.keyboard.up('Enter') };
     const show = (one: ReturnType<typeof wallet>, its: Host['coins'] = coins({ confirmedSats: 0 })) => {
       host.overview = { ...host.overview, wallets: [one] };
@@ -248,7 +245,8 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     await expect(word).toHaveCount(0);
     await sound('words-lost');
     await button(recovery.reveal).press('Enter');
-    await expect(word).toBeVisible();
+    // The words take the focus once they stand, which can be after they are seen.
+    await expect(dialog.getByLabel(recovery.word(1, PHRASE.split(' ')[0]), { exact: true })).toBeFocused();
     await button(recovery.saved).focus();
     await expect(button(recovery.saved)).toBeFocused();
     await hold(enter, () => expect(heading(words.primary.title)).toBeFocused());
