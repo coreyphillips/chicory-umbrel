@@ -17,7 +17,7 @@ const ACTIONS = new Map([
 function fail(code, message, status = 400) {
   throw Object.assign(new Error(message), { code, status, public: true });
 }
-/** What a pairing holds for: the wallet's node, and of an asset wallet the very files it was made with. */
+/** What a pairing holds for: the wallet's node, or what the record of an asset wallet says of the files it was made with. A copy of the whole folder says the same. */
 const identity = rec => rec.assets ? rec.files : rec.nodeId;
 /** The arguments of an action of today's wallets. */
 function fits(action, args, [least, most]) {

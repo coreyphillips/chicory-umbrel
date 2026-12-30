@@ -428,7 +428,7 @@ test('an older phone', async (t) => {
 			for (const [route, , given] of ROUTES.filter(([route]) => route.startsWith('POST /invoice/pay-') && !route.endsWith('quote'))) {
 				const { error, message } = await through(own, allowed, route, given);
 				assert.equal(error, code, `${why}: ${route}`);
-				if (code === 'NOT_IN_BITCOIN') assert.equal(message, 'This wallet does not hold bitcoin now. Nothing was sent.');
+				if (code === 'NOT_IN_BITCOIN') assert.equal(message, 'This wallet cannot pay in bitcoin now. Nothing was sent.');
 			}
 			assert.equal(paying(), 0, why);
 		};
@@ -961,7 +961,7 @@ test('a pairing holds for the wallet it was made with', async (t) => {
 	own.boot();
 	assert.equal((await phone.say('status')).state, 'approved', 'after a new start of the app');
 
-	await t.test('and not for a copy of it', async () => {
+	await t.test('and not for another one under its ID', async () => {
 		own.writes({ files: 'f2'.repeat(32) });
 		await own.step();
 		const before = own.events.length;

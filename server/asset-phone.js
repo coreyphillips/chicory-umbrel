@@ -112,7 +112,7 @@ const ENGINE = {
 const WORDS = new Map(Object.entries({
 	ALREADY_LEAVING: 'The money of this wallet is being taken out on Umbrel. Until that ends, it cannot pay, be paid or switch from here.',
 	NOT_READY: 'This wallet did not start. Open it in Chicory on Umbrel to see why.',
-	NOT_IN_BITCOIN: 'This wallet does not hold bitcoin now. Nothing was sent.',
+	NOT_IN_BITCOIN: 'This wallet cannot pay in bitcoin now. Nothing was sent.',
 	NO_ANSWER: 'This wallet did not answer. Try again in a minute.',
 	SERVER_AWAY: 'The Bitcoin server of this wallet does not answer now. Try again in a minute.',
 	UNSUPPORTED_ACTION: 'This action is unavailable on a paired phone.',
