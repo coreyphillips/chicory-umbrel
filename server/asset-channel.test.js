@@ -60,7 +60,7 @@ test("an asset wallet's channel", async (t) => {
 			if (!reserved(page)) return false;
 			own.says.primary = false;
 			return true;
-		}, { ms: 5 * MINUTE, blocks: 4, force: true });
+		}, { ms: 5 * MINUTE, blocks: 4, force: true, less: true });
 		emptied(own, least);
 		assert.equal(own.calls('POST /channel/forceclose').length > 0, true);
 	};
@@ -929,6 +929,17 @@ test('the way out', async (t) => {
 		await own.until((page) => page.leaving.force, { steps: 4 });
 	});
 
+	await t.test('one that holds bitcoin is not ended alone for want of an offer, however long its primary was away', async () => {
+		const own = await opened();
+		own.says.primary = false;
+		await agreed(own);
+		for (let i = 0; i < 49 * 6; i++) await own.step(10 * MINUTE);
+		assert.equal((await own.page()).leaving.force.why, 'HOLDS');
+		own.boot();
+		for (let i = 0; i < 3; i++) await own.step();
+		assert.equal((await own.page()).leaving.force, undefined, 'the hour begins anew');
+	});
+
 	await t.test('for a run on regtest a setting can shorten that hour, and for no other network', async (t) => {
 		config.regtestForceMs = 5 * MINUTE;
 		t.after(() => { config.regtestForceMs = 0; });
@@ -979,7 +990,7 @@ test('the way out', async (t) => {
 test('a channel that is over', async (t) => {
 	mock.timers.enable({ apis: ['Date'], now: 1e12 });
 	t.after(() => mock.timers.reset());
-	const may = (own, what = 'removed') => own.ask(({ channel }) => channel.refuseUnlessOver(own.record(), what));
+	const may = (own, what = 'removed') => own.ask(({ channel }) => channel.refuseUnlessOver(own.record(), what).then(() => undefined));
 	const ended = async (ends, says) => {
 		const own = await started(says);
 		own.chain.deposit(DEPOSIT);

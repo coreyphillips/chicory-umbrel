@@ -75,13 +75,17 @@ function bench(says = {}) {
 			if (answers.includes(undefined)) throw new Error('refused');
 			return answers;
 		});
-		own.now();
+		Object.assign(own.rt.asset, { info: daemon('GET /x/assets/info'), ready: true });
 	};
 
-	/** What the app asks its daemon every few seconds. */
-	own.now = () => {
-		own.rt.asset.info = daemon('GET /x/assets/info');
-		own.rt.asset.ready = true;
+	/** What the app asks its daemon every few seconds, and what it does then. */
+	own.now = async () => {
+		const { assets, rt } = own;
+		// Its look at what the wallet needs from outside is not of this bench.
+		rt.asset.keptAt = Infinity;
+		await assets._ask(assets.registry.asset('w'), rt, rt.proc);
+		clearTimeout(rt.chainWatch);
+		await rt.asset.stepping;
 	};
 
 	const state = () => kept + disk.names().map((name) => JSON.stringify(disk.read(name))) + own.chain.all().map(({ txid, height }) => txid + height) + !!memory.talking;
@@ -140,8 +144,7 @@ function bench(says = {}) {
 	own.step = async (ms = 5000) => {
 		mock.timers.tick(ms);
 		if (!life) own.boot();
-		own.now();
-		await own.assets.channel.step('w');
+		await own.now();
 	};
 	/** What the page shows. A refusal has its code, and an answer that is lost is `NO_ANSWER`. */
 	own.ask = async (asks) => {

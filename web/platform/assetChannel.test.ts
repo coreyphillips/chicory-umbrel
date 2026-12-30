@@ -130,12 +130,17 @@ test('the review names each step with its fee, and its sum holds', () => {
   });
   assert.equal(300000 - 350 - 360 - 380, 298910);
 
-  // Of one whose asset is on its way back only the bitcoin goes out.
-  for (const units of [true, null]) {
+  // Of one whose asset is on its way back only the bitcoin goes out. What nobody knows yet of its end is not in the sum.
+  const open = 'What comes back of the channel is not in this sum, because it is not known yet. If it is bitcoin, it goes to this address too.';
+  for (const [units, what, label, notes] of [
+    [true, 'the bitcoin', 'Take the bitcoin out', [out.time]], [null, 'the bitcoin', 'Take the bitcoin out', [open, out.time]],
+    [false, 'everything', 'Take everything out', [open, out.time]],
+  ] as [boolean | null, string, string, string[]][]) {
     const ended = leavingFace(beside({ channel: channel('forced', { units, oursSats: null, owedSats: null }),
       leaving: review({ heldSats: 25000, closeSats: 0, aboutSats: 24620, leastSats: 24240 }) }))!;
-    assert.deepEqual([ended.steps, ended.agree!.label], [[`${back}. ${late}`, 'The wallet sends the bitcoin to this address, for a fee of about 380 sats.'],
-      'Take the bitcoin out']);
+    assert.equal(ended.says, 'About 24,620 sats arrive at this address. If it would be less than 24,240 sats, nothing is sent there, and this page asks you again.');
+    assert.deepEqual([ended.steps, ended.agree!.label, ended.notes], [[`${back}. ${late}`, `The wallet sends ${what} to this address, for a fee of about 380 sats.`],
+      label, notes]);
   }
 
   // The offer for the asset brings the most of it here.
@@ -237,7 +242,7 @@ test('when less would arrive the page says how much and why, and asks', () => {
   for (const [why, because] of [
     ['FEE', 'The fees are higher than they were.'], ['SPENT', 'Some of the money was spent in the meantime.'],
     ['FORCED', 'The channel was ended by one side alone. That costs more.'], ['PRICE', 'The primary node gives less for the asset than before.'],
-    ['CHANGED', 'What is in this wallet has changed.'], ['UNITS', out.less.UNITS],
+    ['CHANGED', 'The fees or what is in this wallet have changed.'], ['UNITS', out.less.UNITS],
   ]) {
     const face = leavingFace(coins({ leaving: agreed('LESS', { why, now }) }))!;
     assert.deepEqual([face.says, face.wrong, face.notes], [because + sum, true, []]);
@@ -266,6 +271,10 @@ test('to end the channel alone is offered only when the server offers it, with w
   ] as ['HOLDS' | 'OFFERS' | 'SHORT', boolean | null, string[]][])
     assert.deepEqual(at({ force: { ...arrives, why, units } }).force!.notes, [...notes, out.alone.late, text.slow]);
   assert.match(at({ force: { aboutSats: 0, leastSats: 0, why: 'OFFERS', units: true } }).force!.notes[2], /not worth the fee/);
+  assert.equal(out.alone.why.OFFERS, 'For two days in all the primary node has made no offer that you agreed to. You can end the channel without the primary node.');
+  // Where all of the asset is spent it costs less than the way back and the closing together.
+  const spent = leavingFace(beside({ channel: channel('open', { asset: noDollars }), leaving: agreed('OFFER', { code: 'SWITCH_FEE_SHORT', force: { ...arrives, why: 'SHORT', units: false } }) }))!;
+  assert.equal(spent.force!.notes[1], 'That cannot be undone. About 294,029 sats would arrive, and at least 292,349 sats.');
 });
 
 test('the page has a sentence for each state that the server names', () => {

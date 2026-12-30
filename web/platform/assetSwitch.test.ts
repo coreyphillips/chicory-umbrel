@@ -88,6 +88,8 @@ test('a switch under way tells its step, and what is not known is no failure', (
     assert.deepEqual([now.says, now.wrong, now.notes], [says, false, [text.goesOn]], String(phase));
   }
   assert.doesNotMatch(text.unknown, /fail|wrong|error/i);
+  const deep = at({ confirmations: 3 });
+  assert.deepEqual([deep.says, deep.notes], ['The transaction of the switch has its 3 blocks. The switch is done once the wallet and its primary node have taken it up.', [text.goesOn]]);
   for (const phase of ['done', 'closed']) assert.deepEqual([at({ phase }).says, at({ phase }).notes], [text.phases[phase], []]);
   const stuck = at({ phase: 'stuck', confirmations: null }, 'held');
   assert.deepEqual([stuck.says, stuck.wrong, stuck.notes], [text.phases.stuck, true, []], 'nothing goes on by itself');
@@ -115,12 +117,14 @@ test('where nothing was switched the page says why, and when it can be asked aga
 });
 
 test('every reason that the wallet can name has a sentence of its own', () => {
-  const codes = ('SWITCH_NOTHING SWITCH_FEE_SHORT SWITCH_BELOW_RESERVE SWITCH_BUSY PRIMARY_DAILY_LIMIT SWITCH_IN_PROGRESS QUOTE_EXPIRED PEER_GAVE_NO_PRICE ' +
+  const codes = ('SWITCH_NOTHING SWITCH_FEE_SHORT SWITCH_BELOW_RESERVE SWITCH_BUSY OFFER_RUNS PRIMARY_DAILY_LIMIT SWITCH_IN_PROGRESS QUOTE_EXPIRED PEER_GAVE_NO_PRICE ' +
     'PEER_UNREACHABLE ASSETS_STARTING SERVICE_DRAINING SWITCH_FEERATE SWITCH_CHANGED SWITCH_NOT_OFFERED SWITCH_UNFIT SWITCH_PROOFS_TOO_BIG PRIMARY_SHORT ' +
     'PRIMARY_DECLINED SWITCH_RECORDS SWITCH_FAILED RECORDS_UNREADABLE WALLET_ERROR').split(' ');
   const other = refusalText('A_NEW_ONE');
   for (const code of codes) assert.notEqual(refusalText(code), other, code);
   assert.equal(refusalText(null), other);
+  assert.equal(refusalText('OFFER_RUNS'), 'An earlier offer for this channel had not run out yet.');
+  assert.equal(refusalText('SWITCH_BUSY'), 'The channel or its primary node was busy with something else.');
   const collect = (value: unknown): string[] => typeof value === 'string' ? [value]
     : typeof value === 'object' && value ? Object.values(value).flatMap(collect) : [];
   for (const says of [...codes.map(code => refusalText(code)), other, ...collect(text)])

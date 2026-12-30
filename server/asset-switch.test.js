@@ -281,6 +281,16 @@ test('a switch', async (t) => {
 		assert.equal((await own.offer()).error, 'CHANNEL_HELD');
 	});
 
+	await t.test('is not called refused by the primary while an earlier offer still runs', async () => {
+		const own = await dollars();
+		await own.offer(BITCOIN);
+		own.spends(20000);
+		const { switching } = await own.offer(BITCOIN);
+		assert.deepEqual([switching.status, switching.code, switching.retryMs > 0], ['refused', 'OFFER_RUNS', true]);
+		await own.step(3 * MINUTE);
+		assert.equal((await own.offer(BITCOIN)).switching.gives.units, '20000');
+	});
+
 	await t.test('says what the channel lacks for it, where that is known', async () => {
 		const own = await opened({ quotes: 'SWITCH_BELOW_RESERVE', lacks: { side: 'wallet', sats: 1200 } });
 		assert.equal((await own.offer()).switching.shortSats, 1200);
@@ -355,7 +365,7 @@ test('the way out from an asset', async (t) => {
 		const { leaving, switching } = await own.review();
 		const { requestId, address, ...sums } = leaving;
 		assert.deepEqual(sums, { status: 'review', heldSats: 25000 + 7800 + 249880, openSats: 0, closeSats: 360, sendSats: 380,
-			assetSats: 249880, switchSats: 4500, unpaid: 0,
+			units: '25695', assetSats: 249880, switchSats: 4500, unpaid: 0,
 			aboutSats: 281940, leastSats: 281940 - 4500 - 740 - 4998 });
 		assert.equal(switching, null, 'one review at a time');
 		const asked = own.calls(QUOTE).length;
@@ -438,6 +448,58 @@ test('the way out from an asset', async (t) => {
 		}
 	});
 
+	await t.test('the two days lead to an end alone only while an offer is missing', async () => {
+		const own = await dollars();
+		own.says.quotes = 'PRIMARY_SHORT';
+		const { leaving: { requestId }, leaving } = await own.review();
+		await own.agree(leaving);
+		for (let i = 0; i < 49 * 6; i++) await own.step(10 * MINUTE);
+		assert.equal((await own.page()).leaving.force.why, 'OFFERS');
+		delete own.says.quotes;
+		const { leaving: { now } } = await own.until((page) => page.leaving.waits === 'LESS', { ms: 10 * MINUTE });
+		await own.agree({ requestId, leastSats: now.leastSats });
+		own.says.closes = 'hangs';
+		await own.until(({ channel }) => channel.step === 'switching');
+		own.chain.mine(3);
+		const seen = new Set();
+		for (let i = 0; i < 10; i++) {
+			await own.step();
+			const { channel, leaving } = await own.page();
+			seen.add(channel.step);
+			assert.equal(leaving.force, undefined, channel.step);
+		}
+		assert.ok(seen.has('closing') && !seen.has('switching'), [...seen].join());
+	});
+
+	await t.test('while the module does not run neither clock goes on', async () => {
+		for (const says of [{ quotes: 'PRIMARY_SHORT' }, { primary: false }]) {
+			const own = await dollars();
+			Object.assign(own.says, says);
+			const { leaving } = await own.review();
+			await own.agree(leaving);
+			for (let i = 0; i < 300; i++) {
+				own.says.runs = false;
+				await own.step(5 * MINUTE);
+				delete own.says.runs;
+				await own.step(5 * MINUTE);
+			}
+			assert.equal((await own.page()).leaving.force, undefined, JSON.stringify(says));
+		}
+	});
+
+	await t.test('a clock that is set back takes no time from either', async () => {
+		for (const [says, half, why] of [[{ primary: false }, 31, 'HOLDS'], [{ quotes: 'PRIMARY_SHORT' }, 25 * 60, 'OFFERS']]) {
+			const own = await dollars();
+			Object.assign(own.says, says);
+			const { leaving } = await own.review();
+			await own.agree(leaving);
+			for (let i = 0; i < half; i++) await own.step(MINUTE);
+			mock.timers.setTime(Date.now() - 24 * 60 * MINUTE);
+			for (let i = 0; i < half; i++) await own.step(MINUTE);
+			assert.equal((await own.page()).leaving.force?.why, why);
+		}
+	});
+
 	await t.test('no reason of our own leads to the way without the primary', async () => {
 		for (const [says, waits] of [
 			[{ estimated: 31 * MINUTE }, 'NO_FEE'],
@@ -482,6 +544,109 @@ test('the way out from an asset', async (t) => {
 		await own.block();
 		await own.block();
 		emptied(own, page.leaving.leastSats);
+	});
+
+	/** Agreed to at what the review said, when the offer of it has run out and its primary is away. */
+	const agreedLate = async (own, spent) => {
+		if (spent) own.spends();
+		const { leaving } = await own.review();
+		own.says.primary = false;
+		await own.step(3 * MINUTE);
+		await own.agree(leaving);
+		await own.step(MINUTE);
+		return leaving;
+	};
+	const back = (own, says) => Object.assign(own.says, { primary: true, ...says });
+	for (const [happened, why, live] of [
+		['the fees rose', 'FEE', async (own) => {
+			await agreedLate(own);
+			back(own, { rate: 60 });
+		}],
+		['two thirds of the asset were spent', 'SPENT', async (own) => {
+			await agreedLate(own);
+			own.spends(8000);
+			back(own);
+		}],
+		['all of the asset was spent before, and the fees rose', 'FEE', async (own) => {
+			await agreedLate(own, true);
+			back(own, { rate: 60 });
+		}],
+		['the primary gives less', 'PRICE', async (own) => {
+			await agreedLate(own);
+			back(own, { price: 0.8 });
+		}],
+		['it was switched back for a little less, and then the fees rose', 'CHANGED', async (own) => {
+			await agreedLate(own);
+			back(own, { price: 0.985 });
+			await own.until(({ channel }) => channel.step === 'switching');
+			own.says.rate = 20;
+			own.chain.mine(3);
+		}],
+		['it began without an amount, one was agreed to, and then the fees rose', 'CHANGED', async (own) => {
+			own.says.primary = false;
+			const { requestId } = await agreedLate(own);
+			back(own);
+			const { leaving: { now } } = await own.until((page) => page.leaving.waits === 'LESS');
+			own.says.primary = false;
+			await own.step(3 * MINUTE);
+			await own.agree({ requestId, leastSats: now.leastSats });
+			back(own, { rate: 60 });
+		}]
+	]) await t.test(`says why less arrives than was agreed to: ${happened}`, async () => {
+		const own = await dollars();
+		await live(own);
+		for (let i = 0; i < 3; i++) await own.step(MINUTE);
+		const { leaving } = await own.page();
+		assert.deepEqual([leaving.waits, leaving.why], ['LESS', why]);
+	});
+
+	/** After an hour without its primary the owner presses for the end alone, and this goes wrong with it. */
+	const pressed = async (fault) => {
+		const own = await dollars();
+		const leaving = await agreedLate(own);
+		const { force } = (await own.until((page) => page.leaving.force)).leaving;
+		assert.ok(force.leastSats < leaving.leastSats);
+		own.faults = { get: (at) => (own.events[at - 1].what === FORCE ? fault : undefined) };
+		await own.force(leaving.requestId, force);
+		own.faults = new Map();
+		return { own, leaving, force };
+	};
+	for (const fault of ['lost', 'stops before', 'daemon ends before']) await t.test(`a press for the end alone that never arrived sells no asset for less (${fault})`, async () => {
+		const { own, leaving } = await pressed(fault);
+		back(own, { price: 0.2 });
+		let page;
+		for (let i = 0; i < 12 && !['LESS', 'SWITCHING'].includes(page?.leaving?.waits); i++) {
+			await own.step(MINUTE);
+			page = await own.page();
+		}
+		assert.deepEqual([page.leaving.waits, page.leaving.why, page.leaving.leastSats, own.disk().turns.length], ['LESS', 'PRICE', leaving.leastSats, 1]);
+	});
+	for (const fault of ['no answer', 'stops after', 'daemon ends after']) await t.test(`one that arrived and whose answer was lost asks again before the bitcoin goes (${fault})`, async () => {
+		const { own, leaving, force } = await pressed(fault);
+		own.boot();
+		const { leaving: asks } = await own.until(({ leaving: now }) => { own.chain.mine(); return !now || now.waits === 'LESS'; }, { steps: 200 });
+		assert.deepEqual([asks?.why, asks?.leastSats, own.chain.paidTo('bcrt1qowner')], ['UNITS', leaving.leastSats, []]);
+		await own.agree({ requestId: leaving.requestId, leastSats: asks.now.leastSats });
+		await own.until(({ leaving: after }) => { own.chain.mine(); return !after; }, { steps: 20 });
+		const [arrived] = own.chain.paidTo('bcrt1qowner');
+		assert.ok(arrived >= force.leastSats, String([arrived, force.leastSats]));
+		assert.deepEqual([own.calls(FORCE).length, own.disk().turns.length], [1, 1]);
+	});
+
+	await t.test('once the primary has ended the channel alone, the review says what arrives beside the asset, and asks for no offer', async () => {
+		const own = await dollars();
+		own.says.ends = 'force';
+		await own.step();
+		delete own.says.ends;
+		const asked = own.calls(QUOTE).length;
+		const { channel, leaving } = await own.review();
+		assert.deepEqual([channel.step, channel.units, leaving.heldSats, leaving.closeSats, leaving.aboutSats, leaving.switchSats, own.calls(QUOTE).length],
+			['forced', true, 25000, 0, 24620, undefined, asked]);
+		await own.agree(leaving);
+		await own.until(({ leaving: now }) => { own.chain.mine(); return !now; }, { steps: 30 });
+		const [arrived] = own.chain.paidTo('bcrt1qowner');
+		assert.ok(arrived >= leaving.leastSats && arrived <= 25000, String(arrived));
+		assert.deepEqual((await own.page()).onChain, [{ ...UNIT, units: '25695' }]);
 	});
 
 	await t.test('says before the press that the fees may take everything', async () => {
@@ -622,6 +787,29 @@ test('the way out from an asset', async (t) => {
 		assert.equal(own.chain.paidTo('bcrt1qowner').length, 1);
 		assert.equal((await own.remove()).error, 'END_UNDECIDED');
 		assert.equal((await own.remove({ giveUp: true })).error, undefined);
+	});
+
+	await t.test('bitcoin that came back is free after six blocks, also when the module never says which side it was', async () => {
+		const own = await opened({ decides: false });
+		await agrees(own);
+		await own.page();
+		own.chain.drop(own.disk().turns.at(-1).txid);
+		own.says.ends = 'force';
+		await own.step();
+		delete own.says.ends;
+		await own.until(({ channel }) => { own.chain.mine(); return !channel; });
+		const depth = () => own.chain.height() - own.chain.all().at(-1).height + 1;
+		while (depth() < 5) await own.block();
+		const { channel } = own.other('GET /x/assets/state');
+		assert.deepEqual([depth(), channel.closing, (await own.sendBack()).error, (await own.remove()).error], [5, true, 'WALLET_HAS_CHANNELS', 'CHANNEL_CLOSING']);
+		await own.block();
+		assert.deepEqual([depth(), (await own.remove()).error], [6, 'WALLET_HAS_COINS']);
+		const { sending, error } = await own.sendBack();
+		assert.equal(error, undefined);
+		await own.send(sending.requestId);
+		await own.block();
+		assert.ok(own.chain.paidTo('bcrt1qowner')[0] > 290000);
+		assert.equal((await own.remove()).error, undefined);
 	});
 
 	await t.test('of two that ended in the middle of a switch the module shows none, and the asset of the second is waited for', async () => {
