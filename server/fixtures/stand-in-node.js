@@ -240,6 +240,8 @@ function node({ disk, memory, chain, says, peer }) {
 	const together = (opening, byThem) => {
 		const fee = Math.ceil(169 * rate);
 		end(opening, 'CLOSED', [[ours('close' + opening.id), here(opening) - (byThem ? 0 : fee)], [locked('primary'), theirs(opening) - (byThem ? fee : 0)]]);
+		// Units come home with the closing itself.
+		Object.assign(opening, { back: { units: opening.units }, home: opening.end });
 	};
 	const alone = (opening, byThem) => {
 		const fee = Math.floor((968 * opening.feerate) / 1000);

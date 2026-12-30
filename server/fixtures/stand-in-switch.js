@@ -13,7 +13,8 @@
  * switch where it does not simply work. With `knows: false` nothing can be read of a
  * switch, and with `decides: false` nobody ever says which side of one came
  * back. An `older` module does not say how a channel closes, and names none that
- * closes without units.
+ * closes without units. With `between`, units come in after an answer has read
+ * the balances, and before it reads the channels.
  */
 const crypto = require('node:crypto');
 
@@ -36,7 +37,7 @@ const refuse = (code, details, status = 409) =>
 
 /** `node` is the stand-in's daemon, with what this needs of its channel. */
 function switches({ now, chain, says, node: { live, here, inFlight, save, transaction, locked } }) {
-	const { primary = false, quotes, againMs, lacks, price = 1, starts, turns, knows = true, decides = true, older = false, estimated = 0 } = says;
+	const { primary = false, quotes, againMs, lacks, price = 1, starts, turns, knows = true, decides = true, older = false, between = false, estimated = 0 } = says;
 	now.turns ??= [];
 	now.onChain ??= 0;
 	const goesOn = ({ phase }) => ['agreeing', 'confirming', 'stuck'].includes(phase);
@@ -87,6 +88,7 @@ function switches({ now, chain, says, node: { live, here, inFlight, save, transa
 		if (!waits(opening) || !decides || chain.depth(last) < SURE) return;
 		opening.settled = true;
 		now.onChain += opening.back?.units ?? 0;
+		if (between) now.unread = opening.back?.units ?? 0;
 	}
 
 	const shown = ({ quoteId, gives, gets, feeSats, feeFromBalanceSats, keepsSats, receiveUnits, expiresAt }) => ({
@@ -145,7 +147,9 @@ function switches({ now, chain, says, node: { live, here, inFlight, save, transa
 
 	function state() {
 		const closing = now.openings.filter(waits);
-		const onChain = { assets: now.onChain ? [{ assetId: ASSET, unit: UNIT, units: String(now.onChain) }] : [], reason: null };
+		const has = now.onChain - (now.unread ?? 0);
+		delete now.unread;
+		const onChain = { assets: has ? [{ assetId: ASSET, unit: UNIT, units: String(has) }] : [], reason: null };
 		const several = { maxUnits: null, reason: 'SEVERAL_CHANNELS' };
 		// Of these the module shows none, and does not count those that a switch held.
 		if (!live() && closing.length > 1)
@@ -159,7 +163,7 @@ function switches({ now, chain, says, node: { live, here, inFlight, save, transa
 		const undecided = over && turn?.phase === 'closed';
 		const still = over || shows;
 		const balance = () => ({ totalUnits: String(units), availableUnits: still ? '0' : String(units), receivableUnits: still ? '0' : turn?.receiveUnits ?? '0',
-			sendablePayments: null, onChainUnits: String(now.onChain), reason: null });
+			sendablePayments: null, onChainUnits: String(has), reason: null });
 		return {
 			unit: !opening || undecided ? null : asset ? UNIT : BITCOIN,
 			assetBalance: asset && !undecided ? balance() : null,
@@ -192,7 +196,7 @@ function switches({ now, chain, says, node: { live, here, inFlight, save, transa
 		busy: () => !!open(),
 		routes: {
 			'GET /x/assets/assets': () => (primary && says.offers !== null ? Array(says.offers ?? 1).fill(UNIT) : refuse('PEER_UNREACHABLE', undefined, 503)),
-			'GET /x/assets/state': state,
+			'GET /x/assets/state': kept(state),
 			'POST /x/assets/switch/quote': kept(({ to }) => ask(to)),
 			'POST /x/assets/switch/start': kept(({ quoteId }) => start(quoteId)),
 			'GET /x/assets/switch/status'({ id }) {

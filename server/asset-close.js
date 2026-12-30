@@ -55,9 +55,9 @@ const spends = (tx, txid, index) =>
  * nobody could tell for a week.
  *
  * Of a channel whose units are all spent only bitcoin comes back, as of any
- * other one. A module that says so of it makes `auxiliary` false. An older one
- * does not name such a channel: it waits for nothing from the start, and no
- * units are on the chain.
+ * other one. A module that says so of it makes `auxiliary` false. Once it does
+ * not name the channel any more, and an older one never does, it waits for
+ * nothing, and no units are on the chain.
  */
 async function endOf(ask, { fundingTxid, fundingOutputIndex, localBalanceSats, auxiliary = false, conversion }, own, { settled = true, lies = false } = {}) {
 	const [{ height: tip }, hex] = await ask([['blockchain.headers.subscribe'], ['blockchain.transaction.get', fundingTxid, false]]);

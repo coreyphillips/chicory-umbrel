@@ -605,8 +605,10 @@ class AssetChannel {
 
 	async _ends(rec, rows) {
 		const own = new Set((await this._ask(rec, 'GET', '/transactions')).map(({ txid }) => txid));
-		const state = rows.some(switched) ? await this._ask(rec, 'GET', '/x/assets/state') : null;
-		const units = onChain(state);
+		const read = () => (rows.some(switched) ? this._ask(rec, 'GET', '/x/assets/state') : null);
+		const state = await read();
+		// The module reads its balances before its channels. Units that it took in between are in its next answer.
+		const units = onChain(await read());
 		const module = { settled: !state || nothingCloses(state), lies: units && units.length > 0 };
 		return Promise.all(rows.map((row) => endOf((questions) => this._askChain(rec, questions), onlyBitcoin(state, row) ? { ...row, auxiliary: false } : row, own, module)));
 	}
