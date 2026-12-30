@@ -134,7 +134,6 @@ function Primary({ page, network, primary, editing, onEdit }: {
         </li>)}</ul>
         <p>{text.proof}</p>
       </> : <p>{offers ? text.nothing : text.unknown}</p>}
-      <p>{words.bitcoinOnly}</p>
     </>}
     {uri && !editing
       ? free && <button type="button" className="host-dialog-link" onClick={() => onEdit(true)}>{text.change}</button>
@@ -178,6 +177,36 @@ function Channel({ page, network, channel }: { page: Page; network: string; chan
       {channel.press && <Press page={page} act="channel">{channel.press}</Press>}
     </>}
     <Outcome page={page} network={network} acts={['channel']} />
+  </Part>;
+}
+
+const TURNS: ActName[] = ['quote', 'switch', 'putAway'];
+
+/** The switch of the channel between bitcoin and an asset. Who gets an asset compares its ID first, and all of it. */
+function Switch({ page, network, face }: { page: Page; network: string; face: WalletFace['switching'] }) {
+  const text = words.switch;
+  return <Part title={text.title}>
+    <p role="status" data-wrong={face?.wrong}>{face?.says}</p>
+    {face && <>
+      <Figures figures={face.figures} />
+      {face.asset && <>
+        <p>{text.id}<br /><code>{face.asset.assetId.replace(/(.{4})(?=.)/g, '$1 ')}</code></p>
+        <p>{text.proof}</p>
+      </>}
+      <Notes notes={face.notes} />
+      {face.agree && <Press page={page} act="switch" value={face.agree}>{text.confirm}</Press>}
+      {face.choices.map(({ to, label }) => <Press key={to} page={page} act="quote" value={to}>{label}</Press>)}
+      {face.forget && <Press page={page} act="putAway" value={face.forget.id} look="link">{face.forget.label}</Press>}
+    </>}
+    <Outcome page={page} network={network} acts={TURNS} />
+  </Part>;
+}
+
+function OnChain({ face }: { face: NonNullable<WalletFace['onChain']> }) {
+  return <Part title={words.switch.chain.title}>
+    <p role="status">{face.says}</p>
+    <Figures figures={face.figures} />
+    <Notes notes={face.notes} />
   </Part>;
 }
 
@@ -263,6 +292,8 @@ function Removal({ page, face: { wallet, kept }, open, onOpen }: {
       <Press page={page} act="remove" look="danger" type="submit" ready={typed === wallet.name}>{text.remove}</Press>
     </form>)}
     {open && <Outcome page={page} network={wallet.network} acts={['remove']} />}
+    {open && !kept && page.problem?.code === 'END_UNDECIDED' && typed === wallet.name &&
+      <Press page={page} act="remove" value={{ name: typed, giveUp: true }} look="danger">{text.all}</Press>}
   </div>;
 }
 
@@ -318,7 +349,7 @@ function AssetWalletPage({ id, network, onClose }: { id: string; network: string
   if (face.kind !== 'wallet') acts.push('remove', 'saved');
   else {
     if (form !== 'removal') acts.push('remove');
-    if (!usable) acts.push('primary', 'channel', ...LEAVES, ...SENDS);
+    if (!usable) acts.push('primary', 'channel', ...TURNS, ...LEAVES, ...SENDS);
   }
   // Drawn anew once the list can be read again, so that an old answer is gone.
   const phrase = face.kind === 'wallet' && <Phrase key={`${face.phrase} ${page.unreadable}`} page={page} face={face} />;
@@ -334,7 +365,6 @@ function AssetWalletPage({ id, network, onClose }: { id: string; network: string
     <Outcome page={page} network={network} acts={acts} />
     {offered && <>
       <p>{words.about}</p>
-      <p>{words.bitcoinOnly}</p>
     </>}
     {(offered || face.kind === 'wallet') && <p className="asset-wallet-warning">{words.warning}</p>}
     {offered && <Press page={page} act="make">{words.make}</Press>}
@@ -343,6 +373,8 @@ function AssetWalletPage({ id, network, onClose }: { id: string; network: string
       {face.phrase === 'first' && phrase}
       {face.primary && <Primary page={page} network={network} primary={face.primary} editing={form === 'primary'} onEdit={editing => openForm(editing ? 'primary' : null)} />}
       {(face.channel || stays(['channel'])) && <Channel page={page} network={network} channel={face.channel} />}
+      {(face.switching || stays(TURNS)) && <Switch page={page} network={network} face={face.switching} />}
+      {face.onChain && <OnChain face={face.onChain} />}
       {face.deposit && <Deposit deposit={face.deposit} />}
       {(face.leaving || stays(LEAVES)) && <TakeOut page={page} network={network} leaving={face.leaving} />}
       {(face.sending || stays(SENDS)) && <SendBack page={page} network={network} sending={face.sending} />}

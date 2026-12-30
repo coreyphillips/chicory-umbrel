@@ -16,6 +16,7 @@ const readline = require('node:readline');
 const { AssetChannel } = require('./asset-channel');
 const { LEFTOVER_SATS } = require('./asset-close');
 const { AssetCoins } = require('./asset-coins');
+const { AssetSwitch } = require('./asset-switch');
 const { MAKES_ON, assetPaths, checkDisk, filesDigest, httpError, makeAssetWallet, remember } = require('./asset-maker');
 const { config } = require('./config');
 const { electrumTlsEnv } = require('./electrum-tls');
@@ -62,6 +63,7 @@ class AssetWallets {
 		this.turns = new Map();
 		this.coins = new AssetCoins(this);
 		this.channel = new AssetChannel(this);
+		this.switches = new AssetSwitch(this);
 		this.supported = assetWalletsAvailable();
 		this.refusesAlone = refusesWithoutModule();
 	}
@@ -199,15 +201,16 @@ class AssetWallets {
 
 	/**
 	 * Takes it off the list when it holds nothing any more, or when it can never
-	 * start here again. Its folder stays, with its words.
+	 * start here again. Its folder stays, with its words. With `giveUp` it goes
+	 * without what may still come of a channel that nobody can tell the end of.
 	 */
-	async remove(id, { name } = {}) {
+	async remove(id, { name, giveUp = false } = {}) {
 		await this._turn(id, async (rec, rt) => {
 			if (name !== rec.name) throw httpError(400, 'NAME_MISMATCH', 'Type the name of this wallet to remove it.');
 			if (!FOR_GOOD.has(rt.asset.reason?.code)) {
-				await this._refuseIfChannels(rec, rt, 'removed');
+				const sure = await this._refuseIfChannels(rec, rt, 'removed', giveUp);
 				await this.coins.refuseIfSending(rec);
-				await this._refuseIfCoins(rec);
+				await this._refuseIfCoins(rec, giveUp || sure);
 			}
 			remember(rec.network, null);
 			this.registry.removePersisted(id);
@@ -320,13 +323,14 @@ class AssetWallets {
 		return node.uri;
 	}
 
-	async _refuseIfChannels(rec, rt, what) {
+	async _refuseIfChannels(rec, rt, what, giveUp) {
 		if (!rt.asset.ready)
 			throw httpError(409, 'CHANNELS_UNKNOWN', `This wallet cannot be ${what}: its channels cannot be read while it is not running.`);
-		await this.channel.refuseUnlessOver(rec, what);
+		return this.channel.refuseUnlessOver(rec, what, giveUp);
 	}
 
-	async _refuseIfCoins(rec) {
+	/** With `over` it does not matter that the module still waits for something of a channel. */
+	async _refuseIfCoins(rec, over) {
 		// Until its first sync a wallet says that it holds nothing. This one waits for a sync, or fails.
 		const answers = [];
 		for (const [method, route] of [['POST', '/wallet/refresh'], ['GET', '/balance'], ['GET', '/x/assets/state']]) {
@@ -336,12 +340,15 @@ class AssetWallets {
 		const units = state?.onChain?.assets;
 		if (!answers.every((answer) => answer?.ok) || !Number.isFinite(balance?.onchain) || !Array.isArray(units))
 			throw httpError(409, 'COINS_UNKNOWN', 'This wallet cannot be removed: what it holds cannot be read. Try again when it is synced.');
-		// Every figure of the balance but the sum of two of them.
-		const { total, ...figures } = balance;
+		// Every figure of the balance but the sum of two of them, and that of channels with an asset that close:
+		// it stays after their end, and the state says which do.
+		const { total, assetChannelClosingSats, ...figures } = balance;
 		const sats = Object.values(figures).filter(Number.isFinite).reduce((sum, figure) => sum + figure, 0);
 		// `othersClosing` leaves out the channel that the state shows. Of several that closed in a switch it shows and counts none.
 		const closing = state.channel !== null || state.othersClosing > 0 || state.send?.reason === 'SEVERAL_CHANNELS';
-		if (sats >= LEFTOVER_SATS || units.some((row) => String(row.units) !== '0') || closing)
+		if (units.some((row) => String(row.units) !== '0'))
+			throw httpError(409, 'WALLET_HAS_ASSETS', 'This wallet cannot be removed while it holds an asset. This version cannot send it.');
+		if (sats >= LEFTOVER_SATS || (closing && !over))
 			throw httpError(409, 'WALLET_HAS_COINS', 'This wallet cannot be removed while it holds money. Move it out first.');
 	}
 
@@ -491,6 +498,8 @@ class AssetWallets {
 		asset.answers = !!said;
 		asset.info = said?.ok ? said.result : null;
 		asset.ready = asset.info?.ready === true && asset.info.role === 'wallet';
+		// That is no fault of its primary, so it stops the clocks of the way out.
+		if (!asset.ready) this.channel._stuck(rt, null);
 		if (asset.ready) {
 			clearTimeout(rt.electrumWait);
 			asset.reason = null;
@@ -557,14 +566,15 @@ function nothingKnown() {
 		failed: { code: null, times: 0 },
 		// Of its coins and its channel, what others said last, and what its daemon was told to do.
 		fee: { at: -Infinity, rate: null },
-		offers: { at: -Infinity, some: null },
+		offers: { at: -Infinity, some: null, list: [] },
 		ends: new Map(),
 		called: null,
 		heldSince: null,
 		freed: null,
 		paid: {},
 		did: {},
-		stuck: {}
+		stuck: {},
+		noOffer: null
 	};
 }
 

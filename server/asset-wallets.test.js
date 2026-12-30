@@ -116,6 +116,7 @@ test('asset wallets', { concurrency: 8 }, async (t) => {
 		const before = standIn.asked(id).length;
 		await own.run();
 		await reaches(id, 'STARTING');
+		await until(async () => (await state(id)).module, 'the first word of the module');
 		await sleep(1000);
 		const waiting = await state(id);
 		assert.deepEqual([waiting.running, waiting.ready, waiting.reason.code, waiting.module.reason], [true, false, 'STARTING', 'ASSETS_STARTING']);
@@ -323,7 +324,7 @@ test('asset wallets', { concurrency: 8 }, async (t) => {
 			['WALLET_HAS_COINS', { 'GET /balance': { onchain: 1000 } }],
 			['WALLET_HAS_COINS', { 'GET /balance': { onchain: 0, unsettledSats: 1000 } }],
 			['WALLET_HAS_COINS', { 'GET /balance': { onchain: 0, splicingSats: 1000 } }],
-			['WALLET_HAS_COINS', { 'GET /x/assets/state': { ...held, onChain: { assets: [{ assetId: 'aa', units: '1' }], reason: null } } }],
+			['WALLET_HAS_ASSETS', { 'GET /x/assets/state': { ...held, onChain: { assets: [{ assetId: 'aa', units: '1' }], reason: null } } }],
 			['WALLET_HAS_COINS', { 'GET /x/assets/state': { ...held, othersClosing: 1 } }],
 			['WALLET_HAS_COINS', { 'GET /x/assets/state': { ...held, unit: 'aa', channel: { state: 'closing', held: false, closing: true } } }],
 			['WALLET_HAS_COINS', { 'GET /x/assets/state': { ...held, send: { maxUnits: null, reason: 'SEVERAL_CHANNELS' } } }]
@@ -336,7 +337,8 @@ test('asset wallets', { concurrency: 8 }, async (t) => {
 		await restart();
 		await reaches(id, 'MODULE_FAILED');
 		assert.deepEqual(code(await remove(id)), [409, 'CHANNELS_UNKNOWN']);
-		says({ 'GET /channels': [over], 'GET /balance': { onchain: 999 } });
+		// The module may go on waiting for a channel of which the chain says that it is over.
+		says({ 'GET /channels': [over], 'GET /balance': { onchain: 999 }, 'GET /x/assets/state': { ...held, othersClosing: 1 } });
 		await reaches(id, 'ready');
 		assert.equal((await remove(id)).status, 200);
 		const last = standIn.asked(id).filter((line) => line !== MODULE).slice(-5);

@@ -7,7 +7,8 @@ import type { ReactTestRenderer } from 'react-test-renderer';
 import { faceOf, hasPassed, look, nothingSeen, problemText, rowShown, words } from './assetWallet.ts';
 import type { ActName, AssetWalletState, Coins, Face, Seen, Value } from './assetWallet.ts';
 import {
-  agreed, beside, channel, coins, depositAddress, electrum, failing, Host, node, offer, opening, PHRASE, PRIMARY, review, sending, TO, wallet,
+  agreed, beside, channel, coins, depositAddress, dollars, electrum, failing, Host, node, offer, offered, opening, PHRASE, PRIMARY, review, sending, TO,
+  wallet,
 } from './assetWallet.fixture.ts';
 import { useAssetWallet, useAssetWalletRow } from './useAssetWallet.ts';
 
@@ -169,10 +170,13 @@ test('every refusal of the server has a sentence, and none of them is written fo
     send: 'REVIEW_OLD REVIEW_GONE SEND_REFUSED NOT_READY NOT_SYNCED SERVER_AWAY',
     cancel: 'REVIEW_GONE ALREADY_SENDING NOT_READY NOT_SYNCED SERVER_AWAY',
     channel: 'NOT_READY SERVER_AWAY',
-    leave: 'BAD_ADDRESS ALREADY_LEAVING NO_CHANNEL CHANNEL_ASSET CHANNEL_TROUBLE CHANNELS_UNKNOWN NO_FEE NOT_WORTH NOT_READY NOT_SYNCED SERVER_AWAY',
+    quote: 'ALREADY_LEAVING SWITCHING CHANNEL_HELD NOT_OPEN PAYMENT_FIRST RESERVE_FIRST NOT_OFFERED NOT_READY NOT_SYNCED SERVER_AWAY',
+    switch: 'ALREADY_LEAVING OFFER_OVER REVIEW_GONE NOT_READY', putAway: 'SWITCHING REVIEW_GONE NOT_READY',
+    leave: 'BAD_ADDRESS ALREADY_LEAVING NO_CHANNEL CHANNEL_UNREAD CHANNEL_TROUBLE CHANNELS_UNKNOWN NO_FEE NOT_WORTH NOT_READY NOT_SYNCED SERVER_AWAY',
     agree: 'REVIEW_OLD REVIEW_GONE ALREADY_SENDING NOT_READY', stay: 'REVIEW_GONE ALREADY_SENDING NOT_READY',
     force: 'REVIEW_GONE FORCE_NOT_NOW FEE_CHANGED FORCE_REFUSED NOT_READY NOT_SYNCED SERVER_AWAY',
-    remove: 'NAME_MISMATCH CHANNELS_UNKNOWN WALLET_HAS_CHANNELS CHANNEL_CLOSING PAYMENT_LATE COINS_UNKNOWN WALLET_HAS_COINS STILL_SENDING NOT_FOUND',
+    remove: 'NAME_MISMATCH CHANNELS_UNKNOWN WALLET_HAS_CHANNELS CHANNEL_CLOSING PAYMENT_LATE COINS_UNKNOWN WALLET_HAS_COINS STILL_SENDING NOT_FOUND ' +
+      'WALLET_HAS_ASSETS END_UNDECIDED',
   };
   const texts: string[] = [];
   for (const [name, list] of Object.entries(codes)) {
@@ -186,10 +190,10 @@ test('every refusal of the server has a sentence, and none of them is written fo
   assert.equal(problemText('make', 'SOMETHING_NEW', 'regtest'), words.problems.OTHER);
   // What this page never asks for.
   const unasked = 'BAD_AMOUNT WORDS_FIRST PRIMARY_FIRST NO_ANSWER'.split(' ');
-  for (const file of ['asset-channel', 'asset-coins']) {
+  for (const file of ['asset-channel', 'asset-coins', 'asset-switch']) {
     const source = readFileSync(new URL(`../../server/${file}.js`, import.meta.url), 'utf8');
     const named = [...source.matchAll(/httpError\(\d+, '([A-Z_]+)',/g)].map(([, code]) => code);
-    assert.ok(named.length > 10, file);
+    assert.ok(named.length > 8, file);
     for (const code of named) assert.ok(unasked.includes(code) || Object.values(codes).some(list => list.split(' ').includes(code)), code);
   }
   assert.notEqual(problemText('send', 'SEND_REFUSED', 'regtest'), problemText('review', 'SEND_REFUSED', 'regtest'));
@@ -349,6 +353,11 @@ const presses: [ActName, Value, Coins, string, object, (coins: Coins) => unknown
     ({ leaving }) => leaving?.status === 'agreed'],
   ['agree', { requestId: 'l1', leastSats: 280000 }, beside({ leaving: agreed('LESS', { why: 'FEE', now: { aboutSats: 290000, leastSats: 280000 } }) }),
     'POST leaving/confirm', { requestId: 'l1', leastSats: 280000 }, ({ leaving }) => leaving?.leastSats === 280000],
+  ['agree', { requestId: 'l1', leastSats: null }, beside({ leaving: { requestId: 'l1', address: TO, status: 'review', heldSats: null, leastSats: null, code: null } }),
+    'POST leaving/confirm', { requestId: 'l1', leastSats: null }, ({ leaving }) => leaving?.status === 'agreed'],
+  ['quote', offer.assetId, beside({ offers: [offer] }), 'POST switch', { to: offer.assetId }, ({ switching }) => switching?.status === 'offer'],
+  ['switch', 'q1', beside({ switching: offered() }), 'POST switch/confirm', { id: 'q1' }, ({ switching }) => switching?.status === 'agreed'],
+  ['putAway', 'q1', beside({ switching: offered() }), 'POST switch/cancel', { id: 'q1' }, ({ switching }) => !switching],
   ['stay', 'l1', beside({ leaving: agreed('BLOCKS', { blocks: 1 }) }), 'POST leaving/cancel', { requestId: 'l1' }, ({ leaving }) => !leaving],
   ['force', { requestId: 'l1', leastSats: 292349 }, beside({ channel: channel('waiting'), leaving: agreed('PRIMARY', { force }) }),
     'POST leaving/force', { requestId: 'l1', leastSats: 292349 }, ({ channel }) => channel?.step === 'forced'],
@@ -421,6 +430,20 @@ test('coins that are read too slowly stay as they were, and say nothing of a pre
   assert.deepEqual([one.last(), one.page.problem], ['sent', null]);
 });
 
+test('what nobody can tell the end of is removed only by a second consent', async () => {
+  ready();
+  const one = await open();
+  await until(() => one.address(), 'the address');
+  host.next.set('DELETE /api/wallets/w1', { code: 'END_UNDECIDED' });
+  await one.press('remove', 'Asset wallet');
+  await one.settled();
+  assert.deepEqual([one.page.problem?.code, one.page.face.kind], ['END_UNDECIDED', 'wallet']);
+  await one.press('remove', { name: 'Asset wallet', giveUp: true });
+  await until(() => one.page.face.kind === 'before', 'the removal');
+  assert.deepEqual(host.bodies.filter(({ route }: any) => route.startsWith('DELETE')).map(({ body }: any) => body),
+    [{ name: 'Asset wallet' }, { name: 'Asset wallet', giveUp: true }]);
+});
+
 test('a refusal says why, and what is there stays there', async () => {
   ready();
   const one = await open();
@@ -458,6 +481,14 @@ test('a refusal goes away when its cause does, and can be read first', async () 
     ['review', 'CHANNEL_CLOSING', at({ channel: channel('closed') }), at({})],
     ['review', 'NO_COINS', at({ freeSats: 0 }), at({})],
     ['leave', 'NO_CHANNEL', at({}), at({ channel: channel('open') })],
+    ['leave', 'CHANNEL_UNREAD', at({ channel: channel('unread') }), at({ channel: channel('open') })],
+    ['quote', 'SWITCHING', at({ channel: channel('switching') }), at({ channel: channel('open') })],
+    ['quote', 'NOT_OPEN', at({ channel: channel('waiting') }), at({ channel: channel('open') })],
+    ['quote', 'CHANNEL_HELD', at({ channel: channel('held') }), at({})],
+    ['quote', 'PAYMENT_FIRST', at({ channel: channel('open', { payments: 1 }) }), at({ channel: channel('open') })],
+    ['quote', 'RESERVE_FIRST', at({ channel: channel('open', { reserve: { sats: 2797, status: 'due' } }) }), at({ channel: channel('open') })],
+    ['switch', 'OFFER_OVER', at({ switching: offered({ leftMs: 0 }) }), at({ switching: offered() })],
+    ['remove', 'WALLET_HAS_ASSETS', at({ onChain: [dollars] }), at({})],
     ...['NOT_SYNCED', 'SERVER_AWAY', 'CHANNELS_UNKNOWN', 'COINS_UNKNOWN'].map(name => ['leave', name, unknown, at({})]),
     ['leave', 'NOT_READY', seen(failing('STARTING')), at({})],
     ['leave', 'REGISTRY_UNREADABLE', seen(wallet(), { unreadable: true }), at({})],

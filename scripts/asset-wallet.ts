@@ -4,8 +4,10 @@ import { join } from 'node:path';
 import { expect, type Browser, type Locator, type Page } from '@playwright/test';
 import { answers, config, wallet as bitcoinWallet } from './held-channel.ts';
 import { channelFace, leavingFace } from '../web/platform/assetChannel.ts';
+import { switchFace } from '../web/platform/assetSwitch.ts';
 import {
-  agreed, beside, channel, coins, depositAddress, electrum, failing, Host, node, opening, PHRASE, plan, review, sending, TO, wallet,
+  agreed, beside, channel, coins, depositAddress, dollars, noDollars, electrum, failing, Host, node, offer, offered, opening, PHRASE, plan, review, sending, TO,
+  turning, wallet,
 } from '../web/platform/assetWallet.fixture.ts';
 import { words, type Coins } from '../web/platform/assetWallet.ts';
 import { decodeQrPixels } from '../web/platform/decodeQrImage.ts';
@@ -24,7 +26,7 @@ const WORD = PHRASE.split(' ')[5];
 // What the recovery phrase of every wallet says.
 const recovery = {
   pending: 'Save your recovery phrase.', heading: 'Recovery phrase', reveal: 'Reveal recovery phrase',
-  saved: 'I saved my recovery phrase', channels: /current channel state/,
+  saved: 'I saved my recovery phrase', channels: /current channel state/, first: `1. ${PHRASE.split(' ')[0]}`,
 };
 
 /** Opens a bitcoin wallet on this network. `host` answers for the asset wallet, or this Chicory has none. */
@@ -178,7 +180,6 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     await sound('reading-away');
     host.away = false;
     await says(words.about);
-    await says(words.bitcoinOnly);
     await says(words.warning);
     await sound('before');
 
@@ -244,7 +245,8 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     await expect(word).toHaveCount(0);
     await sound('words-lost');
     await button(recovery.reveal).press('Enter');
-    await expect(word).toBeVisible();
+    // The words take the focus once they stand, which can be after they are seen.
+    await expect(dialog.getByLabel(recovery.first, { exact: true })).toBeFocused();
     await button(recovery.saved).focus();
     await expect(button(recovery.saved)).toBeFocused();
     await hold(enter, () => expect(heading(words.primary.title)).toBeFocused());
@@ -340,6 +342,8 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     const deposit = { confirmedSats: 0, arrivingSats: 300000 };
     const later = { confirmedSats: 300000, arrivingSats: 50000 };
     const there = { confirmedSats: 300000 };
+    const inAsset = (step: NonNullable<Coins['channel']>['step'], over = {}) => channel(step, { oursSats: 7800, asset: dollars, ...over });
+    const ended = { oursSats: null, owedSats: null };
     const reserve = (status: NonNullable<NonNullable<Coins['channel']>['reserve']>['status']) =>
       beside({ channel: channel('open', { reserve: { sats: plan.reserveSats, status } }) });
     for (const [name, its] of [
@@ -361,9 +365,14 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
       ['closing', beside({ channel: channel('closing') })],
       ['closed', beside({ channel: channel('closed', { owedSats: 271493 }) })],
       ['forced', beside({ channel: channel('forced', { owedSats: 270709 }) })],
-      ['end-unknown', beside({ channel: channel('closed', { owedSats: null }) })],
+      ['end-unknown', beside({ channel: channel('closed', { owedSats: null, units: null }) })],
       ['trouble', beside({ freeSats: 25000, channel: channel('trouble') })],
-      ['asset', beside({ channel: channel('asset') })],
+      ['asset', beside({ channel: inAsset('open') })],
+      ['asset-waiting', beside({ channel: inAsset('waiting') })],
+      ['switching', beside({ channel: channel('switching'), switching: turning() })],
+      ['held', beside({ channel: channel('held'), switching: turning({ phase: 'stuck', confirmations: null }) })],
+      ['unread', beside({ channel: channel('unread') })],
+      ['forced-asset', beside({ channel: inAsset('forced', { ...ended, units: true }) })],
     ] as [string, Coins][]) {
       show(wallet(), its);
       await says(channelFace(its)!.says);
@@ -377,11 +386,90 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     await says(words.channel.waits.NOW);
     await expect(heading(words.channel.title)).toBeFocused();
 
+    // Into an asset: what it gives and all of its ID first, and then one press, whose answer is lost.
+    const honest = host.answer;
+    /** While it does not know what the wallet holds, nothing says what became of a press. */
+    const unread = () => {
+      host.answer = (route, ...rest) => {
+        const result = honest.call(host, route, ...rest);
+        return route === 'GET coins' ? 'NOT_SYNCED' : result;
+      };
+    };
+    const { switch: turns } = words;
+    const ready = beside({ offers: [offer] });
+    show(wallet(), ready);
+    await says(turns.to);
+    await sound('switch');
+    host.next.set('POST switch', { code: 'PAYMENT_FIRST' });
+    await button(turns.see(offer)).press('Enter');
+    await expect(alert).toHaveText(words.problems.PAYMENT_FIRST as string);
+    await sound('switch-refused');
+    await button(turns.see(offer)).press('Enter');
+    await says(turns.offer);
+    await expect(heading(turns.title)).toBeFocused();
+    await expect(dialog.getByText(offer.assetId.match(/.{4}/g)!.join(' '), { exact: true })).toBeVisible();
+    await says(turns.proof);
+    await expect(other.getByRole('button', { name: turns.confirm })).toBeVisible();
+    await sound('switch-offer');
+    await button(turns.cancel).press('Enter');
+    await says(turns.to);
+    await button(turns.see(offer)).press('Enter');
+    await expect(button(turns.confirm)).toBeVisible();
+    unread();
+    host.next.set('POST switch/confirm', 'lost answer');
+    await page.setViewportSize(PHONE);
+    await button(turns.confirm).press('Enter');
+    await expect(alert).toHaveText(words.unknown('switch'));
+    await expect(heading(turns.title)).toBeFocused();
+    await expect(alert).toBeInViewport({ ratio: 1 });
+    await sound('switch-unknown');
+    host.answer = honest;
+    await says(turns.blocks(1, 3));
+    await expect(alert).toHaveCount(0);
+    assert.equal(host.of('POST switch/confirm').length, 1);
+    const none = { status: 'refused', id: null, to: offer.assetId, unit: offer, code: 'PRIMARY_DAILY_LIMIT', shortSats: null, retryMs: 7000000 } as const;
+    const turned = (over = {}) => beside({ channel: channel('switching'), switching: turning({ confirmations: null, ...over }) });
+    const spent = inAsset('open', { oursSats: 7100, asset: noDollars });
+    for (const [name, its] of [
+      ['offer-to-bitcoin', beside({ channel: inAsset('open'), switching: offered({ to: 'bitcoin', gives: { assetId: offer.assetId, units: dollars.units },
+        gets: { sats: 249880 }, receiveUnits: null, unpaid: 1 }) })],
+      ['spent', beside({ channel: spent })],
+      ['offer-spent', beside({ channel: spent, switching: offered({ to: 'bitcoin', gives: { assetId: offer.assetId, units: '0' },
+        gets: { sats: 0 }, ownFeeSats: 4500, keepsSats: 2600, receiveUnits: null }) })],
+      ['ran-out', { ...ready, switching: offered({ leftMs: 0 }) }],
+      ['no-offer', { ...ready, switching: none }],
+      ['over', { ...ready, switching: { ...none, status: 'over', id: 'q1', code: 'SWITCH_FAILED', retryMs: null } }],
+      ...['starting', 'agreeing', 'confirming', 'cancelling', 'uncertain'].map(phase => [phase, turned({ phase })] as const),
+      ['of-another-device', turned({ unit: null, feeSats: null, gets: null })],
+      ['done', { ...ready, switching: turning({ phase: 'done', confirmations: 3 }) }],
+      ['ended', beside({ channel: channel('forced', { ...ended, units: null }), switching: turning({ phase: 'closed' }) })],
+    ] as [string, Coins][]) {
+      show(wallet(), its);
+      const { says: text, agree, choices } = switchFace(its)!;
+      await says(text);
+      await expect(button(turns.confirm)).toHaveCount(agree ? 1 : 0);
+      for (const { label } of choices) await expect(button(label)).toBeVisible();
+      await sound('switch-' + name);
+    }
+
+    // What came home as an asset stays in the wallet, and so does the wallet.
+    for (const [name, onChain, text] of [['chain', [dollars], turns.chain.holds], ['chain-unread', null, turns.chain.unknown]] as const) {
+      show(wallet(), coins({ onChain: onChain && [...onChain] }));
+      await says(text);
+      await sound(name);
+    }
+    show(wallet(), coins({ onChain: [dollars] }));
+    await button(words.remove.title).press('Enter');
+    await says(words.remove.asset);
+    await expect(button(words.remove.remove)).toHaveCount(0);
+    await sound('removal-not-with-an-asset');
+    await button(words.remove.title).press('Enter');
+
     // Out again: what arrives first, and then one press, whose answer is lost.
     const { leaving: out } = words;
     const where = field(words.sending.label);
     show(wallet(), beside());
-    await says(out.how);
+    await says(out.how.bitcoin);
     host.next.set('POST leaving', { code: 'BAD_ADDRESS' });
     await where.fill('bc1qmainnet');
     await where.press('Enter');
@@ -394,15 +482,11 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     await expect(other.getByRole('button', { name: out.confirm })).toBeVisible();
     await sound('leaving-review');
     await button(out.cancel).press('Enter');
-    await says(out.how);
+    await says(out.how.bitcoin);
     await where.fill(TO);
     await button(out.see).press('Enter');
     await expect(button(out.confirm)).toBeVisible();
-    const honest = host.answer;
-    host.answer = (route, ...rest) => {
-      const result = honest.call(host, route, ...rest);
-      return route === 'GET coins' ? 'NOT_SYNCED' : result;
-    };
+    unread();
     host.next.set('POST leaving/confirm', 'lost answer');
     await page.setViewportSize(PHONE);
     await button(out.confirm).press('Enter');
@@ -415,8 +499,26 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     await expect(alert).toHaveCount(0);
     assert.equal(host.of('POST leaving/confirm').length, 1);
     const less = (why: string) => agreed('LESS', { why, now: { aboutSats: 290000, leastSats: 283150 } });
-    const alone = { force: { aboutSats: 294029, leastSats: 292349 } };
+    const alone = { force: { aboutSats: 294029, leastSats: 292349, why: 'HOLDS', units: false } };
+    const few = { aboutSats: 23190, leastSats: 21380 };
+    const back = turning({ to: 'bitcoin', gives: { assetId: offer.assetId, units: dollars.units }, gets: { sats: 249880 } });
+    const unsaid = { requestId: 'l1', address: TO, status: 'review', heldSats: null, leastSats: null } as const;
     for (const [name, its] of [
+      ['review-asset', beside({ channel: inAsset('open'),
+        leaving: review({ heldSats: 282680, assetSats: 249880, switchSats: 4500, unpaid: 2, aboutSats: 281940, leastSats: 266702 }) })],
+      ['review-spent', beside({ channel: spent,
+        leaving: review({ heldSats: 27600, assetSats: -4500, switchSats: 4500, aboutSats: 26860, leastSats: 21620 }) })],
+      ['review-no-offer', beside({ channel: inAsset('open'), leaving: { ...unsaid, code: 'PRIMARY_SHORT' } })],
+      ['review-switching', beside({ channel: channel('switching'), switching: back, leaving: { ...unsaid, code: null } })],
+      ['review-held', beside({ channel: channel('held'), leaving: { ...unsaid, code: null } })],
+      ['review-forced-asset', beside({ channel: inAsset('forced', { ...ended, units: true }),
+        leaving: review({ heldSats: 25000, closeSats: 0, aboutSats: 24620, leastSats: 24240 }) })],
+      ['offer', beside({ channel: inAsset('open'), leaving: agreed('OFFER', { code: null, shortSats: null, nextMs: 0 }) })],
+      ['offer-refused', beside({ channel: inAsset('open'), leaving: agreed('OFFER', { code: 'PRIMARY_SHORT', shortSats: null, nextMs: 230000 }) })],
+      ['switching', beside({ channel: channel('switching'), switching: back, leaving: agreed('SWITCHING') })],
+      ['stuck', beside({ channel: channel('held'), leaving: agreed('STUCK') })],
+      ['unread', beside({ channel: channel('unread'), leaving: agreed('UNREAD') })],
+      ['unsure', coins({ leaving: agreed('UNSURE') })],
       ['opening', beside({ ...there, freeSats: 0, channel: channel('opening'), leaving: agreed('OPENING') })],
       ['held', coins({ ...there, leaving: agreed('HELD') })],
       ['blocks', beside({ channel: channel('confirming', { blocks: 0 }), leaving: agreed('BLOCKS', { blocks: 0 }) })],
@@ -426,7 +528,8 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
       ['closing', beside({ channel: channel('closing'), leaving: agreed('CLOSING') })],
       ['closed', beside({ channel: channel('closed', { owedSats: 271493 }), leaving: agreed('CLOSED') })],
       ['forced', beside({ channel: channel('forced', { owedSats: 270709 }), leaving: agreed('FORCED') })],
-      ['end-unknown', beside({ channel: channel('closed', { owedSats: null }), leaving: agreed('UNKNOWN') })],
+      ['end-unknown', beside({ channel: channel('closed', { owedSats: null, units: null }), leaving: agreed('UNKNOWN') })],
+      ['forced-asset', beside({ channel: inAsset('forced', { ...ended, units: true }), leaving: agreed('FORCED') })],
       ['trouble', beside({ freeSats: 25000, channel: channel('trouble'), leaving: agreed('TROUBLE') })],
       ['earlier', coins({ confirmedSats: 271493, sending: sending('sent'), leaving: agreed('EARLIER') })],
       ['sending', coins({ confirmedSats: 296493, leaving: agreed('SENDING') })],
@@ -436,7 +539,15 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
       ['not-worth', coins({ confirmedSats: 900, leaving: agreed('NOT_WORTH') })],
       ['less-fee', beside({ leaving: less('FEE') })], ['less-spent', beside({ leaving: less('SPENT') })],
       ['less-forced', coins({ confirmedSats: 295709, leaving: less('FORCED') })],
+      ['less-price', beside({ channel: inAsset('open'), leaving: less('PRICE') })],
+      ['less-first', beside({ leaving: { ...less('FIRST'), leastSats: null } as Coins['leaving'] })],
+      ['less-asset', coins({ confirmedSats: 24000, onChain: [dollars], leaving: agreed('LESS', { why: 'UNITS', now: few }) })],
       ['less-dear', beside({ leaving: agreed('LESS', { why: 'FEE', now: { aboutSats: 32253, leastSats: 0 } }) })],
+      ['alone-asset', beside({ channel: inAsset('open'), leaving: agreed('OFFER',
+        { code: 'PRIMARY_SHORT', shortSats: null, nextMs: 230000, force: { ...few, why: 'OFFERS', units: true } }) })],
+      ['alone-held', beside({ channel: channel('held'), leaving: agreed('STUCK', { force: { ...few, why: 'HOLDS', units: null } }) })],
+      ['alone-spent', beside({ channel: spent, leaving: agreed('OFFER',
+        { code: 'SWITCH_FEE_SHORT', shortSats: 700, nextMs: 230000, force: { aboutSats: 29000, leastSats: 27400, why: 'SHORT', units: false } }) })],
       ['alone-closing', beside({ channel: channel('closing'), leaving: agreed('CLOSING', alone) })],
       ['alone', beside({ channel: channel('waiting'), leaving: agreed('PRIMARY', alone) })],
     ] as [string, Coins][]) {
@@ -445,7 +556,8 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
       await says(text);
       await expect(code).toHaveCount(0);
       await expect(heading(words.sending.title)).toHaveCount(0);
-      await expect(button(out.stop)).toHaveCount(stop ? 1 : 0);
+      await expect(button(out.stop)).toHaveCount(stop?.label === out.stop ? 1 : 0);
+      await expect(button(out.cancel)).toHaveCount(stop?.label === out.cancel ? 1 : 0);
       await expect(button(out.alone.press)).toHaveCount(force ? 1 : 0);
       await sound('leaving-' + name);
     }
@@ -462,7 +574,7 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     await button(out.accept(283150)).press('Enter');
     await says(out.waits.CLOSING);
     await button(out.stop).press('Enter');
-    await says(out.how);
+    await says(out.how.bitcoin);
 
     // Sent back: the fee first, and then once, though the answer is lost.
     show(wallet(), coins());
@@ -489,11 +601,7 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     host.away = false;
     await says(words.running);
     assert.deepEqual(host.of('POST sending/confirm'), [], 'nothing is pressed while nobody answers');
-    const answer = host.answer;
-    host.answer = (route, ...rest) => {
-      const result = answer.call(host, route, ...rest);
-      return route === 'GET coins' ? 'NOT_SYNCED' : result;
-    };
+    unread();
     host.next.set('POST sending/confirm', 'lost answer');
     // On a phone little of the page is in sight.
     await page.setViewportSize(PHONE);
@@ -502,7 +610,7 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     await expect(heading(words.sending.title)).toBeFocused();
     await expect(alert).toBeInViewport({ ratio: 1 });
     await sound('sending-unknown');
-    host.answer = answer;
+    host.answer = honest;
     await says(words.sending.sent);
     await expect(alert).toHaveCount(0);
     assert.equal(host.of('POST sending/confirm').length, 1);
@@ -555,8 +663,17 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     await expect(alert).toHaveCount(0);
     await name.fill('Asset wallet');
     await sound('removal');
+    // What nobody can tell the end of is given up by a press of its own.
+    const all = button(words.remove.all);
+    await expect(all).toHaveCount(0);
+    host.next.set('DELETE /api/wallets/w1', { code: 'END_UNDECIDED' });
     await remove.press('Enter');
+    await expect(alert).toHaveText(words.problems.END_UNDECIDED as string);
+    await sound('removal-undecided');
+    await all.press('Enter');
     await says(words.removed);
+    assert.deepEqual(host.bodies.findLast(({ route }: any) => route.startsWith('DELETE')),
+      { route: 'DELETE /api/wallets/w1', body: { name: 'Asset wallet', giveUp: true } });
     await expect(button(words.make)).toBeVisible();
     await expect(other.getByText(words.removed)).toBeVisible();
     await sound('removed');

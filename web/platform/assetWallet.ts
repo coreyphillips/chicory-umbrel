@@ -4,8 +4,12 @@
  * and what each press asks of it. AssetWalletDialog.tsx draws this. The channel
  * and the way out of it are in assetChannel.ts.
  */
-import { channelFace, channelWords, leavingFace, leavingWords, sats } from './assetChannel.ts';
+import { sats } from './assetAmounts.ts';
+import type { Unit, Units } from './assetAmounts.ts';
+import { channelFace, channelWords, leavingFace, leavingWords } from './assetChannel.ts';
 import type { Agreed, Channel, ChannelFace, Leaving, LeavingFace, Opening } from './assetChannel.ts';
+import { chainFace, switchFace, switchWords } from './assetSwitch.ts';
+import type { ChainFace, SwitchFace, Switching } from './assetSwitch.ts';
 
 const PATH = '/api/asset-wallets';
 const READ_MS = 10000;
@@ -50,6 +54,12 @@ export type Coins = {
   /** What stands in the way of a channel that the wallet opens next. */
   opening: Opening | null;
   leaving: Leaving | null;
+  /** The switch that somebody looks at, that is under way, or that came to nothing. */
+  switching: Switching | null;
+  /** What the primary node offers for the bitcoin in the open channel. */
+  offers: Unit[];
+  /** What came back from a channel and is no bitcoin. Null is not known now. */
+  onChain: Units[] | null;
 };
 
 /** What the server said last. Null is what it has not said, or cannot say now. */
@@ -75,7 +85,7 @@ export type Seen = {
 };
 
 export type ActName = 'make' | 'saved' | 'start' | 'server' | 'primary' | 'review' | 'send' | 'cancel' | 'remove'
-  | 'channel' | 'leave' | 'agree' | 'stay' | 'force';
+  | 'channel' | 'quote' | 'switch' | 'putAway' | 'leave' | 'agree' | 'stay' | 'force';
 
 export const words = {
   title: 'Asset wallet',
@@ -86,9 +96,8 @@ export const words = {
   unreadableNow: 'The list of wallets on this Umbrel cannot be read. Restart Chicory. This page shows what it read last.',
   about:
     'This wallet holds bitcoin or one asset, and can switch between them. It has recovery words of its own; your other wallet is not touched.',
-  bitcoinOnly: 'This version holds bitcoin only.',
   warning:
-    'The money in its channel lives on this Umbrel’s disk alone. If the disk is lost, or you uninstall Chicory, restore Umbrel from a backup or move it, that money is lost: the words bring back only coins on the chain. Keep small amounts here, and take the money out first. Never start a copy of this disk beside the original.',
+    'The money in its channel lives on this Umbrel’s disk alone. If the disk is lost, or you uninstall Chicory, restore Umbrel from a backup or move it, that money is lost: the words bring back only bitcoin on the chain. Keep small amounts here, and take the money out first. Never start a copy of this disk beside the original.',
   make: 'Make the asset wallet',
   making: 'Your Umbrel is making the wallet. This can take a minute, and goes on if you close this page.',
   removed: 'The wallet was removed.',
@@ -103,11 +112,11 @@ export const words = {
     NOT_ANSWERING: 'This wallet does not answer. Chicory keeps asking.',
     UPDATE_NEEDED: 'This version of Chicory cannot run this wallet. Update Chicory, and do not remove the wallet.',
     CANNOT_START_HERE:
-      'This wallet can never start here again. Its files were copied, moved, restored or damaged. Write its words down before you remove it: another bitcoin wallet app that takes these words shows the coins on the chain. What was in a channel does not come back that way.',
+      'This wallet can never start here again. Its files were copied, moved, restored or damaged. Write its words down before you remove it: another bitcoin wallet app that takes these words shows the bitcoin on the chain. An asset, and what was in a channel, do not come back that way.',
   } as Record<string, string>,
   start: 'Start the wallet',
   server: 'Use the server of your other wallet',
-  phrase: { only: 'These words bring back only coins on the chain, not what is in a channel.' },
+  phrase: { only: 'These words bring back only bitcoin on the chain. They bring back no asset, and nothing of what is in a channel.' },
   primary: {
     title: 'Primary node',
     none: 'Name the node this wallet works with.',
@@ -144,6 +153,7 @@ export const words = {
     enough: 'The channel needs a part of these coins until it is closed. More coins would only lie here beside it.',
   },
   channel: channelWords,
+  switch: switchWords,
   leaving: leavingWords,
   sending: {
     title: 'Send the coins back',
@@ -162,10 +172,12 @@ export const words = {
   remove: {
     title: 'Remove this wallet',
     loses:
-      'Chicory forgets this wallet and its history. Its words still bring back coins on the chain, so keep them. Its files stay on this Umbrel, with the words in them. Do not remove it while a deposit is on its way.',
+      'Chicory forgets this wallet and its history. Its words still bring back bitcoin on the chain, so keep them. Its files stay on this Umbrel, with the words in them. Do not remove it while a deposit is on its way.',
     notNow: 'What it holds cannot be read now, so it cannot be removed.',
     channel: 'This wallet cannot be removed while money is in its channel or on its way out. Take the money out first.',
     trouble: 'This wallet cannot be removed, because money of yours can still be in its channel.',
+    asset: 'This wallet cannot be removed while an asset of yours lies on the chain. This version of Chicory cannot send it.',
+    all: 'Remove it all the same',
     name: (name: string) => `Type its name: ${name}`,
     remove: 'Remove the wallet',
   },
@@ -180,6 +192,9 @@ export const words = {
     cancel: 'Cancelling…',
     remove: 'Removing…',
     channel: 'Asking the wallet…',
+    quote: 'Asking the primary node for an offer…',
+    switch: 'Starting the switch…',
+    putAway: 'Putting it away…',
     leave: 'Working out what arrives…',
     agree: 'Starting…',
     stay: 'Stopping…',
@@ -188,6 +203,7 @@ export const words = {
   unknown: (act: ActName) =>
     act === 'send'
       ? 'It is not known yet whether it was sent. This page asks until it knows. It is never sent twice.'
+      : act === 'switch' ? 'It is not known yet whether the switch has begun. This page asks until it knows. It never begins twice.'
       : 'It is not known yet whether that worked. This page asks until it knows.',
   problems: {
     ASSETS_UNAVAILABLE: 'This version of Chicory cannot make an asset wallet here.',
@@ -221,7 +237,14 @@ export const words = {
     ALREADY_SENDING: 'The wallet is already sending the coins.',
     ALREADY_LEAVING: 'The wallet is already taking the money out.',
     NO_CHANNEL: 'This wallet has no channel any more. Send its coins back instead.',
-    CHANNEL_ASSET: channelWords.steps.asset,
+    CHANNEL_UNREAD: channelWords.steps.unread,
+    CHANNEL_HELD: channelWords.steps.held,
+    SWITCHING: 'A switch is under way. Try again when it is done.',
+    NOT_OPEN: 'The channel is not open now. Try again when it is.',
+    PAYMENT_FIRST: 'A payment is on its way through the channel. Try again after it.',
+    RESERVE_FIRST: 'The wallet has to pay its primary node first, as this page says under Channel. Try again after that.',
+    NOT_OFFERED: 'The primary node does not offer this now.',
+    OFFER_OVER: 'This offer has run out, and nothing was switched. Ask for another one.',
     CHANNEL_TROUBLE: channelWords.steps.trouble,
     CHANNEL_OPENING: 'A channel is opening with these coins. Try again in some minutes.',
     CHANNEL_CLOSING:
@@ -236,6 +259,8 @@ export const words = {
     COINS_UNKNOWN: 'What it holds cannot be read now, so it cannot be removed. Try again in a minute.',
     WALLET_HAS_CHANNELS: 'It still has a channel, so it cannot be removed. Take the money out first.',
     WALLET_HAS_COINS: 'This wallet still holds money. Send the coins back first, once they are confirmed.',
+    WALLET_HAS_ASSETS: 'An asset of yours lies on the chain, and the words do not bring it back. This version of Chicory cannot send it, so the wallet cannot be removed.',
+    END_UNDECIDED: 'Nobody can say for certain what came back of a channel of this wallet. If something of it still comes, it is lost once the wallet is removed.',
     STILL_SENDING: 'The coins you sent are not confirmed yet. Remove it after that.',
     LOST: 'No answer came. If nothing changes here, try again.',
     OTHER: 'That did not work. Try again.',
@@ -249,7 +274,7 @@ export const words = {
     review: {
       CHANNELS_UNKNOWN: 'What this wallet holds cannot be read now. Try again in a minute.',
       CHANNEL_CLOSING: 'The channel is closing. Try again when its money has come back.',
-      WALLET_HAS_CHANNELS: 'This wallet holds more than bitcoin on the chain, so it cannot be emptied here.',
+      WALLET_HAS_CHANNELS: 'Something of a channel is still on its way back, and may need these coins. Try again when it is here.',
     },
     send: {
       LOST: 'It was not sent. Try again.',
@@ -346,7 +371,7 @@ export async function look(last: Seen, otherId: string): Promise<Seen> {
 }
 
 /** What a press is given: an address, a name or an ID, or what somebody agrees to. */
-export type Value = string | Agreed;
+export type Value = string | Agreed | { name: string; giveUp: true };
 /** One press: the request, and how the server's state shows that it happened. Null is that it cannot tell yet. */
 export type Act = { method: string; path: string; body: object; done(now: Seen): boolean | null };
 
@@ -391,6 +416,19 @@ export function actOf(name: ActName, seen: Seen, value: Value = ''): Act {
         done: now => known(now, ({ channel, opening }) =>
           channel?.reserve?.status !== 'asks' && opening?.waits !== 'ENDED' && opening?.waits !== 'FAILED'),
       };
+    case 'quote':
+      return { method: 'POST', path: own + '/switch', body: { to: value }, done: now => known(now, ({ switching }) => !!switching && switching.to === value) };
+    case 'switch':
+      // One that came to nothing at once is an answer too.
+      return {
+        method: 'POST', path: own + '/switch/confirm', body: { id: value },
+        done: now => known(now, ({ switching }) => !!switching && switching.status !== 'offer'),
+      };
+    case 'putAway':
+      return {
+        method: 'POST', path: own + '/switch/cancel', body: { id: value },
+        done: now => known(now, ({ switching }) => !switching || !('id' in switching) || switching.id !== value),
+      };
     case 'leave':
       return { method: 'POST', path: own + '/leaving', body: { address: value }, done: now => known(now, ({ leaving }) => leaving?.status === 'review') };
     case 'agree':
@@ -409,7 +447,7 @@ export function actOf(name: ActName, seen: Seen, value: Value = ''): Act {
         done: now => known(now, ({ leaving }) => leaving?.requestId !== value),
       };
     case 'remove':
-      return { method: 'DELETE', path: '/api/wallets/' + wallet?.id, body: { name: value }, done: now => walletOf(now)?.id !== wallet?.id };
+      return { method: 'DELETE', path: '/api/wallets/' + wallet?.id, body: typeof value === 'string' ? { name: value } : value, done: now => walletOf(now)?.id !== wallet?.id };
   }
 }
 
@@ -421,7 +459,7 @@ export function hasPassed({ act, code }: { act: ActName; code: string }, now: Se
   if (code === 'REGISTRY_UNREADABLE') return !unreadable;
   if (code === 'NOT_READY') return !!walletOf(now)?.ready;
   if (!coins || !coinsKnown) return false;
-  const { channel, opening, leaving, sending } = coins;
+  const { channel, opening, leaving, sending, switching, onChain } = coins;
   switch (code) {
     case 'NOT_SYNCED': case 'SERVER_AWAY': case 'CHANNELS_UNKNOWN': case 'COINS_UNKNOWN': return true;
     case 'WALLET_HAS_CHANNELS': return act !== 'review' && !channel;
@@ -431,6 +469,14 @@ export function hasPassed({ act, code }: { act: ActName; code: string }, now: Se
     case 'STILL_SENDING': case 'ALREADY_SENDING': return sending?.status !== 'waiting' && sending?.status !== 'sent';
     case 'ALREADY_LEAVING': return leaving?.status !== 'agreed';
     case 'NO_COINS': return coins.freeSats > 0;
+    case 'CHANNEL_UNREAD': return channel?.step !== 'unread';
+    case 'CHANNEL_HELD': return channel?.step !== 'held';
+    case 'SWITCHING': return channel?.step !== 'switching' && switching?.status !== 'agreed';
+    case 'NOT_OPEN': return channel?.step === 'open';
+    case 'PAYMENT_FIRST': return !channel?.payments;
+    case 'RESERVE_FIRST': return !channel?.reserve;
+    case 'OFFER_OVER': return switching?.status === 'offer' && switching.leftMs > 0;
+    case 'WALLET_HAS_ASSETS': return onChain?.length === 0;
     case 'NO_CHANNEL': return !!channel || !!opening;
     default: return false;
   }
@@ -463,6 +509,8 @@ export type WalletFace = {
     title: string; says: string | null; address: string | null; seeks: boolean;
     confirmed: string | null; arriving: string | null; note: string | null;
   } | null;
+  switching: SwitchFace | null;
+  onChain: ChainFace | null;
   leaving: LeavingFace | null;
   sending: { form: boolean; how: string; says: string; last: Sending | null } | null;
   /** Why it cannot be removed. */
@@ -553,10 +601,13 @@ export function faceOf(seen: Seen): Face {
     primary: usable ? primaryFace(wallet, seen) : null,
     channel: coins && primary ? channelFace(coins) : null,
     deposit: usable && primary ? depositFace(seen) : null,
+    switching: coins && switchFace(coins),
+    onChain: coins && chainFace(coins),
     leaving: coins && leavingFace(coins),
     sending: usable ? sendingFace(seen) : null,
     kept: !ready && code !== 'CANNOT_START_HERE' ? words.remove.notNow
       : coins?.channel?.step === 'trouble' ? words.remove.trouble
-      : coins?.channel || coins?.leaving?.status === 'agreed' ? words.remove.channel : null,
+      : coins?.channel || coins?.leaving?.status === 'agreed' ? words.remove.channel
+      : coins?.onChain?.length ? words.remove.asset : null,
   };
 }

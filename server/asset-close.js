@@ -15,6 +15,8 @@ const ANSWER_MS = 5000;
 const ANCHOR_SATS = 330;
 // Less than this is not worth the fee to move it, and nobody waits for it.
 const LEFTOVER_SATS = 1000;
+// So long after an end in the middle of a switch nobody waits any more for a word on what came back.
+const GIVE_UP_BLOCKS = 1008;
 
 /** The answers to several questions in their order. Rejects when one is missing. */
 async function askChain(electrum, questions) {
@@ -45,8 +47,17 @@ const spends = (tx, txid, index) =>
  * until our part is in the wallet. `owedSats` is what the wallet does not see
  * yet, and `txids` what brings the rest. `alone` is that one side ended it,
  * and null while nothing has.
+ *
+ * `units` is that an asset came back. Only the asset module sees that it is
+ * all there: `settled` is that it waits for nothing more, and `lies` that units
+ * are on the chain. When the switch that was under way has `turned` the channel,
+ * the engine's figures are of what was in it before. `unsure` is an end of which
+ * nobody could tell for a week.
+ *
+ * Of a channel whose units are all spent the module waits for nothing from the
+ * start. What is left there is bitcoin, and comes as that of any other channel.
  */
-async function endOf(ask, { fundingTxid, fundingOutputIndex, localBalanceSats }, own) {
+async function endOf(ask, { fundingTxid, fundingOutputIndex, localBalanceSats, auxiliary = false, conversion }, own, { settled = true, lies = false } = {}) {
 	const [{ height: tip }, hex] = await ask([['blockchain.headers.subscribe'], ['blockchain.transaction.get', fundingTxid, false]]);
 	const depthOf = ({ height }) => (height > 0 && height <= tip ? tip - height + 1 : 0);
 
@@ -64,29 +75,62 @@ async function endOf(ask, { fundingTxid, fundingOutputIndex, localBalanceSats },
 	}
 
 	const funding = parse(hex, fundingTxid);
-	const end = await spender(fundingTxid, funding, fundingOutputIndex);
-	if (!end) return { alone: null, depth: 0, owedSats: localBalanceSats, txids: [] };
+	let end = await spender(fundingTxid, funding, fundingOutputIndex);
+	const candidate = conversion?.candidateTxid === fundingTxid ? undefined : conversion?.candidateTxid;
+	const turned = !!end && end.txid === candidate;
+	if (turned) {
+		const { txid, tx } = end;
+		const ends = [];
+		for (const index of tx.outs.keys()) ends.push(await spender(txid, tx, index));
+		end = ends.find((one) => one && byOneSide(one.tx));
+	}
+	if (!end) {
+		const owedSats = turned || auxiliary ? null : localBalanceSats;
+		return { alone: null, depth: 0, owedSats, txids: [], units: candidate ? null : auxiliary, turned, unsure: false };
+	}
 	const alone = byOneSide(end.tx);
+	const told = { alone, units: turned ? conversion.direction === 'to-asset' : auxiliary, turned };
+	/** What only others can say is waited for, but not for ever. */
+	const unless = (sure, owedSats, came) => {
+		const depth = Math.min(...came.map(depthOf));
+		const unsure = !sure && depth >= GIVE_UP_BLOCKS;
+		return { ...told, depth: sure || unsure ? depth : 0, owedSats: sure || unsure ? 0 : owedSats, txids: came.map(({ txid }) => txid), unsure };
+	};
+	if (told.units && !(alone && settled)) return unless(settled, null, [end]);
 	if (!alone) {
 		const here = own.has(end.txid) || localBalanceSats < LEFTOVER_SATS;
-		return { alone, depth: here ? depthOf(end) : 0, owedSats: here ? 0 : localBalanceSats, txids: [end.txid] };
+		return { ...told, depth: here ? depthOf(end) : 0, owedSats: here ? 0 : localBalanceSats, txids: [end.txid], unsure: false };
 	}
 	// Ended by one side alone, our part is less by the fee and the two small outputs
 	// beside it, and comes in a transaction of its own, a day later or more.
 	const values = end.tx.outs.map(({ value }) => value);
 	const fee = funding.outs[fundingOutputIndex].value - values.reduce((sum, value) => sum + value, 0);
-	let owedSats = localBalanceSats - fee - ANCHOR_SATS * values.filter((value) => value === ANCHOR_SATS).length;
+	const partSats = turned ? Infinity : localBalanceSats - fee - ANCHOR_SATS * values.filter((value) => value === ANCHOR_SATS).length;
+	const off = ({ value }) => Math.abs(value - partSats);
+	const fits = (part) => partSats >= LEFTOVER_SATS && off(part) < LEFTOVER_SATS;
+	const parts = [];
+	for (const [index, value] of values.entries()) if (value >= LEFTOVER_SATS) parts.push({ value, by: await spender(end.txid, end.tx, index) });
+	if (told.units) {
+		// The wallet does not list what brings units home. The module had nothing to wait for if our part still lies there, or the wallet has it.
+		const bitcoin = parts.some((part) => fits(part) && (!part.by || own.has(part.by.txid)));
+		told.units = bitcoin ? false : lies;
+		if (!bitcoin) return unless(true, null, [end]);
+	}
+	const taken = parts.filter(({ by }) => by && own.has(by.txid)).sort((a, b) => off(a) - off(b));
+	// A payment that was on its way comes back beside our part. While an output of just our size lies there, that one is still to come.
+	const locked = !taken.some(fits) && parts.some((part) => !part.by && fits(part));
+	let owedSats = partSats;
 	const came = [end];
-	for (const [index, value] of values.entries()) {
+	for (const { value, by } of locked ? [] : taken) {
 		if (owedSats < LEFTOVER_SATS) break;
-		if (value < LEFTOVER_SATS) continue;
-		const by = await spender(end.txid, end.tx, index);
-		if (!by || !own.has(by.txid)) continue;
 		owedSats -= value;
 		came.push(by);
 	}
+	// Nothing says how much a switch had brought to our side, but no payment was on its way then, and so our part is one output.
+	if (turned) return unless(came.length > 1, null, came);
 	const all = owedSats < LEFTOVER_SATS;
-	return { alone, depth: all ? Math.min(...came.map(depthOf)) : 0, owedSats: all ? 0 : owedSats, txids: came.map(({ txid }) => txid) };
+	if (candidate) return unless(all, owedSats, came);
+	return { ...told, depth: all ? Math.min(...came.map(depthOf)) : 0, owedSats: all ? 0 : owedSats, txids: came.map(({ txid }) => txid), unsure: false };
 }
 
 module.exports = { ANCHOR_SATS, LEFTOVER_SATS, askChain, endOf };

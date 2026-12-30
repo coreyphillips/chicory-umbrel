@@ -183,19 +183,34 @@ An asset wallet is a second kind of wallet, whose one channel can hold an
 asset. The manager makes one on regtest only, beside a bitcoin wallet. Its page
 is **Settings > Asset wallet**, which is there only on a network where the
 manager has such a wallet or can make one. The page makes the wallet, shows its
-recovery phrase, names the node it works with, takes a deposit, takes the money
-out again and removes it. Its channel holds bitcoin only so far. Its coins lie
-where BIP 84 puts them, in account 0: deposits at `m/84'/1'/0'/0/n` and change
-at `m/84'/1'/0'/1/n`, with coin type 0 in place of 1 on mainnet.
+recovery phrase, names the node it works with, takes a deposit, switches the
+channel between bitcoin and an asset, takes the money out again and removes the
+wallet. Its coins lie where BIP 84 puts them, in account 0: deposits at
+`m/84'/1'/0'/0/n` and change at `m/84'/1'/0'/1/n`, with coin type 0 in place of
+1 on mainnet.
 
 Once 100,000 sats are confirmed and the node can switch, the wallet opens its
 first channel by itself. All goes in but the fee and 25,000 sats, which stay
 for later fees. Then it pays the node a hundredth of the channel, without which
-the channel could not hold an asset. **Take the money out** closes
-the channel and sends everything to one address, over hours and restarts. The
-owner agrees to the least that arrives; with less nothing is sent before the
-owner agrees again. When the node does not answer for an hour, the page offers
-to end the channel alone.
+the channel could not hold an asset.
+
+**Switch** asks the node for an offer and shows its figures, with the whole ID
+of the asset. One press agrees to it, and the switch is done three blocks later.
+The module of the engine makes it and brings it to its end. The manager writes
+down which offer the owner agreed to, starts that one until the module knows it
+or the offer has ended, and shows what the module says of it
+(`server/asset-switch.js`).
+
+**Take the money out** switches the channel back to bitcoin, closes it and
+sends everything to one address, over hours and restarts. Where the asset is
+worth less than the fee of that switch, or all of it is spent, the bitcoin in
+the channel pays the rest. The owner agrees to the least that arrives; with
+less nothing is switched, closed or sent before the owner agrees again. The
+page offers to end the channel alone once the node has stood in the way for an
+hour. While there is an asset in the channel, it does so too once there has
+been no offer for two days that the owner agreed to. An asset that comes back
+by such an end lies on the chain. This version cannot send it from there, and
+removes no wallet that holds one.
 
 `server/asset-channel.js` does one step at a time. It writes down what the owner
 agreed to and the name of the next call. Everything else it reads from the
@@ -215,7 +230,7 @@ docker volume create "$COMPOSE_PROJECT_NAME-assets"
 export REGTEST_MANAGER_CONTAINER=$(docker run -d --init --network "${COMPOSE_PROJECT_NAME}_default" \
   -p 127.0.0.1::3000 -v "$COMPOSE_PROJECT_NAME-assets:/data" --env DEFAULT_NETWORK=regtest \
   --env DEFAULT_ELECTRUM_HOST=electrs --env DEFAULT_ELECTRUM_PORT=60401 \
-  --env DEFAULT_ELECTRUM_TLS=false "$COMPOSE_PROJECT_NAME:assets")
+  --env DEFAULT_ELECTRUM_TLS=false --env REGTEST_FORCE_MS=20000 "$COMPOSE_PROJECT_NAME:assets")
 REGTEST_MANAGER_URL="http://$(docker port "$REGTEST_MANAGER_CONTAINER" 3000)" \
 npm run test:regtest:asset-wallet
 docker stop "$REGTEST_MANAGER_CONTAINER"
@@ -230,12 +245,20 @@ to make one on a disk where files do not keep these. Give `/data` a named
 volume.
 
 The check makes a wallet, reads what the owner's page may read, stops it,
-starts it and restarts the container. It starts the node that the wallet works
-with from the same image, and removes it at the end. Then it makes deposits on
-the chain of `REGTEST_BITCOIN_CONTAINER`, kills the app while it opens the
-channel, pays the node, closes and sends, and lets the node end a second channel
-alone. The chain accounts for every sat before the wallet is removed. All of it
-takes about six minutes.
+starts it and restarts the container. From the same image it starts the node
+that the wallet works with, which issues an asset and offers it at a fixed
+price, and another one that pays the wallet and is paid. It removes both at the
+end. Then it makes deposits on the chain of `REGTEST_BITCOIN_CONTAINER`, and
+kills the app while it opens the channel, pays the node, begins a switch, is in
+the middle of the switch back, closes and sends. The node ends a second channel
+alone. A third one goes back to bitcoin after all of its asset was spent. The
+chain accounts for every sat, and the node for every unit, before the wallet is
+removed. The last wallet holds the asset when its node goes away, and ends the
+channel without it. All of it takes about ten minutes.
+
+`REGTEST_FORCE_MS` is how long the node has to stand in the way before the page
+offers to end the channel alone. The manager reads it for wallets on regtest
+only.
 
 Without the module, or while
 the module does not run, the wallet's channels are not watched. The manager
