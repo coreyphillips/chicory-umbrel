@@ -14,7 +14,7 @@ const crypto = require('node:crypto');
 const { ANCHOR_SATS, LEFTOVER_SATS, askChain, endOf } = require('./asset-close');
 const { DEPOSIT, REVIEW_MS, pointOf, sum } = require('./asset-coins');
 const { httpError } = require('./asset-maker');
-const { BITCOIN, goesOn, holds, unitOf } = require('./asset-switch');
+const { BITCOIN, brings, goesOn, holds, unitOf } = require('./asset-switch');
 const { config } = require('./config');
 
 const OVER = new Set(['CLOSED', 'FORCE_CLOSED']);
@@ -62,8 +62,6 @@ const CLAIM_RATE = 1.5;
 const MIN_CLAIM_RATE = 10;
 // How much less of an asset's worth may arrive than its first offer said.
 const PRICE_PART = 50;
-// What the module says of a channel that has nothing to pay for its switch with.
-const UNPAYABLE = new Set(['SWITCH_NOTHING', 'SWITCH_FEE_SHORT']);
 // Why there is no offer now, where that lies with this wallet and not with its primary.
 const OURS = new Set(['SWITCH_FEERATE', 'ASSETS_STARTING', 'SERVICE_DRAINING', 'RECORDS_UNREADABLE', 'WALLET_ERROR', 'QUOTE_EXPIRED', 'SWITCH_CHANGED']);
 
@@ -102,8 +100,8 @@ const arrives = (sats, fees, risk = 0) => {
 	const leastSats = sats - 2 * fees - risk;
 	return { aboutSats: Math.max(0, sats - fees), leastSats: leastSats < LEFTOVER_SATS ? 0 : leastSats };
 };
-/** With whom it lies that there is no offer for an asset: with this wallet, with nobody since none of it is left to pay the fee with, or with the primary. */
-const whoRefuses = (code, { units }) => (OURS.has(code) ? 'ours' : UNPAYABLE.has(code) && String(units) === '0' ? 'useless' : 'offers');
+/** What a switch back can lose beyond its offer: its fee once more, and a part of what the asset is worth. */
+const risks = ({ gets, feeSats }) => feeSats + Math.ceil(gets.sats / PRICE_PART);
 const agreedTo = ({ leaving: { leastSats } }, { aboutSats }) => leastSats !== null && aboutSats >= leastSats;
 
 class AssetChannel {
@@ -163,15 +161,15 @@ class AssetChannel {
 			if (offer?.status !== 'offer' && (asset || step === 'switching' || step === 'held'))
 				return this.assets._save(rec, { switching, leaving: { ...leaving, heldSats: null, leastSats: null, code: offer?.code ?? null } });
 			const { heldSats: thereSats, owedSats, count } = whole(now, channel);
-			const { gets: { sats: assetSats } = { sats: 0 }, feeSats: switchSats = 0, unpaid = 0 } = offer ?? {};
-			const heldSats = thereSats + assetSats;
+			const back = offer && { assetSats: brings(offer), switchSats: offer.feeSats, unpaid: offer.unpaid };
+			const heldSats = thereSats + (back?.assetSats ?? 0);
 			const openSats = step === 'opening' ? rec.opening?.feeSats ?? 0 : 0;
 			const closeSats = now.live ? closeFee(rate) : step === 'forced' && owedSats ? claimFee(rate) : 0;
 			const sendSats = sendFee(count, rate);
-			const result = arrives(heldSats - openSats, closeSats + sendSats, switchSats + Math.ceil(assetSats / PRICE_PART));
+			const result = arrives(heldSats - openSats, closeSats + sendSats, offer ? risks(offer) : 0);
 			if (result.aboutSats < LEFTOVER_SATS) throw httpError(409, 'NOT_WORTH', 'The fees now take all that this wallet holds.');
 			this.assets._save(rec, { switching, leaving: {
-				...leaving, heldSats, openSats, closeSats, sendSats, ...(offer && { assetSats, switchSats, unpaid }), ...result
+				...leaving, heldSats, openSats, closeSats, sendSats, ...back, ...result
 			} });
 		});
 	}
@@ -457,7 +455,7 @@ class AssetChannel {
 			const hour = this._stuck(rt, who === 'ours' ? null : who === 'holds') >= forceMs(rec);
 			const { long, note } = this._withoutOffer(now, !!who && who !== 'ours');
 			if (hour && !rate) return { act: note, waits: 'NO_FEE' };
-			const why = who === 'useless' ? 'NOTHING' : hour ? 'HOLDS' : long ? 'OFFERS' : null;
+			const why = hour ? 'HOLDS' : !long ? null : more.code === 'SWITCH_FEE_SHORT' ? 'SHORT' : 'OFFERS';
 			return { act: act ?? note, ...more, ...(why && { force: { why, ...forced(now, channel, rate) } }) };
 		}
 		this._stuck(rt, false);
@@ -517,9 +515,9 @@ class AssetChannel {
 	_back(now, channel, rate) {
 		const { rec } = now;
 		const { offer, lasts, code, shortSats, nextMs, act } = this.assets.switches.back(now, channel.asset);
-		if (!offer) return { waits: 'OFFER', code, shortSats, nextMs, act, primary: whoRefuses(code, channel.asset) };
+		if (!offer) return { waits: 'OFFER', code, shortSats, nextMs, act, primary: OURS.has(code) ? 'ours' : 'offers' };
 		const { heldSats, count } = whole(now, channel);
-		const result = arrives(heldSats + offer.gets.sats, closeFee(rate) + sendFee(count, rate), offer.feeSats + Math.ceil(offer.gets.sats / PRICE_PART));
+		const result = arrives(heldSats + brings(offer), closeFee(rate) + sendFee(count, rate), risks(offer));
 		if (!agreedTo(rec, result)) return { waits: 'LESS', why: rec.leaving.leastSats === null ? 'FIRST' : 'PRICE', now: result, act, primary: 'offers' };
 		return { waits: 'SWITCHING', act: lasts ? () => this.assets._save(rec, { switching: { ...offer, status: 'agreed' } }) : act };
 	}
@@ -598,8 +596,10 @@ class AssetChannel {
 
 	async _ends(rec, rows) {
 		const own = new Set((await this._ask(rec, 'GET', '/transactions')).map(({ txid }) => txid));
-		const settled = !rows.some(switched) || nothingCloses(await this._ask(rec, 'GET', '/x/assets/state'));
-		return Promise.all(rows.map((row) => endOf((questions) => this._askChain(rec, questions), row, own, settled)));
+		const state = rows.some(switched) ? await this._ask(rec, 'GET', '/x/assets/state') : null;
+		const units = onChain(state);
+		const module = { settled: !state || nothingCloses(state), lies: units && units.length > 0 };
+		return Promise.all(rows.map((row) => endOf((questions) => this._askChain(rec, questions), row, own, module)));
 	}
 
 	_askChain({ electrum }, questions) {
@@ -704,7 +704,7 @@ const whyLess = ({ leaving }, heldSats) => (leaving.heldSats === null ? 'CHANGED
 
 /**
  * What arrives after an ending by our side alone, whose own fee was fixed at
- * the opening. Of a channel that was switched to an asset, or may be, only the
+ * the opening. Of a channel that holds an asset, or may hold one, only the
  * coins beside it are counted, and they pay for the asset's way home. `units`
  * is whether some of it comes back, and null that the chain decides that.
  */
@@ -713,7 +713,7 @@ function forced(now, channel, rate) {
 	const { heldSats, inside, count } = whole(now, channel);
 	const claims = claimFee(rate) + sendFee(count, rate);
 	const units = step === 'switching' || step === 'held' ? null : !!asset && String(asset.units) !== '0';
-	if (asset || units === null) return { units, ...arrives(heldSats - inside, claims) };
+	if (units !== false) return { units, ...arrives(heldSats - inside, claims) };
 	const fixed = Math.floor((COMMITMENT_WEIGHT * (now.rec.opening?.feeratePerKw ?? 250 * rate)) / 1000) + 2 * ANCHOR_SATS;
 	return { units, ...arrives(heldSats - fixed, claims) };
 }

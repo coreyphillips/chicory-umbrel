@@ -17,6 +17,8 @@ export type Switching = {
   gives: Amount;
   gets: Amount;
   feeSats: number;
+  /** What of the fee the bitcoin in the channel pays, because the asset is worth less. */
+  ownFeeSats: number;
   keepsSats: number;
   /** About what the wallet can be paid right after a switch to an asset. */
   receiveUnits: string | null;
@@ -32,6 +34,7 @@ export type Switching = {
   to: string | null;
   unit: Unit | null;
   feeSats: number | null;
+  ownFeeSats: number;
   gives: Amount | null;
   gets: Amount | null;
 } | ({ status: 'refused' | 'over' } & Asked);
@@ -45,7 +48,7 @@ const block = 'A block comes about every ten minutes.';
 
 /** Why there is no offer, or why nothing was switched. Each is true at any later time too. */
 const refusals: Record<string, string> = {
-  SWITCH_NOTHING: 'There is too little in the channel for a switch.',
+  SWITCH_NOTHING: 'There is nothing to switch: the channel holds too little, or holds that already.',
   SWITCH_FEE_SHORT: 'What is in the channel does not pay the fee of a switch.',
   SWITCH_BELOW_RESERVE: 'One side of the channel holds too little bitcoin for a switch. A payment through the channel can change that.',
   SWITCH_BUSY: 'The primary node is busy.',
@@ -76,12 +79,17 @@ export const switchWords = {
   title: 'Switch',
   to: 'The wallet can switch the bitcoin in its channel to an asset, and back to bitcoin later. You see first what you get.',
   back: (unit: Unit) => `The wallet can switch all its ${nameOf(unit)} back to bitcoin. You see first what you get.`,
+  spent: 'All of the asset is spent. The wallet can switch the channel back to bitcoin, for a fee. You see first what it costs.',
   see: (unit: Unit | null) => (unit ? `See what you get in ${nameOf(unit)}` : 'See what you get in bitcoin'),
+  cost: 'See what it costs',
   offer: 'The primary node offers this for all that can be switched.',
   gives: 'You give',
   gets: 'You get about',
   fee: 'Fee, already taken off',
+  wholeFee: 'Fee',
+  ownFee: 'Paid from the bitcoin in the channel',
   keeps: 'Bitcoin that stays in the channel',
+  stays: 'What stays in the channel is still yours. Payments need some of it, and it can pay the fee of a switch back when the asset does not.',
   receive: 'You can be paid after it, about',
   id: 'ID of the asset',
   proof: 'A name proves nothing, and another asset can have an ID that looks alike. Compare all of it with the one that the issuer gives.',
@@ -141,30 +149,37 @@ function amounts(gives: Amount | null, gets: Amount | null, unit: Unit | null): 
   ];
 }
 
+function fees(feeSats: number | null, ownFeeSats: number): Figure[] {
+  const text = switchWords;
+  if (feeSats === null) return [];
+  return ownFeeSats ? [[text.wholeFee, sats(feeSats)], [text.ownFee, sats(ownFeeSats)]] : [[text.fee, sats(feeSats)]];
+}
+
 /** Null where there is nothing to switch and nothing to tell. */
 export function switchFace({ channel, switching, offers, leaving }: Coins): SwitchFace | null {
   const text = switchWords;
   const asset = channel?.asset ?? null;
+  const spent = asset?.units === '0';
   const open = channel?.step === 'open' && !leaving;
   const choices = !open ? [] : asset
-    ? [{ to: BITCOIN, label: text.see(null), unit: null }]
+    ? [{ to: BITCOIN, label: spent ? text.cost : text.see(null), unit: null }]
     : offers.map(unit => ({ to: unit.assetId, label: text.see(unit), unit }));
   const plain = { wrong: false, figures: [], asset: null, notes: [], choices: [], agree: null, forget: null };
-  if (!switching) return choices.length ? { ...plain, says: asset ? text.back(asset) : text.to, choices } : null;
+  if (!switching) return choices.length ? { ...plain, says: !asset ? text.to : spent ? text.spent : text.back(asset), choices } : null;
   const { status, to, unit } = switching;
   if (status === 'agreed') {
-    const { phase, confirmations, needed, gives, gets, feeSats } = switching;
+    const { phase, confirmations, needed, gives, gets, feeSats, ownFeeSats } = switching;
     const known = phase === 'confirming' && confirmations !== null;
     return {
       ...plain,
       says: known ? text.blocks(confirmations, needed) : text.phases[phase ?? ''] ?? text.unknown,
       wrong: channel?.step === 'held',
-      figures: [...amounts(gives, gets, unit), ...(feeSats === null ? [] : [[text.fee, sats(feeSats)] as Figure])],
+      figures: [...amounts(gives, gets, unit), ...fees(feeSats, ownFeeSats)],
       notes: channel?.step === 'held' || phase === 'closed' || phase === 'done' ? [] : [text.goesOn],
     };
   }
   if (status === 'offer') {
-    const { id, gives, gets, feeSats, keepsSats, receiveUnits, unpaid, leftMs } = switching;
+    const { id, gives, gets, feeSats, ownFeeSats, keepsSats, receiveUnits, unpaid, leftMs } = switching;
     const cancel = { id, label: text.cancel };
     if (leftMs <= 0) return { ...plain, says: text.ranOut, choices: [{ to, label: text.another, unit: null }], forget: cancel };
     const toAsset = to !== BITCOIN;
@@ -172,12 +187,12 @@ export function switchFace({ channel, switching, offers, leaving }: Coins): Swit
       ...plain, says: text.offer,
       figures: [
         ...amounts(gives, gets, unit),
-        [text.fee, sats(feeSats)],
-        ...(toAsset ? [[text.keeps, sats(keepsSats)] as Figure] : []),
+        ...fees(feeSats, ownFeeSats),
+        ...(toAsset || ownFeeSats ? [[text.keeps, sats(keepsSats)] as Figure] : []),
         ...(receiveUnits ? [[text.receive, unitsText(receiveUnits, unit)] as Figure] : []),
       ],
       asset: toAsset ? unit : null,
-      notes: [text.price, ...(unpaid ? [text.unpaid(unpaid)] : []), text.time, text.left(leftMs)],
+      notes: [text.price, ...(toAsset ? [text.stays] : []), ...(unpaid ? [text.unpaid(unpaid)] : []), text.time, text.left(leftMs)],
       agree: id, forget: cancel,
     };
   }

@@ -47,7 +47,10 @@ type Review = Arrives & {
   openSats: number;
   closeSats: number;
   sendSats: number;
-  /** What an asset gives, after the fee of the switch, and how many requests nobody can pay after that. */
+  /**
+   * What an asset gives, after the fee of the switch, and how many requests nobody can pay after that. Below nothing is
+   * what the bitcoin in the channel pays of the fee, because the asset is worth less.
+   */
   assetSats?: number;
   switchSats?: number;
   unpaid?: number;
@@ -75,7 +78,7 @@ export type Leaving = { requestId: string; address: string } & (
     /** What would arrive now, where that is less than was agreed to. */
     now?: Arrives;
     /** The end without the primary node, whether an asset comes back by it, and why it is offered. */
-    force?: Arrives & { units: boolean | null; why: 'HOLDS' | 'OFFERS' | 'NOTHING' };
+    force?: Arrives & { units: boolean | null; why: 'HOLDS' | 'OFFERS' | 'SHORT' };
   }
 );
 
@@ -152,7 +155,7 @@ export const leavingWords = {
   title: 'Take the money out',
   how: {
     bitcoin: 'The wallet closes the channel and sends everything to one address. You see first what arrives.',
-    asset: 'The wallet switches the asset back to bitcoin, closes the channel and sends everything to one address. You see first what arrives.',
+    asset: 'The wallet switches the channel back to bitcoin, closes it and sends everything to one address. You see first what arrives.',
     switching: 'The wallet waits until the switch is done. Then it brings everything back to bitcoin and sends it to one address. You see first what arrives.',
     held: 'This channel has to be ended. After that the wallet sends the bitcoin that is here to one address. You see first what that means.',
     rest: 'The wallet waits until the money of the channel has come back, and sends everything to one address. You see first what arrives.',
@@ -165,7 +168,7 @@ export const leavingWords = {
       ? `About ${sats(aboutSats)} arrive at this address. If it would be less than ${sats(leastSats)}, nothing is sent there, and this page asks you again.`
       : `About ${sats(aboutSats)} would arrive at this address now. ${dear}`,
   unsaid: {
-    offer: (code: string | null) => `What arrives is not known now, because there is no offer for the asset. ${code ? refusalText(code) : 'The primary node has to make one.'}`,
+    offer: (code: string | null) => `What arrives is not known now, because there is no offer for the switch back to bitcoin. ${code ? refusalText(code) : 'The primary node has to make one.'}`,
     switching: 'What arrives is not known before the switch is done.',
     held: 'What arrives is not known, because the channel is held.',
     begin: 'You can begin without an amount. Then the wallet switches, closes and sends nothing before this page has shown you one and you agreed to it.',
@@ -176,6 +179,8 @@ export const leavingWords = {
     wait: 'The wallet waits until the channel can be closed.',
     turn: (worth: number, fee: number) =>
       `The wallet switches the asset back to bitcoin. That gives ${sats(worth)} now, after a fee of ${sats(fee)}. The primary node sets the price, which can change until then.`,
+    turnFor: (cost: number, fee: number) =>
+      `The wallet switches the channel back to bitcoin, for a fee of ${sats(fee)}. The bitcoin in the channel pays ${cost < fee ? sats(cost) + ' of ' : ''}it.`,
     close: (fee: number) => `The wallet and its primary node close the channel, for a fee of about ${sats(fee)}.`,
     back: 'What is yours in the channel comes back to this wallet.',
     late: (fee: number) => `What is yours in the channel comes back to this wallet${fee ? `, for a fee of about ${sats(fee)}` : ''}. ${late}`,
@@ -197,8 +202,8 @@ export const leavingWords = {
     UNREAD: channelWords.steps.unread,
     OFFER: ({ code, shortSats, nextMs }) =>
       code
-        ? `The wallet has no offer yet to switch the asset back to bitcoin. ${refusalText(code, shortSats)} ${nextMs ? `It asks again by itself in ${waitText(nextMs)}.` : 'It asks again now.'}`
-        : 'The wallet asks its primary node for an offer, to switch the asset back to bitcoin.',
+        ? `The wallet has no offer yet to switch the channel back to bitcoin. ${refusalText(code, shortSats)} ${nextMs ? `It asks again by itself in ${waitText(nextMs)}.` : 'It asks again now.'}`
+        : 'The wallet asks its primary node for an offer, to switch the channel back to bitcoin.',
     CLOSING: 'The wallet and its primary node are closing the channel.',
     CLOSED: 'The channel is closed. The wallet waits until its money has come back.',
     FORCED: `${alone} The wallet waits until its money has come back. ${late}`,
@@ -245,7 +250,7 @@ export const leavingWords = {
     why: {
       HOLDS: 'For an hour now the channel could not be closed together with the primary node. You can end it without the primary node.',
       OFFERS: 'For two days in all the primary node has made no offer for the asset that you agreed to. You can end the channel without the primary node.',
-      NOTHING: 'All of the asset is spent, and what is left in the channel does not pay for a switch back to bitcoin. You can end the channel without the primary node.',
+      SHORT: 'For two days in all the channel could not be switched back to bitcoin, and now what is in it does not pay the fee of that. You can end the channel without the primary node.',
     },
     costs: ({ aboutSats, leastSats }: Arrives) =>
       `That costs more and cannot be undone. About ${sats(aboutSats)} would arrive${leastSats ? `, and at least ${sats(leastSats)}.` : ` now. ${dear}`}`,
@@ -397,12 +402,12 @@ export function leavingFace({ channel, leaving, sending }: Coins): LeavingFace |
       ...review, says: text.review(leaving), wrong: !leastSats,
       steps: [
         ...(step === 'opening' || step === 'confirming' || step === 'waiting' ? [steps.wait] : []),
-        ...(assetSats ? [steps.turn(assetSats, switchSats)] : []),
+        ...(switchSats ? [assetSats < 0 ? steps.turnFor(-assetSats, switchSats) : steps.turn(assetSats, switchSats)] : []),
         ...(step === 'forced' ? [steps.late(closeSats)] : closeSats ? [steps.close(closeSats)] : step ? [steps.back] : []),
         steps.send(stays ? 'the bitcoin' : 'everything', sendSats),
       ],
       figures: [[text.held, sats(heldSats)], ...(openSats ? [[text.openFee, sats(openSats)] as Figure] : [])],
-      notes: [...(unpaid ? [switchWords.unpaid(unpaid)] : []), assetSats ? text.longer : text.time],
+      notes: [...(unpaid ? [switchWords.unpaid(unpaid)] : []), switchSats ? text.longer : text.time],
       agree: { label: stays ? text.confirmBitcoin : text.confirm, value: { requestId, leastSats } },
     };
   }

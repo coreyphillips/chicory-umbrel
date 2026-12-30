@@ -28,6 +28,8 @@ const goesOn = (turn) => !!turn && !ENDED.has(turn.phase);
 /** Whether nobody has to wait for it any more: the channel carries nothing until it is ended. */
 const holds = ({ phase, held }) => phase === 'stuck' || (!!held && !PASSING.has(phase));
 const lasts = ({ until }) => Date.now() < until - LAST_MS;
+/** What there is more in bitcoin after a switch back, and less where the asset does not pay all of its fee. */
+const brings = ({ gets, ownFeeSats }) => gets.sats - ownFeeSats;
 const unitOf = ({ assetId, shortId, name, ticker, decimals, source }) => ({ assetId, shortId, name, ticker, decimals, source });
 /** Why there is none, what this side of the channel lacks for it, and from when on it can be asked again. */
 function refusalOf({ code, extension }) {
@@ -90,11 +92,11 @@ class AssetSwitch {
 		const asked = { to, unit: unitOf(unit), tries, at: Date.now() };
 		const { ok, result, error } = await this._call(rec, 'POST', '/x/assets/switch/quote', { to }, OFFER_ANSWER_MS);
 		if (!ok) return { ...asked, id: null, status: 'refused', ...refusalOf(error) };
-		const { quoteId: id, gives, getsAbout: gets, feeSats, keepsSats, receiveUnits, expiresAt: until, warnings } = result;
+		const { quoteId: id, gives, getsAbout: gets, feeSats, feeFromBalanceSats: ownFeeSats, keepsSats, receiveUnits, expiresAt: until, warnings } = result;
 		// The primary has one offer at a time, and this one is as good as over.
 		if (!lasts({ until })) return { ...asked, id: null, status: 'refused', code: 'SWITCH_BUSY', shortSats: null, retryAt: until };
 		const unpaid = warnings.find(({ code }) => code === 'UNPAID_INVOICES')?.count ?? 0;
-		return { ...asked, id, status: 'offer', gives, gets, feeSats, keepsSats, receiveUnits, unpaid, until };
+		return { ...asked, id, status: 'offer', gives, gets, feeSats, ownFeeSats, keepsSats, receiveUnits, unpaid, until };
 	}
 
 	/**
@@ -150,11 +152,12 @@ class AssetSwitch {
 			const { phase, confirmations = null, needed = 3 } = going;
 			return { status: 'agreed', phase, confirmations, needed, to: to ?? null,
 				unit: unit ?? unitIn(going, [state?.unit, ...rt.asset.offers.list]), feeSats: feeSats ?? going.feeSats ?? null,
+				ownFeeSats: known.ownFeeSats ?? going.feeFromBalanceSats ?? 0,
 				gives: going.gives ?? known.gives ?? null, gets: going.gets ?? known.gets ?? null };
 		}
 		if (!switching || leaving || turn || (switching.status === 'offer' && channel?.step !== 'open')) return null;
-		const { status, id, to, unit, gives, gets, feeSats, keepsSats, receiveUnits, unpaid, until, code, shortSats, retryAt } = switching;
-		if (status === 'offer') return { status, id, to, unit, gives, gets, feeSats, keepsSats, receiveUnits, unpaid, leftMs: leftOf(until - LAST_MS) };
+		const { status, id, to, unit, gives, gets, feeSats, ownFeeSats, keepsSats, receiveUnits, unpaid, until, code, shortSats, retryAt } = switching;
+		if (status === 'offer') return { status, id, to, unit, gives, gets, feeSats, ownFeeSats, keepsSats, receiveUnits, unpaid, leftMs: leftOf(until - LAST_MS) };
 		return { status, id, to, unit, code, shortSats, retryMs: retryAt === null ? null : leftOf(retryAt) };
 	}
 
@@ -193,4 +196,4 @@ class AssetSwitch {
 	}
 }
 
-module.exports = { AssetSwitch, BITCOIN, goesOn, holds, unitOf };
+module.exports = { AssetSwitch, BITCOIN, brings, goesOn, holds, unitOf };
