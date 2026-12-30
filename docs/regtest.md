@@ -258,6 +258,18 @@ chain accounts for every sat, and the node for every unit, before the wallet is
 removed. The last wallet holds the asset when its node goes away, and ends the
 channel without it. All of it takes about ten minutes.
 
+A second check pairs a phone with such a wallet. Start another app from the same
+image, with a volume of its own and `--env CHICORY_CONTROL_LOCAL_ONLY=1`, and
+run `npm run test:regtest:asset-phone` with the same three settings. The phone
+is an iroh endpoint in the app's container, which sends what the phone's app
+sends. It is let in by its six digits, sees the wallet, switches it to the asset,
+is paid and pays in units, and switches back. The app is killed right after it
+answered to that, and makes one switch of it. The phone then pays in bitcoin, and
+is refused while the money is taken out and once it is off the list. The code and
+the requests of the released app are held against the same wallet, which refuses
+both, and against the bitcoin wallet beside it, which takes them. This takes about
+two minutes.
+
 `REGTEST_FORCE_MS` is how long the node has to stand in the way before the page
 offers to end the channel alone. The manager reads it for wallets on regtest
 only.

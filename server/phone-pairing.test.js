@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { PhonePairing } = require('./phone-pairing');
-const { PhoneTransport, ALPN, frame, REQUEST_LIMIT } = require('./phone-transport');
+const { PhoneTransport, ALPN, frame, packetError, REQUEST_LIMIT } = require('./phone-transport');
 const { scopedFetch, createControllerWalletClient } = require('./controller-wallet');
 
 const dev = '12'.repeat(32);
@@ -23,7 +23,8 @@ function setup(t, createClient = () => ({ snapshot: () => ({}), send: () => ({})
     revoke: async () => {},
   };
   const build = () => {
-    const pair = new PhonePairing({ manager: { registry: new Map([[record.id, record]]) },
+    const registry = Object.assign(new Map([[record.id, record]]), { asset: () => undefined });
+    const pair = new PhonePairing({ manager: { registry },
       file: path.join(root, 'pairing.json'), now: () => now, createClient });
     pair.delivery = delivery;
     return pair;
@@ -169,4 +170,9 @@ test('changing approval after a dispatched send preserves an uncertain outcome',
   await pair.revoke(scope.walletId, dev);
   complete();
   await assert.rejects(pending, { code: 'RESULT_UNCERTAIN' });
+});
+test('an error on the wire is its code and its sentence, and nothing else', () => {
+  const error = Object.assign(new Error('Busy.', { cause: new Error('/data') }), { public: true, code: 'SWITCH_BUSY', retryAt: 1000000060000,
+    status: 409, needs: { side: 'wallet', sats: 5 }, details: { path: '/data' }, refused: true });
+  assert.deepEqual(packetError(error), { code: 'SWITCH_BUSY', message: 'Busy.' });
 });

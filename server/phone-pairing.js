@@ -2,6 +2,7 @@
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const { ACTIONS: ASSET_ACTIONS } = require('./asset-phone');
 const { atomicSave } = require('./browser-wallet');
 
 const INVITE_MS = 5 * 60_000;
@@ -15,6 +16,13 @@ const ACTIONS = new Map([
 ]);
 function fail(code, message, status = 400) {
   throw Object.assign(new Error(message), { code, status, public: true });
+}
+/** What a pairing holds for: the wallet's node, or what the record of an asset wallet says of the files it was made with. A copy of the whole folder says the same. */
+const identity = rec => rec.assets ? rec.files : rec.nodeId;
+/** The arguments of an action of today's wallets. */
+function fits(action, args, [least, most]) {
+  return args.length >= least && args.length <= most
+    && args.every(a => action === 'importReceiveRequest' ? typeof a === 'string' : a && typeof a === 'object' && !Array.isArray(a));
 }
 function unpaired() { fail('DEVICE_NOT_PAIRED', 'This phone is not paired with this wallet.', 403); }
 function valid(scope) {
@@ -54,14 +62,17 @@ class PhonePairing {
     if (!this.data().key) this.save({ ...this.data(), key: crypto.randomBytes(32).toString('hex') });
     return Buffer.from(this.data().key, 'hex');
   }
+  find(walletId) {
+    return this.manager.registry.get(walletId) ?? this.manager.registry.asset(walletId);
+  }
   record(walletId) {
-    const rec = typeof walletId === 'string' && WALLET.test(walletId) && this.manager.registry.get(walletId);
+    const rec = typeof walletId === 'string' && WALLET.test(walletId) && this.find(walletId);
     if (!rec || !NETWORKS.has(rec.network)) fail('WALLET_UNAVAILABLE', 'Choose an available wallet.', 404);
     return rec;
   }
   matchesWallet(entry) {
-    const record = this.manager.registry.get(entry.walletId);
-    return !!record && record.network === entry.network && !!entry.nodeId && record.nodeId === entry.nodeId;
+    const record = this.find(entry.walletId);
+    return !!record && record.network === entry.network && !!entry.nodeId && identity(record) === entry.nodeId;
   }
   grant(scope) {
     return valid(scope) && this.data().devices.find(d => same(d, scope) && this.matchesWallet(d)
@@ -75,15 +86,19 @@ class PhonePairing {
   }
   invite(walletId, address) {
     const rec = this.record(walletId);
-    if (typeof rec.nodeId !== 'string' || !rec.nodeId)
+    const nodeId = identity(rec);
+    if (typeof nodeId !== 'string' || !nodeId)
       fail('WALLET_UNAVAILABLE', 'Wait for the wallet to connect before pairing a phone.', 409);
+    if (rec.assets && rec.phrasePending)
+      fail('WALLET_UNAVAILABLE', 'Write down the recovery phrase of this wallet before you pair a phone.', 409);
     const token = crypto.randomBytes(32).toString('base64url');
     const expires = this.now() + INVITE_MS;
-    const query = new URLSearchParams({ v: '1', host: address.host, wallet: rec.id,
+    // A phone that knows no other unit than bitcoin does not read version 2.
+    const query = new URLSearchParams({ v: rec.assets ? '2' : '1', host: address.host, wallet: rec.id,
       network: rec.network, invite: token, expires: String(expires) });
     if (address.relay) query.set('relay', address.relay);
     for (const addr of address.addresses || []) query.append('addr', addr);
-    this.invites.set(walletId, { walletId, network: rec.network, nodeId: rec.nodeId, digest: hash(token), expires });
+    this.invites.set(walletId, { walletId, network: rec.network, nodeId, digest: hash(token), expires });
     return { uri: 'chicory://pair?' + query, expires };
   }
   claim(scope, request) {
@@ -138,6 +153,9 @@ class PhonePairing {
     const { walletId, network } = request || {};
     const scope = { walletId, network, deviceId };
     if (!valid(scope)) unpaired();
+    const assets = !!this.manager.registry.asset(walletId);
+    // Nor does it say in its requests that it knows units.
+    if (assets && request.units !== 1) fail('UPDATE_REQUIRED', 'Update Chicory on this phone to use this wallet.', 403);
     if (request.op === 'claim') return this.claim(scope, request);
     const grant = this.grant(scope);
     if (request.op === 'status') {
@@ -154,14 +172,12 @@ class PhonePairing {
       if (!Object.hasOwn(request, 'subscription')) fail('INVALID_SUBSCRIPTION', 'Choose a notification subscription.');
       return this.delivery.setSubscription(grant, request.subscription);
     }
-    const spec = request.op === 'wallet' && ACTIONS.get(request.action);
-    if (!spec) fail('UNSUPPORTED_ACTION', 'This action is unavailable on a paired phone.', 403);
     const { args, action } = request;
-    if (!Array.isArray(args) || args.length < spec[0] || args.length > spec[1]
-      || (action === 'importReceiveRequest' ? args.some(a => typeof a !== 'string') :
-        args.some(a => !a || typeof a !== 'object' || Array.isArray(a))))
+    const spec = request.op === 'wallet' && (assets ? ASSET_ACTIONS : ACTIONS).get(action);
+    if (!spec) fail('UNSUPPORTED_ACTION', 'This action is unavailable on a paired phone.', 403);
+    if (!Array.isArray(args) || !(assets ? args.length === spec.args.length && spec.args.every((form, i) => form(args[i])) : fits(action, args, spec)))
       fail('INVALID_PARAMS', 'Check the wallet request parameters.');
-    if (SPEND.has(action) && !grant.spend) fail('SPEND_DISABLED', 'This phone does not have spending permission.', 403);
+    if ((assets ? spec.spend : SPEND.has(action)) && !grant.spend) fail('SPEND_DISABLED', 'This phone does not have spending permission.', 403);
     if (!this.clients.has(grant.enrollmentId)) {
       const authorize = (spending = false) => {
         const current = this.grant(grant);
@@ -178,7 +194,7 @@ class PhonePairing {
     if (!this.isApproved(grant)) unpaired();
     const result = await client[action](...args);
     if (!this.isApproved(grant)) {
-      if (action === 'send' || action === 'receive' || action === 'importReceiveRequest')
+      if (['send', 'convert', 'receive', 'importReceiveRequest'].includes(action))
         fail('RESULT_UNCERTAIN', 'Phone access changed during this request. Check Activity on Umbrel before retrying.');
       unpaired();
     }

@@ -86,6 +86,21 @@ test('Web Push encrypts only the fields requested by this phone and pads detaile
     { type: 'chicory.receipt.v1' },
   ]);
   assert.equal(new Set(sizes.slice(1, -1)).size, 1);
+
+  // An amount in units is a text that the phone draws as it is.
+  hostFormat = 'btc';
+  const told = async (amountText) => {
+    assert.equal(await send(detailed, { count: 2, method: 'lightning', amountText }), 'sent');
+    assert.equal(sizes.at(-1), sizes[1], 'as long as any other');
+    const { amountText: text, ...others } = messages.at(-1).receipt;
+    assert.deepEqual(others, { count: 2, method: 'lightning' });
+    return text;
+  };
+  for (const text of ['1,234.56 TUSD', '1,234.56 Dollars of the "test"', '1,234.56 ' + 'x'.repeat(31), '1,234.56 ' + '\u{1F4B5}'.repeat(12)])
+    assert.equal(await told(text), text);
+  assert.equal(await told('1,234.56 ' + '\u{1F4B5}'.repeat(31)), undefined, 'there is no room for it');
+  assert.equal(await send(sub, { count: 1, method: 'lightning', amountText: '1,234.56 TUSD' }), 'sent');
+  assert.deepEqual(messages.at(-1), { type: 'chicory.receipt.v1' }, 'nothing of it without the details');
 });
 test('APNs signs a provider token and issues a user-visible production notification to the pinned app', async (t) => {
   const dir = directory(t);

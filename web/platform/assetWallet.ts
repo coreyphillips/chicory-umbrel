@@ -169,6 +169,11 @@ export const words = {
     confirmed: 'Sent and confirmed.',
     transaction: 'Transaction',
   },
+  phones: {
+    title: 'Phones',
+    about: 'Chicory on your phone can show this wallet. Whether it may also pay and switch, you decide when you pair it.',
+    open: 'Paired phones',
+  },
   remove: {
     title: 'Remove this wallet',
     loses:

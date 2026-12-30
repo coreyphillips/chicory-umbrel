@@ -1,3 +1,4 @@
+import { formatUnits } from '@beignet/wallet-core';
 import type { Activity, WalletSnapshot } from '@beignet/wallet-core';
 
 /** A local receipt identity for authenticated clients. Never put it in a push payload. */
@@ -9,14 +10,31 @@ function id(method: ReceiptMethod, reference?: string): ReceiptId | undefined {
   if (reference && /^[a-f\d]{64}$/i.test(reference)) return `${method}:${reference.toLowerCase()}`;
 }
 
-type SettledReceipt = { reference: ReceiptId; amountSats?: number };
+type SettledReceipt = { reference: ReceiptId; amountSats?: number; asset?: Activity['asset'] };
 
-function settled(method: ReceiptMethod, identifier: string | undefined, amountSats: number): SettledReceipt[] {
+function settled(method: ReceiptMethod, identifier: string | undefined, amountSats?: number, asset?: Activity['asset']): SettledReceipt[] {
   const reference = id(method, identifier);
-  return reference ? [{ reference, amountSats }] : [];
+  return reference ? [{ reference, amountSats, asset }] : [];
+}
+
+/** What came of one asset, on one line that a phone draws as it is. None while anything of it is not known. */
+function inUnits(parts: Activity['asset'][]): string | undefined {
+  const unit = parts[0]?.unit;
+  if (!unit || unit === 'unknown') return;
+  const name = unit.ticker ?? unit.name;
+  let total = 0n;
+  for (const part of parts) {
+    if (!part?.units || part.unit === 'unknown' || part.unit.assetId !== unit.assetId) return;
+    total += BigInt(part.units);
+  }
+  if (!name || unit.decimals === null || total >= 2n ** 64n) return;
+  const line = `${formatUnits(String(total), unit.decimals)} ${name}`.replace(/[\s\p{Cc}\p{Cf}]+/gu, ' ');
+  return line.slice(0, 40).replace(/[\ud800-\udbff]$/, '');
 }
 
 function settledReceipts(row: Activity): SettledReceipt[] {
+  // Units come over Lightning, and nobody has to say what they are worth in bitcoin.
+  if (row.asset) return row.kind === 'received' && row.status === 'completed' ? settled('lightning', row.paymentHash, undefined, row.asset) : [];
   if (row.kind !== 'received' || !Number.isSafeInteger(row.amountSats) || row.amountSats <= 0) return [];
 
   const receipt = row.receiveStatus;
@@ -80,9 +98,11 @@ export class ReceiptObserver {
       methods.add(method === 'funding' ? 'direct-funding' : method);
       total += amountSats ?? NaN;
     }
+    const amountText = inUnits([...receipts].map(({ asset }) => asset));
     return {
       count: receipts.size,
       ...(methods.size === 1 && { method: [...methods][0] }),
+      ...(amountText && { amountText }),
       ...(Number.isSafeInteger(total) && total > 0 && { amountSats: total }),
     };
   }

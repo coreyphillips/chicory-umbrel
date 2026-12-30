@@ -5,6 +5,7 @@ import { problemText, words } from './assetWallet';
 import type { ActName, Value, WalletFace } from './assetWallet';
 import { focusBrowserNode } from './browserFocus';
 import { copyText } from './clipboard';
+import { PairedPhones } from './PairedPhones';
 import { useAssetWallet } from './useAssetWallet';
 import { RecoveryPhraseBody } from '../chicory/src/components/RecoveryPhrase';
 import type { PhraseLanding } from '../chicory/src/components/RecoveryPhrase';
@@ -353,7 +354,9 @@ function AssetWalletPage({ id, network, onClose }: { id: string; network: string
   }
   // Drawn anew once the list can be read again, so that an old answer is gone.
   const phrase = face.kind === 'wallet' && <Phrase key={`${face.phrase} ${page.unreadable}`} page={page} face={face} />;
-  return <dialog className="host-wallet-dialog asset-wallet" ref={dialog} aria-labelledby="asset-wallet-title" onCancel={onCancel}
+  const { id: walletId, name } = face.kind === 'wallet' ? face.wallet : { id: '', name: '' };
+  return <PairedPhones asset walletId={walletId} name={name} network={network}>{openPhones => <dialog
+    className="host-wallet-dialog asset-wallet" ref={dialog} aria-labelledby="asset-wallet-title" onCancel={onCancel}
     onFocus={({ target }) => { focused.current = { node: target, part: target.closest('section, .asset-wallet-removal') }; }}>
     <header><h2 id="asset-wallet-title" ref={title} tabIndex={-1}>{words.title}</h2>
       <button type="button" className="host-dialog-close" aria-label={words.close} onClick={close}><Glyph name="close" size={20} /></button>
@@ -378,10 +381,14 @@ function AssetWalletPage({ id, network, onClose }: { id: string; network: string
       {face.deposit && <Deposit deposit={face.deposit} />}
       {(face.leaving || stays(LEAVES)) && <TakeOut page={page} network={network} leaving={face.leaving} />}
       {(face.sending || stays(SENDS)) && <SendBack page={page} network={network} sending={face.sending} />}
+      {face.phrase === 'again' && <Part title={words.phones.title}>
+        <p>{words.phones.about}</p>
+        <button type="button" className="host-dialog-link" onClick={openPhones}>{words.phones.open}</button>
+      </Part>}
       {face.phrase === 'again' && phrase}
       <Removal page={page} face={face} open={form === 'removal'} onOpen={open => openForm(open ? 'removal' : null)} />
     </React.Fragment>}
-  </dialog>;
+  </dialog>}</PairedPhones>;
 }
 
 /** Settings > Asset wallet: a wallet of its own beside the one that is open, made and kept by this Umbrel. */

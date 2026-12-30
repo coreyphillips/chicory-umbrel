@@ -136,4 +136,4 @@ class PhoneTransport {
     if (this.opening) await this.opening.then(e => e.close()).catch(() => {});
   }
 }
-module.exports = { PhoneTransport, ALPN, frame, REQUEST_LIMIT, RESPONSE_LIMIT };
+module.exports = { PhoneTransport, ALPN, frame, packetError, REQUEST_LIMIT, RESPONSE_LIMIT };
