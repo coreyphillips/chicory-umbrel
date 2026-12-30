@@ -201,4 +201,4 @@ class AssetSwitch {
 	}
 }
 
-module.exports = { AssetSwitch, BITCOIN, brings, goesOn, holds, unitOf };
+module.exports = { AssetSwitch, BITCOIN, LAST_MS, brings, goesOn, holds, unitOf };

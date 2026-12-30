@@ -9,7 +9,7 @@
  */
 const path = require('node:path');
 const { assetMessage } = require('@beignet/wallet-core');
-const { BITCOIN, goesOn } = require('./asset-switch');
+const { BITCOIN, LAST_MS, goesOn } = require('./asset-switch');
 const { REASONS } = require('./asset-wallets');
 const { BrowserWallet, nameDebits } = require('./browser-wallet');
 const { parseNodeUri } = require('./lfbw');
@@ -17,6 +17,9 @@ const { parseNodeUri } = require('./lfbw');
 // The primary has a part in these answers, and a payment takes as long as its way.
 const PRICED_MS = 25000;
 const PAID_MS = 120000;
+// A price that is over so soon is not given any more. The next one is waited for, and a second longer, for the primary's clock.
+const SOON_OVER_MS = 15000;
+const CLOCKS_MS = 1000;
 const LONGEST = 12000;
 
 const like = (form) => (value) => typeof value === 'string' && form.test(value);
@@ -113,6 +116,7 @@ const WORDS = new Map(Object.entries({
 	ALREADY_LEAVING: 'The money of this wallet is being taken out on Umbrel. Until that ends, it cannot pay, be paid or switch from here.',
 	NOT_READY: 'This wallet did not start. Open it in Chicory on Umbrel to see why.',
 	NOT_IN_BITCOIN: 'This wallet cannot pay in bitcoin now. Nothing was sent.',
+	OFFER_RUNS: 'Your primary node gives one price at a time, and the last one has not run out yet. Ask again in two minutes.',
 	NO_ANSWER: 'This wallet did not answer. Try again in a minute.',
 	SERVER_AWAY: 'The Bitcoin server of this wallet does not answer now. Try again in a minute.',
 	UNSUPPORTED_ACTION: 'This action is unavailable on a paired phone.',
@@ -126,7 +130,6 @@ const WORDS = new Map(Object.entries({
 const STEPS = new Map(Object.entries({
 	SWITCHING: 'SWITCH_IN_PROGRESS',
 	PAYMENT_FIRST: 'SWITCH_BUSY',
-	OFFER_RUNS: 'SWITCH_BUSY',
 	RESERVE_FIRST: 'CHANNEL_SETTLING',
 	NOT_OPEN: 'CHANNEL_SETTLING',
 	NOT_SYNCED: 'CHANNEL_SETTLING',
@@ -237,13 +240,19 @@ function createAssetPhones(assets) {
 			}
 		}
 
-		async function quote(to) {
+		/** The phone ends a price some seconds before the primary does, and then asks for the next one at once. */
+		async function quote(to, last = false) {
 			const { switching } = await switches.review(walletId, to, mayPay).catch(async (err) => {
 				if (err.public) throw err;
 				// Whether there is no channel, no primary, or nothing to switch, the module knows.
 				const { can, reason, ...details } = (['NOT_OPEN', 'NOT_OFFERED'].includes(err.code) && (await asked('GET', '/x/assets/switch?to=' + to).catch(() => null))) || {};
 				throw can === false && reason !== 'INVALID_PARAMS' ? refusal(reason, { details }) : refusedStep(err);
 			});
+			const overMs = switching?.status === 'offer' ? switching.leftMs + LAST_MS : switching?.code === 'OFFER_RUNS' ? switching.retryMs : Infinity;
+			if (!last && overMs <= SOON_OVER_MS) {
+				await new Promise((go) => setTimeout(go, overMs + CLOCKS_MS));
+				return quote(to, true);
+			}
 			if (switching?.status === 'refused') {
 				const { code, shortSats, retryMs } = switching;
 				const now = Date.now();

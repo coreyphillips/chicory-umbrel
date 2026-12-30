@@ -92,8 +92,8 @@ const EVERY = [...new Set([...engineRoutes['let through'], ...engineRoutes.refus
 	.flatMap((route) => ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((method) => method + ' ' + route.split(' ')[1])))];
 
 /** The time that the tests move, for wallet-core's steady clock too. */
-const clock = (t) => {
-	mock.timers.enable({ apis: ['Date'], now: 1e12 });
+const clock = (t, ...more) => {
+	mock.timers.enable({ apis: ['Date', ...more], now: 1e12 });
 	t.after(() => mock.timers.reset());
 	t.mock.method(performance, 'now', () => Date.now());
 };
@@ -695,7 +695,7 @@ test('a switch from the phone', async (t) => {
 		assert.equal(await asks('b6'.repeat(32)), 'SWITCH_NOT_OFFERED');
 		await phone.ask('quoteConversion', { to: ASSET });
 		await phone.ask('send', await phone.ask('prepareSend', { request: invoiceOf({ sats: 1000 }) }));
-		assert.equal(await asks(ASSET), 'SWITCH_BUSY', 'as long as there is an offer for other amounts');
+		assert.equal(await asks(ASSET, /one price at a time/), 'OFFER_RUNS', 'as long as there is an offer for other amounts');
 		own.says.quotes = 'PRIMARY_DAILY_LIMIT';
 		mock.timers.tick(3 * MINUTE);
 		const hours = Math.ceil(24 - (Date.now() / 3600000) % 24);
@@ -754,6 +754,68 @@ test('a switch from the phone', async (t) => {
 		await own.until(({ channel }) => channel.asset && channel.step === 'open');
 		assert.equal((await phone.ask('convert', review)).phase, 'done');
 		assert.equal(own.disk().turns.length, 1);
+	});
+});
+
+test('around the end of a price the phone gets the next one, and waits for it once', async (t) => {
+	clock(t, 'setTimeout');
+	const idle = async () => { for (let i = 0; i < 50; i++) await new Promise(setImmediate); };
+	/** Asks, and moves the time only while the server lets it wait. `meanwhile` happens in the first second of that. */
+	const asks = async (own, phone, meanwhile) => {
+		const [since, asked] = [Date.now(), own.calls(QUOTE).length];
+		let said;
+		phone.ask('quoteConversion', { to: ASSET }).then((answer) => { said = answer; });
+		for (await idle(); !said; await idle()) {
+			assert.ok(Date.now() - since < 20000, 'waited twice');
+			await meanwhile?.();
+			meanwhile = undefined;
+			mock.timers.tick(1000);
+		}
+		return { ...said, waited: (Date.now() - since) / 1000, asks: own.calls(QUOTE).length - asked };
+	};
+	const last = async (seconds) => {
+		const { own, phone } = await paired(t);
+		const { id, expiresAt } = await phone.ask('quoteConversion', { to: ASSET });
+		// What it tells the phone is five seconds less.
+		mock.timers.tick(expiresAt + 5000 - Date.now() - seconds * 1000);
+		return { own, phone, id };
+	};
+
+	for (const [seconds, waited] of [[16, null], [15, 16], [5, 6], [1, 2], [0, 0], [-1, 0]]) {
+		const { own, phone, id } = await last(seconds);
+		const next = await asks(own, phone);
+		assert.deepEqual([next.error, next.id === id, next.waited, next.asks], [undefined, waited === null, waited ?? 0, waited ? 2 : 1], `${seconds} seconds before the end`);
+		// The client takes off what an answer took, and the wait is a part of that.
+		if (waited !== null) assert.equal(next.expiresAt - Date.now(), 115000 - waited * 1000);
+	}
+
+	await t.test('also where that one was for something else, and hears why when there is still none', async () => {
+		const { own, phone } = await last(10);
+		own.pays(own.disk().openings[0].id, 5000);
+		const next = await asks(own, phone);
+		assert.deepEqual([next.error, next.waited, next.asks], [undefined, 11, 2]);
+		mock.timers.tick(3 * MINUTE);
+		Object.assign(own.says, { quotes: 'SWITCH_BUSY', againMs: 3000 });
+		const { error, message, ...none } = await asks(own, phone);
+		assert.deepEqual([error, none.waited, none.asks], ['OFFER_RUNS', 4, 2]);
+		assert.match(message, /one price at a time/);
+	});
+	await t.test('and holds nobody else up: what is agreed to on the page meanwhile counts', async () => {
+		const { own, phone } = await last(5);
+		const { error, asks: asked } = await asks(own, phone, async () => {
+			const left = await Promise.race([own.leave(), idle()]);
+			assert.equal(left?.leaving.status, 'agreed', 'the page waited for the phone');
+		});
+		assert.deepEqual([error, asked], ['ALREADY_LEAVING', 1]);
+	});
+	await t.test('and asks for nothing once the phone is gone', async () => {
+		const { own, phone } = await last(5);
+		let from;
+		const { error, asks: asked } = await asks(own, phone, async () => {
+			await phone.remove();
+			from = own.events.length;
+		});
+		assert.deepEqual([error, asked, own.events.length], ['DEVICE_NOT_PAIRED', 1, from]);
 	});
 });
 
