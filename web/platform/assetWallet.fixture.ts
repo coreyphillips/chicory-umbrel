@@ -18,6 +18,7 @@ export const offer = { assetId: 'a5'.repeat(32), shortId: 'a5a5a5\u{2026}a5a5a5'
 
 /** What a switch of 264,053 sats brings into the channel. */
 export const dollars = { ...offer, units: '25695', receivableUnits: '12847' };
+export const noDollars = { ...dollars, units: '0' };
 
 export const wallet = (over: Partial<AssetWalletState> = {}): AssetWalletState => ({
   id: 'w1', name: 'Asset wallet', network: 'regtest', electrum, primary: PRIMARY, phrasePending: false,
@@ -44,9 +45,9 @@ export const leaving = { requestId: 'l1', address: TO, leastSats: 295373 };
 /** What the primary node offers for that channel. */
 export const offered = (over = {}): Switching =>
   ({ status: 'offer', id: 'q1', to: offer.assetId, unit: offer, gives: { sats: 264053 }, gets: { assetId: offer.assetId, units: '25695' },
-    feeSats: 4500, keepsSats: 7800, receiveUnits: '12847', unpaid: 0, leftMs: 115000, ...over } as Switching);
+    feeSats: 4500, ownFeeSats: 0, keepsSats: 7800, receiveUnits: '12847', unpaid: 0, leftMs: 115000, ...over } as Switching);
 export const turning = (over = {}): Switching =>
-  ({ status: 'agreed', phase: 'confirming', confirmations: 1, needed: 3, to: offer.assetId, unit: offer, feeSats: 4500,
+  ({ status: 'agreed', phase: 'confirming', confirmations: 1, needed: 3, to: offer.assetId, unit: offer, feeSats: 4500, ownFeeSats: 0,
     gives: { sats: 264053 }, gets: { assetId: offer.assetId, units: '25695' }, ...over });
 export const review = (over = {}): Leaving =>
   ({ ...leaving, status: 'review', heldSats: 296853, openSats: 0, closeSats: 360, sendSats: 380, aboutSats: 296113, ...over });

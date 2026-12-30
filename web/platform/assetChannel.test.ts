@@ -5,7 +5,7 @@ import { channelFace, leavingFace } from './assetChannel.ts';
 import type { Channel, ChannelFace, Leaving, Opening } from './assetChannel.ts';
 import { words } from './assetWallet.ts';
 import { unitsText } from './assetAmounts.ts';
-import { agreed, beside, channel, coins, dollars, opening, plan, review, sending, TO } from './assetWallet.fixture.ts';
+import { agreed, beside, channel, coins, dollars, noDollars, opening, plan, review, sending, TO } from './assetWallet.fixture.ts';
 
 const { channel: text, leaving: out } = words;
 const BLOCK = 'A block comes about every ten minutes.';
@@ -102,7 +102,7 @@ test('the money can be taken out of every channel that can be closed', () => {
   for (const units of [true, null]) assert.equal(says('forced', { units, oursSats: null, owedSats: null }), out.how.units, String(units));
   assert.equal(says('forced', { units: false }), out.how.rest);
   const { asset, ...others } = out.how;
-  assert.match(asset, /switches the asset back.*sends everything/);
+  assert.match(asset, /switches the channel back to bitcoin.*sends everything/);
   for (const [name, text] of Object.entries(others)) assert.equal(/everything/.test(text), name !== 'held' && name !== 'units', name);
 });
 
@@ -144,12 +144,19 @@ test('the review names each step with its fee, and its sum holds', () => {
   assert.deepEqual(turned.steps, ['The wallet switches the asset back to bitcoin. That gives 249,880 sats now, after a fee of 4,500 sats. ' +
     'The primary node sets the price, which can change until then.', close, send]);
   assert.deepEqual(turned.notes, ['2 requests of this wallet are not paid yet. Nobody can pay them after the switch.', out.longer]);
+  // One that is worth less than the fee brings nothing.
+  for (const [assetSats, pays] of [[-4500, 'pays it.'], [-2520, 'pays 2,520 sats of it.']] as const) {
+    const short = leavingFace(beside({ channel: channel('open', { oursSats: 7800, asset: noDollars }),
+      leaving: review({ heldSats: 32800 + assetSats, assetSats, switchSats: 4500, unpaid: 0 }) }))!;
+    assert.deepEqual([short.steps, short.notes],
+      [['The wallet switches the channel back to bitcoin, for a fee of 4,500 sats. The bitcoin in the channel ' + pays, close, send], [out.longer]]);
+  }
 });
 
 test('without an offer nobody can say what arrives, and somebody can begin all the same', () => {
   for (const [step, code, says] of [
-    ['open', 'PRIMARY_SHORT', 'What arrives is not known now, because there is no offer for the asset. The primary node has too little for this switch.'],
-    ['waiting', null, 'What arrives is not known now, because there is no offer for the asset. The primary node has to make one.'],
+    ['open', 'PRIMARY_SHORT', 'What arrives is not known now, because there is no offer for the switch back to bitcoin. The primary node has too little for this switch.'],
+    ['waiting', null, 'What arrives is not known now, because there is no offer for the switch back to bitcoin. The primary node has to make one.'],
     ['switching', null, out.unsaid.switching], ['held', null, out.unsaid.held],
   ] as [Channel['step'], string | null, string][]) {
     const face = leavingFace(beside({ channel: channel(step, { asset: dollars }),
@@ -203,8 +210,8 @@ test('once it is agreed to, the page says what the wallet waits for and what sta
 
 test('while there is no offer for the asset the page says why, and when the wallet asks again', () => {
   const says = (over = {}) => leavingFace(beside({ channel: channel('open', { asset: dollars }), leaving: agreed('OFFER', over) }))!.says;
-  const none = 'The wallet has no offer yet to switch the asset back to bitcoin. ';
-  assert.equal(says({ code: null, nextMs: 0 }), 'The wallet asks its primary node for an offer, to switch the asset back to bitcoin.');
+  const none = 'The wallet has no offer yet to switch the channel back to bitcoin. ';
+  assert.equal(says({ code: null, nextMs: 0 }), 'The wallet asks its primary node for an offer, to switch the channel back to bitcoin.');
   assert.equal(says({ code: 'PRIMARY_SHORT', nextMs: 230000 }), none + 'The primary node has too little for this switch. It asks again by itself in 4 minutes.');
   assert.equal(says({ code: 'SWITCH_FEE_SHORT', shortSats: 700, nextMs: 0 }),
     none + 'What is in the channel does not pay the fee of a switch. It lacks at least 700 sats. It asks again now.');
@@ -251,9 +258,9 @@ test('to end the channel alone is offered only when the server offers it, with w
     'Sending the asset later will need some bitcoin for the fee.';
   for (const [why, units, notes] of [
     ['OFFERS', true, [out.alone.why.OFFERS, out.alone.asset, rest]], ['HOLDS', null, [out.alone.why.HOLDS, out.alone.either, rest]],
-    ['NOTHING', false, ['All of the asset is spent, and what is left in the channel does not pay for a switch back to bitcoin. You can end the channel ' +
+    ['SHORT', false, ['For two days in all the channel could not be switched back to bitcoin, and now what is in it does not pay the fee of that. You can end the channel ' +
       'without the primary node.', 'That costs more and cannot be undone. About 294,029 sats would arrive, and at least 292,349 sats.']],
-  ] as ['HOLDS' | 'OFFERS' | 'NOTHING', boolean | null, string[]][])
+  ] as ['HOLDS' | 'OFFERS' | 'SHORT', boolean | null, string[]][])
     assert.deepEqual(at({ force: { ...arrives, why, units } }).force!.notes, [...notes, out.alone.late, text.slow]);
   assert.match(at({ force: { aboutSats: 0, leastSats: 0, why: 'OFFERS', units: true } }).force!.notes[2], /not worth the fee/);
 });

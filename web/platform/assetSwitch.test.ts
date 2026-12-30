@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chainFace, refusalText, switchFace, switchWords as text } from './assetSwitch.ts';
-import { agreed, beside, channel, coins, dollars, offer, offered, review, turning } from './assetWallet.fixture.ts';
+import { agreed, beside, channel, coins, dollars, noDollars, offer, offered, review, turning } from './assetWallet.fixture.ts';
 import type { Coins } from './assetWallet.ts';
 
 const NAME = '\u{2068}Regtest dollars\u{2069}';
@@ -37,7 +37,7 @@ test('an offer says what is given, what comes, and whose ID has to be compared, 
     ['Bitcoin that stays in the channel', '7,800 sats'], ['You can be paid after it, about', '128.47 \u{2068}TUSD\u{2069}']]);
   assert.equal(to.asset?.assetId, offer.assetId, 'all of it');
   assert.deepEqual([to.says, to.wrong, to.agree, to.forget, to.choices], [text.offer, false, 'q1', { id: 'q1', label: 'Not now' }, []]);
-  assert.deepEqual(to.notes, [text.price, '2 requests of this wallet are not paid yet. Nobody can pay them after the switch.', text.time,
+  assert.deepEqual(to.notes, [text.price, text.stays, '2 requests of this wallet are not paid yet. Nobody can pay them after the switch.', text.time,
     'This offer lasts 115 seconds more.']);
   assert.match(text.time, /three blocks.*carries no payment/);
 
@@ -47,6 +47,17 @@ test('an offer says what is given, what comes, and whose ID has to be compared, 
   assert.equal(back.asset, null, 'nobody has to know bitcoin by its ID');
   assert.deepEqual(back.notes, [text.price, 'One request of this wallet is not paid yet. Nobody can pay it after the switch.', text.time,
     'This offer lasts one second more.']);
+});
+
+test('where the asset does not pay the fee of the switch back, the page says what the bitcoin beside it pays', () => {
+  const spent = channel('open', { oursSats: 7100, asset: noDollars });
+  const asks = face({ channel: spent })!;
+  assert.deepEqual([asks.says, asks.choices], [text.spent, [{ to: 'bitcoin', label: 'See what it costs', unit: null }]]);
+  const all = { to: 'bitcoin', gives: { assetId: offer.assetId, units: '0' }, gets: { sats: 0 }, ownFeeSats: 4500, receiveUnits: null };
+  assert.deepEqual(face({ channel: spent, switching: offered({ ...all, keepsSats: 2600 }) })!.figures, [['You give', '0.00 \u{2068}TUSD\u{2069}'], ['You get about', '0 sats'],
+    ['Fee', '4,500 sats'], ['Paid from the bitcoin in the channel', '4,500 sats'], ['Bitcoin that stays in the channel', '2,600 sats']]);
+  assert.deepEqual(face({ channel: channel('switching'), switching: turning({ ...all, ownFeeSats: 2520 }) })!.figures.slice(2),
+    [['Fee', '4,500 sats'], ['Paid from the bitcoin in the channel', '2,520 sats']]);
 });
 
 test('an offer that has run out can be agreed to no more', () => {

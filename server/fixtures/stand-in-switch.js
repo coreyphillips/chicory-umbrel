@@ -42,10 +42,11 @@ function switches({ now, chain, says, node: { live, here, inFlight, save, transa
 	const open = () => now.turns.find(goesOn);
 	/** Also when all of it is spent. */
 	const isAsset = ({ units, spent }) => !!(units || spent);
+	const holdsOf = (opening) => (isAsset(opening) ? opening.units : here(opening));
 
 	/** What the wallet has in the channel once this switch is in a block. */
-	const after = (opening, { to, gives, gets }) => (to === BITCOIN
-		? { sats: here(opening) + gets.sats, units: 0 }
+	const after = (opening, { to, gives, gets, feeFromBalanceSats }) => (to === BITCOIN
+		? { sats: here(opening) + gets.sats - feeFromBalanceSats, units: 0 }
 		: { sats: here(opening) - gives.sats, units: Number(gets.units) });
 
 	/** What goes on by itself. */
@@ -65,7 +66,7 @@ function switches({ now, chain, says, node: { live, here, inFlight, save, transa
 		} else if (turn.phase === 'confirming' && turns === 'stuck') Object.assign(turn, { phase: 'stuck', held: true });
 		else if (turn.phase === 'confirming' && primary && chain.depth(turn.txid) >= NEEDED) {
 			const { sats, units } = after(opening, turn);
-			Object.assign(opening, { txid: turn.txid, traded: (opening.traded ?? 0) + here(opening) - sats, units });
+			Object.assign(opening, { txid: turn.txid, traded: (opening.traded ?? 0) + here(opening) - sats, units, spent: false });
 			turn.phase = 'done';
 		}
 	}
@@ -85,10 +86,11 @@ function switches({ now, chain, says, node: { live, here, inFlight, save, transa
 		now.onChain += opening.back?.units ?? 0;
 	}
 
-	const shown = ({ quoteId, gives, gets, feeSats, keepsSats, receiveUnits, expiresAt }) => ({ quoteId, gives, getsAbout: gets, feeSats, keepsSats, receiveUnits, expiresAt,
+	const shown = ({ quoteId, gives, gets, feeSats, feeFromBalanceSats, keepsSats, receiveUnits, expiresAt }) => ({
+		quoteId, gives, getsAbout: gets, feeSats, feeFromBalanceSats, keepsSats, receiveUnits, expiresAt,
 		now: Date.now(), warnings: says.unpaid ? [{ code: 'UNPAID_INVOICES', count: says.unpaid }] : [] });
-	const answer = ({ id, phase, to, gives, gets, feeSats, receiveUnits, txid = null, held = false, reason = null, at }) => ({
-		id, phase, to, gives, gets, receiveUnits, feeSats, txid,
+	const answer = ({ id, phase, to, gives, gets, feeSats, feeFromBalanceSats, receiveUnits, txid = null, held = false, reason = null, at }) => ({
+		id, phase, to, gives, gets, receiveUnits, feeSats, feeFromBalanceSats, txid,
 		confirmations: phase === 'confirming' ? Math.min(NEEDED, chain.depth(txid)) : phase === 'done' ? NEEDED : null, needed: NEEDED,
 		held, reason, at, now: Date.now()
 	});
@@ -101,9 +103,8 @@ function switches({ now, chain, says, node: { live, here, inFlight, save, transa
 		if (open()) return refuse(open().held ? 'CHANNEL_HELD' : 'SWITCH_IN_PROGRESS');
 		if (!primary) return refuse('PEER_UNREACHABLE', undefined, 503);
 		if (inFlight(opening)) return refuse('SWITCH_BUSY');
-		const none = quotes === 'SWITCH_FEE_SHORT' ? quotes : 'SWITCH_NOTHING';
-		if ((to === BITCOIN) !== isAsset(opening) || opening.spent) return refuse(none, lacks && { needs: lacks });
-		const holds = opening.units || here(opening);
+		if ((to === BITCOIN) !== isAsset(opening)) return refuse('SWITCH_NOTHING');
+		const holds = holdsOf(opening);
 		const last = now.quote?.expiresAt > at && !now.turns.some(({ id }) => id === now.quote.quoteId) ? now.quote : null;
 		if (last) return last.to === to && last.holds === holds ? shown(last) : refuse('SWITCH_BUSY', { retryAt: last.expiresAt });
 		if (estimated > 1800000) return refuse('SWITCH_FEERATE');
@@ -115,8 +116,10 @@ function switches({ now, chain, says, node: { live, here, inFlight, save, transa
 		const sats = here(opening) - KEPT_SATS;
 		const units = Math.floor(((sats - FEE_SATS) / SATS_FOR_A_UNIT) * 0.99 * price);
 		const worth = Math.floor(holds * SATS_FOR_A_UNIT * 0.99 * price) - FEE_SATS;
-		now.quote = { quoteId: crypto.randomBytes(32).toString('hex'), to, holds, feeSats: FEE_SATS, expiresAt: at + QUOTE_MS, ...(to === BITCOIN
-			? { gives: { assetId: ASSET, units: String(holds) }, gets: { sats: worth }, keepsSats: here(opening), receiveUnits: null }
+		// What the units do not pay of the fee comes out of the bitcoin beside them.
+		const short = to === BITCOIN ? Math.max(0, -worth) : 0;
+		now.quote = { quoteId: crypto.randomBytes(32).toString('hex'), to, holds, feeSats: FEE_SATS, feeFromBalanceSats: short, expiresAt: at + QUOTE_MS, ...(to === BITCOIN
+			? { gives: { assetId: ASSET, units: String(holds) }, gets: { sats: worth + short }, keepsSats: here(opening) - short, receiveUnits: null }
 			: { gives: { sats }, gets: { assetId: ASSET, units: String(units) }, keepsSats: KEPT_SATS, receiveUnits: String(Math.floor(units / 2)) }) };
 		return shown(now.quote);
 	}
@@ -129,10 +132,10 @@ function switches({ now, chain, says, node: { live, here, inFlight, save, transa
 		if (quote?.quoteId !== quoteId || quote.expiresAt <= Date.now()) return nothing('QUOTE_EXPIRED');
 		const opening = live();
 		if (!primary || !opening) return nothing('PEER_UNREACHABLE');
-		if ((opening.units || here(opening)) !== quote.holds) return nothing('SWITCH_CHANGED', { retryAt: quote.expiresAt });
+		if (holdsOf(opening) !== quote.holds) return nothing('SWITCH_CHANGED', { retryAt: quote.expiresAt });
 		if (starts === 'refused') return nothing('PRIMARY_DECLINED', { retryAt: quote.expiresAt });
-		const { to, gives, gets, feeSats, receiveUnits } = quote;
-		const turn = { id: quoteId, channel: opening.id, phase: 'agreeing', to, gives, gets, feeSats, receiveUnits, at: Date.now() };
+		const { to, gives, gets, feeSats, feeFromBalanceSats, receiveUnits } = quote;
+		const turn = { id: quoteId, channel: opening.id, phase: 'agreeing', to, gives, gets, feeSats, feeFromBalanceSats, receiveUnits, at: Date.now() };
 		now.turns.push(turn);
 		return starts === 'unsaid' ? refuse('SWITCH_FAILED', undefined, 502) : answer(turn);
 	}

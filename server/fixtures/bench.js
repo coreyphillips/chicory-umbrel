@@ -206,10 +206,10 @@ function bench(says = {}) {
 		const now = own.disk();
 		disk.write('node', { ...now, payments: [...now.payments, { channel, sats, metadata: {}, status, createdAt: Date.now() }] });
 	};
-	/** The wallet has spent all its units. */
-	own.spends = () => {
+	/** The wallet has spent its units down to these. */
+	own.spends = (units = 0) => {
 		const { openings, ...now } = own.disk();
-		disk.write('node', { ...now, openings: openings.map((opening) => (opening.state ? opening : { ...opening, units: 0, spent: true })) });
+		disk.write('node', { ...now, openings: openings.map((opening) => (opening.state ? opening : { ...opening, units, spent: !units })) });
 	};
 	/** What the app says to a removal. Its processes and its folder are not of this bench. */
 	own.remove = (consent) => own.ask(async (assets) => {

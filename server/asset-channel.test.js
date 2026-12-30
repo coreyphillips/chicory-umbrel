@@ -1075,7 +1075,7 @@ test('what the chain says of an end', async (t) => {
 		};
 		const row = { state, fundingTxid: funding.getId(), fundingOutputIndex: 1, localBalanceSats };
 		const ask = async (questions) => questions.map(([method, ...params]) => chain.answer(method, params));
-		return { chain, funding, spend, row, end: (...own) => endOf(ask, row, new Set(own.map((tx) => tx.getId())), row.settled) };
+		return { chain, funding, spend, row, end: (...own) => endOf(ask, row, new Set(own.map((tx) => tx.getId())), row.module) };
 	};
 	const plain = { units: false, turned: false, unsure: false };
 	const none = { ...plain, depth: 0, owedSats: 50000, txids: [], alone: null };
@@ -1146,25 +1146,43 @@ test('what the chain says of an end', async (t) => {
 
 	await t.test('units are home when the asset module waits for nothing more, or after a week without its word', async () => {
 		const { chain, funding, row, end } = channel(7800, 'FORCE_CLOSED');
-		Object.assign(row, { auxiliary: true, settled: false });
+		Object.assign(row, { auxiliary: true, module: { settled: false } });
 		const units = (depth, more) => ({ units: true, turned: false, unsure: false, alone: true, depth, owedSats: null, ...more });
 		assert.deepEqual(await end(), { ...units(0), alone: null, txids: [] });
 		const over = ending(funding, 1);
 		chain.send(over);
 		chain.mine(1007);
 		assert.deepEqual(await end(), units(0, { txids: [over.getId()] }));
-		row.settled = true;
+		row.module = { settled: true, lies: true };
 		assert.deepEqual(await end(), units(1007, { txids: [over.getId()], owedSats: 0 }));
-		row.settled = false;
+		row.module = { settled: false };
 		chain.mine();
 		assert.deepEqual(await end(), units(1008, { txids: [over.getId()], owedSats: 0, unsure: true }));
+	});
+
+	await t.test('of a channel whose units are spent the bitcoin still has to come, whatever the asset module says', async () => {
+		const { chain, funding, row, end } = channel(7106, 'FORCE_CLOSED');
+		Object.assign(row, { auxiliary: true, module: { settled: true, lies: false } });
+		const over = numbered(transaction([{ txid: funding.getId(), vout: 1 }], [[locked('a'), 330], [locked('b'), 330], [locked('ours'), 5720], [locked('primary'), 92893]]));
+		const bitcoin = (depth, owedSats, ...txs) => ({ ...plain, alone: true, depth, owedSats, txids: txs.map((tx) => tx.getId()) });
+		chain.send(over);
+		chain.mine(140);
+		assert.deepEqual(await end(), bitcoin(0, 5719, over));
+		const claim = transaction([{ txid: over.getId(), vout: 2 }], [[ours('claim'), 4250]]);
+		chain.send(claim);
+		chain.mine(2);
+		assert.deepEqual(await end(claim), bitcoin(2, 0, over, claim));
+		row.localBalanceSats = 1500;
+		assert.deepEqual(await end(), bitcoin(142, 0, over), 'what is worth nothing is not waited for');
+		Object.assign(row, { localBalanceSats: 7106, module: { settled: true, lies: true } });
+		assert.deepEqual(await end(), { ...bitcoin(142, 0, over), units: true }, 'the wallet does not list what brings units home');
 	});
 
 	for (const [direction, turned, units] of [['to-asset', true, true], ['to-asset', false, false], ['to-plain', true, false], ['to-plain', false, true]]) {
 		await t.test(`in the middle of a switch ${direction} the chain decides what comes back: ${turned ? 'what it brought' : 'what was there'}`, async () => {
 			const { chain, funding, row, end } = channel(42000, 'FORCE_CLOSED');
 			const turn = transaction([{ txid: funding.getId(), vout: 1 }], [[locked('turned'), 100000], [locked('change'), 5000]]);
-			Object.assign(row, { auxiliary: direction === 'to-plain', settled: false, conversion: { state: 'funded', direction, candidateTxid: turn.getId() } });
+			Object.assign(row, { auxiliary: direction === 'to-plain', module: { settled: false }, conversion: { state: 'funded', direction, candidateTxid: turn.getId() } });
 			assert.deepEqual([(await end()).units, (await end()).depth], [null, 0], 'nothing is decided');
 			if (turned) {
 				chain.send(turn);
@@ -1179,9 +1197,9 @@ test('what the chain says of an end', async (t) => {
 			chain.mine(3);
 			const { depth, alone, owedSats } = await end(...(units ? [] : [came]));
 			assert.deepEqual([depth, alone, owedSats], units ? [0, true, null] : [3, true, 0]);
-			row.settled = true;
+			row.module = { settled: true, lies: units };
 			assert.equal((await end(...(units ? [] : [came]))).depth, units ? 5 : 3);
-			row.settled = false;
+			row.module = { settled: false };
 			chain.mine(1003);
 			const late = await end();
 			assert.deepEqual([late.depth >= 1008, late.unsure], [true, true], 'nobody waits for ever');
