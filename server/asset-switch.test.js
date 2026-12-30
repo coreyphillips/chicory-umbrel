@@ -207,8 +207,8 @@ test('a switch', async (t) => {
 		const own = await opened({ starts: 'unsaid' });
 		await agrees(own);
 		assert.equal((await own.page()).switching.status, 'agreed');
-		assert.equal((await own.block(3)).channel.asset.units, '25695');
-		assert.equal(own.calls(START).length, 1);
+		const { switching, channel } = await own.block(3);
+		assert.deepEqual([switching, channel.asset.units, own.calls(START).length], [null, '25695', 1], 'nothing is left that says it came to nothing');
 	});
 
 	await t.test('of which nothing is known has not failed', async () => {
@@ -622,5 +622,29 @@ test('the way out from an asset', async (t) => {
 		assert.equal(own.chain.paidTo('bcrt1qowner').length, 1);
 		assert.equal((await own.remove()).error, 'END_UNDECIDED');
 		assert.equal((await own.remove({ giveUp: true })).error, undefined);
+	});
+
+	await t.test('of two that ended in the middle of a switch the module shows none, and the asset of the second is waited for', async () => {
+		const own = await opened({ decides: false });
+		const ended = async () => {
+			own.says.ends = 'force';
+			await own.block();
+			delete own.says.ends;
+		};
+		// The first is ended before its switch is out, and its bitcoin comes home.
+		own.says.turns = 'hangs';
+		await agrees(own);
+		await ended();
+		delete own.says.turns;
+		await own.until(({ channel }) => { own.chain.mine(); return !channel; }, { steps: 20 });
+		await own.again();
+		await own.until(({ channel }) => { own.chain.mine(); return channel?.step === 'open' && channel.theirsSats > 0; }, { steps: 40 });
+		await agrees(own);
+		await own.page();
+		await ended();
+		for (let i = 0; i < 4; i++) await own.block(5);
+		const { channel, othersClosing, send } = own.other('GET /x/assets/state');
+		assert.deepEqual([channel, othersClosing, send.reason], [null, 0, 'SEVERAL_CHANNELS']);
+		assert.equal((await own.remove()).error, 'CHANNEL_CLOSING');
 	});
 });

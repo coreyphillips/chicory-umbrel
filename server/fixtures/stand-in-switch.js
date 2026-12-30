@@ -141,7 +141,13 @@ function switches({ now, chain, says, node: { live, here, inFlight, save, transa
 	}
 
 	function state() {
-		const opening = live() ?? now.openings.findLast(waits);
+		const closing = now.openings.filter(waits);
+		const onChain = { assets: now.onChain ? [{ assetId: ASSET, unit: UNIT, units: String(now.onChain) }] : [], reason: null };
+		const several = { maxUnits: null, reason: 'SEVERAL_CHANNELS' };
+		// Of these the module shows none, and does not count those that a switch held.
+		if (!live() && closing.length > 1)
+			return { unit: null, assetBalance: null, channel: null, onChain, send: several, receive: several, othersClosing: 0, conversion: null };
+		const opening = live() ?? closing[0];
 		const turn = opening && turnOf(opening);
 		const shows = turn && (goesOn(turn) || (turn.phase === 'closed' && !opening.settled));
 		const over = !!opening?.state;
@@ -156,9 +162,9 @@ function switches({ now, chain, says, node: { live, here, inFlight, save, transa
 			assetBalance: asset && !undecided ? balance() : null,
 			channel: opening ? { channelId: opening.id, state: over ? 'closing' : shows || !primary ? 'waiting' : 'open',
 				held: !over && !!turn?.held && goesOn(turn), closing: over } : null,
-			onChain: { assets: now.onChain ? [{ assetId: ASSET, unit: UNIT, units: String(now.onChain) }] : [], reason: null },
+			onChain,
 			send: { maxUnits: '0', reason: null }, receive: { maxUnits: '0', reason: null },
-			othersClosing: live() ? now.openings.filter(waits).length : 0,
+			othersClosing: live() ? closing.length : 0,
 			conversion: shows ? { ...answer(turn), ...(!knows && { phase: 'uncertain', confirmations: null }) } : null
 		};
 	}
