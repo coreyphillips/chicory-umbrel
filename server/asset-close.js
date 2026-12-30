@@ -54,8 +54,10 @@ const spends = (tx, txid, index) =>
  * the engine's figures are of what was in it before. `unsure` is an end of which
  * nobody could tell for a week.
  *
- * Of a channel whose units are all spent the module waits for nothing from the
- * start. What is left there is bitcoin, and comes as that of any other channel.
+ * Of a channel whose units are all spent only bitcoin comes back, as of any
+ * other one. A module that says so of it makes `auxiliary` false. An older one
+ * does not name such a channel: it waits for nothing from the start, and no
+ * units are on the chain.
  */
 async function endOf(ask, { fundingTxid, fundingOutputIndex, localBalanceSats, auxiliary = false, conversion }, own, { settled = true, lies = false } = {}) {
 	const [{ height: tip }, hex] = await ask([['blockchain.headers.subscribe'], ['blockchain.transaction.get', fundingTxid, false]]);
@@ -96,6 +98,7 @@ async function endOf(ask, { fundingTxid, fundingOutputIndex, localBalanceSats, a
 		const unsure = !sure && depth >= GIVE_UP_BLOCKS;
 		return { ...told, depth: sure || unsure ? depth : 0, owedSats: sure || unsure ? 0 : owedSats, txids: came.map(({ txid }) => txid), unsure };
 	};
+	if (!alone && settled && lies === false) told.units = false;
 	if (told.units && !(alone && settled)) return unless(settled, null, [end]);
 	if (!alone) {
 		const here = own.has(end.txid) || localBalanceSats < LEFTOVER_SATS;
