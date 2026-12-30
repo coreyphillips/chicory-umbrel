@@ -487,6 +487,7 @@ test('a refusal goes away when its cause does, and can be read first', async () 
     ['quote', 'CHANNEL_HELD', at({ channel: channel('held') }), at({})],
     ['quote', 'PAYMENT_FIRST', at({ channel: channel('open', { payments: 1 }) }), at({ channel: channel('open') })],
     ['quote', 'RESERVE_FIRST', at({ channel: channel('open', { reserve: { sats: 2797, status: 'due' } }) }), at({ channel: channel('open') })],
+    ['switch', 'OFFER_OVER', at({ switching: offered({ leftMs: 0 }) }), at({ switching: offered() })],
     ['remove', 'WALLET_HAS_ASSETS', at({ onChain: [dollars] }), at({})],
     ...['NOT_SYNCED', 'SERVER_AWAY', 'CHANNELS_UNKNOWN', 'COINS_UNKNOWN'].map(name => ['leave', name, unknown, at({})]),
     ['leave', 'NOT_READY', seen(failing('STARTING')), at({})],

@@ -475,6 +475,7 @@ export function hasPassed({ act, code }: { act: ActName; code: string }, now: Se
     case 'NOT_OPEN': return channel?.step === 'open';
     case 'PAYMENT_FIRST': return !channel?.payments;
     case 'RESERVE_FIRST': return !channel?.reserve;
+    case 'OFFER_OVER': return switching?.status === 'offer' && switching.leftMs > 0;
     case 'WALLET_HAS_ASSETS': return onChain?.length === 0;
     case 'NO_CHANNEL': return !!channel || !!opening;
     default: return false;
