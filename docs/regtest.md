@@ -207,9 +207,10 @@ worth less than the fee of that switch, or all of it is spent, the bitcoin in
 the channel pays the rest. The owner agrees to the least that arrives; with
 less nothing is switched, closed or sent before the owner agrees again. The
 page offers to end the channel alone once the node has stood in the way for an
-hour, or once there has been no offer for two days that the owner agreed to. An
-asset that comes back by such an end lies on the chain. This version cannot
-send it from there, and removes no wallet that holds one.
+hour. While there is an asset in the channel, it does so too once there has
+been no offer for two days that the owner agreed to. An asset that comes back
+by such an end lies on the chain. This version cannot send it from there, and
+removes no wallet that holds one.
 
 `server/asset-channel.js` does one step at a time. It writes down what the owner
 agreed to and the name of the next call. Everything else it reads from the
