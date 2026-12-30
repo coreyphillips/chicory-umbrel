@@ -26,7 +26,7 @@ const WORD = PHRASE.split(' ')[5];
 // What the recovery phrase of every wallet says.
 const recovery = {
   pending: 'Save your recovery phrase.', heading: 'Recovery phrase', reveal: 'Reveal recovery phrase',
-  saved: 'I saved my recovery phrase', channels: /current channel state/,
+  saved: 'I saved my recovery phrase', channels: /current channel state/, first: `1. ${PHRASE.split(' ')[0]}`,
 };
 
 /** Opens a bitcoin wallet on this network. `host` answers for the asset wallet, or this Chicory has none. */
@@ -246,7 +246,7 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     await sound('words-lost');
     await button(recovery.reveal).press('Enter');
     // The words take the focus once they stand, which can be after they are seen.
-    await expect(dialog.getByLabel(recovery.word(1, PHRASE.split(' ')[0]), { exact: true })).toBeFocused();
+    await expect(dialog.getByLabel(recovery.first, { exact: true })).toBeFocused();
     await button(recovery.saved).focus();
     await expect(button(recovery.saved)).toBeFocused();
     await hold(enter, () => expect(heading(words.primary.title)).toBeFocused());
