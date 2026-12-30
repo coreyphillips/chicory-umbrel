@@ -179,7 +179,7 @@ async function main() {
 	app.use(express.json({ limit: '1mb' }));
 	const strictGuard = ownerGuard;
 	const phones = mountPhoneControl(app, {
-		manager, dataDir: config.dataDir, origin: () => 'http://127.0.0.1:' + server.address().port,
+		manager, assets, dataDir: config.dataDir, origin: () => 'http://127.0.0.1:' + server.address().port,
 		strictGuard
 	});
 

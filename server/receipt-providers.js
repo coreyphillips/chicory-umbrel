@@ -293,7 +293,7 @@ function createReceiptProviders(
       if (sub.provider === 'apns') return apple.send(sub, id, signal);
       const payload = { type: TYPE };
       if (sub.showDetails && Number.isSafeInteger(receipt?.count) && receipt.count > 0) {
-        payload.receipt = { count: receipt.count };
+        payload.receipt = { count: receipt.count, amountText: receipt.amountText };
         if (Number.isSafeInteger(receipt.amountSats) && receipt.amountSats > 0) {
           try {
             payload.receipt.amountFormat = getAmountFormat() ?? 'symbol';
@@ -306,8 +306,10 @@ function createReceiptProviders(
           payload.receipt.method = receipt.method;
       }
       // Keep the encrypted preview's size independent of the amount and rail.
-      const message = JSON.stringify(payload);
-      const request = webPush.generateRequestDetails(sub, payload.receipt ? message.padEnd(160) : message, {
+      const room = () => 160 - Buffer.byteLength(JSON.stringify(payload));
+      if (room() < 0) delete payload.receipt.amountText;
+      const message = JSON.stringify(payload) + ' '.repeat(payload.receipt ? Math.max(0, room()) : 0);
+      const request = webPush.generateRequestDetails(sub, message, {
         TTL: 86400,
         urgency: 'normal',
         topic: id.replaceAll('-', ''),

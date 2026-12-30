@@ -53,10 +53,11 @@ class AssetSwitch {
 		this.assets = assets;
 	}
 
-	/** Asks the primary for an offer. Nothing is switched before `agree`. */
-	review(id, to) {
+	/** Asks the primary for an offer. Nothing is switched before `agree`. `may` refuses somebody who lost the right to ask while waiting for the turn. */
+	review(id, to, may = () => {}) {
 		const { channel } = this.assets;
 		return channel._press(id, async (rec, rt) => {
+			may();
 			if (rec.leaving?.agreed) throw httpError(409, 'ALREADY_LEAVING', 'The money is already being taken out.');
 			const { channel: now, offers } = await channel._see(rec, rt);
 			if (now?.step === 'held') throw httpError(409, 'CHANNEL_HELD', 'This channel carries nothing any more. Take the money out.');
@@ -73,8 +74,9 @@ class AssetSwitch {
 	}
 
 	/** An offer is its amounts: with any other the module starts nothing. */
-	agree(id, { id: offered }) {
+	agree(id, { id: offered }, may = () => {}) {
 		return this.assets.channel._press(id, async (rec) => {
+			may();
 			const switching = this._shown(rec, offered);
 			if (switching.status === 'agreed') return;
 			if (rec.leaving?.agreed) throw httpError(409, 'ALREADY_LEAVING', 'The money is already being taken out.');

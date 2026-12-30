@@ -352,6 +352,17 @@ class BrowserWallet {
   }
 }
 
+// Beignet 0.36.1, 0.46.2 and 0.47.11 through 0.47.12 report outgoing amountSats as the rounded total debit.
+// Name that wire meaning explicitly. A future engine must be verified
+// before opting into this projection; older recipient-amount APIs must not
+// have their fees subtracted a second time. Of a payment in units the
+// asset module says what it took.
+function nameDebits(rows, engineVersion) {
+  if (!['0.36.1', '0.46.2', '0.47.11', '0.47.12'].includes(engineVersion)) return rows;
+  return rows.map(row => row.direction === 'OUTGOING' && row.status === 'COMPLETED' && !row.payAll && !row.auxiliary
+    ? { ...row, amountSemantics: 'total-debit-including-fee' } : row);
+}
+
 function mountBrowserWalletApi(app, manager, { drainActivity } = {}) {
   const stores = new Map();
   const get = id => {
@@ -375,18 +386,12 @@ function mountBrowserWalletApi(app, manager, { drainActivity } = {}) {
     ...await get(req.params.id).activity(),
   ]));
   const router = express.Router({ mergeParams: true });
-  // Beignet 0.36.1, 0.46.2 and 0.47.11 through 0.47.12 report outgoing amountSats as the rounded total debit.
-  // Name that wire meaning explicitly. A future engine must be verified
-  // before opting into this projection; older recipient-amount APIs must not
-  // have their fees subtracted a second time.
   router.get('/payments', handle(async req => {
     const record = manager.registry.get(req.params.id);
     if (!record) refuse('NOT_FOUND', 'Wallet not found.', 404);
     const query = req.originalUrl.indexOf('?');
     const rows = await manager._daemonCall(record, 'GET', '/payments' + (query < 0 ? '' : req.originalUrl.slice(query)));
-    if (!['0.36.1', '0.46.2', '0.47.11', '0.47.12'].includes(manager.engineVersion)) return rows;
-    return rows.map(row => row.direction === 'OUTGOING' && row.status === 'COMPLETED' && !row.payAll
-      ? { ...row, amountSemantics: 'total-debit-including-fee' } : row);
+    return nameDebits(rows, manager.engineVersion);
   }));
   router.get('/receive/requests', handle(req => ({ requests: get(req.params.id).requests() })));
   const offlineReceive = createOfflineCapacity(manager);
@@ -400,4 +405,4 @@ function mountBrowserWalletApi(app, manager, { drainActivity } = {}) {
   return get;
 }
 
-module.exports = { BrowserWallet, mountBrowserWalletApi, atomicSave };
+module.exports = { BrowserWallet, mountBrowserWalletApi, nameDebits, atomicSave };
