@@ -43,6 +43,7 @@ type Arrives = { aboutSats: number; leastSats: number };
 /** What somebody agrees to. Null is that no amount could be named yet. */
 export type Agreed = { requestId: string; leastSats: number | null };
 type Review = Arrives & {
+  /** All that is here, with what the asset gives. */
   heldSats: number;
   openSats: number;
   closeSats: number;
@@ -173,7 +174,7 @@ export const leavingWords = {
     held: 'What arrives is not known, because the channel is held.',
     begin: 'You can begin without an amount. Then the wallet switches, closes and sends nothing before this page has shown you one and you agreed to it.',
   },
-  held: 'Here now',
+  held: 'Bitcoin here now',
   openFee: 'Fee of the opening',
   steps: {
     wait: 'The wallet waits until the channel can be closed.',
@@ -406,7 +407,7 @@ export function leavingFace({ channel, leaving, sending }: Coins): LeavingFace |
         ...(step === 'forced' ? [steps.late(closeSats)] : closeSats ? [steps.close(closeSats)] : step ? [steps.back] : []),
         steps.send(stays ? 'the bitcoin' : 'everything', sendSats),
       ],
-      figures: [[text.held, sats(heldSats)], ...(openSats ? [[text.openFee, sats(openSats)] as Figure] : [])],
+      figures: [[text.held, sats(heldSats - assetSats)], ...(openSats ? [[text.openFee, sats(openSats)] as Figure] : [])],
       notes: [...(unpaid ? [switchWords.unpaid(unpaid)] : []), switchSats ? text.longer : text.time],
       agree: { label: stays ? text.confirmBitcoin : text.confirm, value: { requestId, leastSats } },
     };
