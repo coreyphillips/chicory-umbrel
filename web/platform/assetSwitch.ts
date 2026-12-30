@@ -51,7 +51,8 @@ const refusals: Record<string, string> = {
   SWITCH_NOTHING: 'There is nothing to switch: the channel holds too little, or holds that already.',
   SWITCH_FEE_SHORT: 'What is in the channel does not pay the fee of a switch.',
   SWITCH_BELOW_RESERVE: 'One side of the channel holds too little bitcoin for a switch. A payment through the channel can change that.',
-  SWITCH_BUSY: 'The primary node is busy.',
+  SWITCH_BUSY: 'The channel or its primary node was busy with something else.',
+  OFFER_RUNS: 'An earlier offer for this channel had not run out yet.',
   SWITCH_IN_PROGRESS: 'Another switch was under way.',
   PRIMARY_DAILY_LIMIT: 'The primary node had no more offers for this day.',
   QUOTE_EXPIRED: 'The offer had run out.',
@@ -119,7 +120,10 @@ export const switchWords = {
     closed: 'The channel ended in the middle of the switch.',
     stuck: 'This switch cannot be done any more, and the channel carries no payment. Take the money out.',
   } as Record<string, string>,
-  blocks: (has: number, needs: number) => `The switch is done when its transaction has ${needs} blocks. It has ${has}. ${block}`,
+  blocks: (has: number, needs: number) =>
+    has < needs
+      ? `The switch is done when its transaction has ${needs} blocks. It has ${has}. ${block}`
+      : `The transaction of the switch has its ${needs} blocks. The switch is done once the wallet and its primary node have taken it up.`,
   unknown: 'How the switch stands is not known now. The wallet keeps asking.',
   goesOn: 'The channel carries no payment until then. This goes on when you close this page, and when Chicory starts again.',
   chain: {

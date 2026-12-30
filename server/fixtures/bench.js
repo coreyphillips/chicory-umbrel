@@ -217,9 +217,9 @@ function bench(says = {}) {
 	/** What the app says to a removal. Its processes and its folder are not of this bench. */
 	own.remove = (consent) => own.ask(async (assets) => {
 		await assets._turn('w', async (rec, rt) => {
-			await assets._refuseIfChannels(rec, rt, 'removed', consent?.giveUp);
+			const sure = await assets._refuseIfChannels(rec, rt, 'removed', consent?.giveUp);
 			await assets.coins.refuseIfSending(rec);
-			await assets._refuseIfCoins(rec, consent?.giveUp);
+			await assets._refuseIfCoins(rec, consent?.giveUp || sure);
 		}, () => null);
 		return {};
 	});

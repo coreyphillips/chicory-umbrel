@@ -208,9 +208,9 @@ class AssetWallets {
 		await this._turn(id, async (rec, rt) => {
 			if (name !== rec.name) throw httpError(400, 'NAME_MISMATCH', 'Type the name of this wallet to remove it.');
 			if (!FOR_GOOD.has(rt.asset.reason?.code)) {
-				await this._refuseIfChannels(rec, rt, 'removed', giveUp);
+				const sure = await this._refuseIfChannels(rec, rt, 'removed', giveUp);
 				await this.coins.refuseIfSending(rec);
-				await this._refuseIfCoins(rec, giveUp);
+				await this._refuseIfCoins(rec, giveUp || sure);
 			}
 			remember(rec.network, null);
 			this.registry.removePersisted(id);
@@ -326,10 +326,11 @@ class AssetWallets {
 	async _refuseIfChannels(rec, rt, what, giveUp) {
 		if (!rt.asset.ready)
 			throw httpError(409, 'CHANNELS_UNKNOWN', `This wallet cannot be ${what}: its channels cannot be read while it is not running.`);
-		await this.channel.refuseUnlessOver(rec, what, giveUp);
+		return this.channel.refuseUnlessOver(rec, what, giveUp);
 	}
 
-	async _refuseIfCoins(rec, giveUp) {
+	/** With `over` it does not matter that the module still waits for something of a channel. */
+	async _refuseIfCoins(rec, over) {
 		// Until its first sync a wallet says that it holds nothing. This one waits for a sync, or fails.
 		const answers = [];
 		for (const [method, route] of [['POST', '/wallet/refresh'], ['GET', '/balance'], ['GET', '/x/assets/state']]) {
@@ -347,7 +348,7 @@ class AssetWallets {
 		const closing = state.channel !== null || state.othersClosing > 0 || state.send?.reason === 'SEVERAL_CHANNELS';
 		if (units.some((row) => String(row.units) !== '0'))
 			throw httpError(409, 'WALLET_HAS_ASSETS', 'This wallet cannot be removed while it holds an asset. This version cannot send it.');
-		if (sats >= LEFTOVER_SATS || (closing && !giveUp))
+		if (sats >= LEFTOVER_SATS || (closing && !over))
 			throw httpError(409, 'WALLET_HAS_COINS', 'This wallet cannot be removed while it holds money. Move it out first.');
 	}
 
@@ -497,6 +498,8 @@ class AssetWallets {
 		asset.answers = !!said;
 		asset.info = said?.ok ? said.result : null;
 		asset.ready = asset.info?.ready === true && asset.info.role === 'wallet';
+		// That is no fault of its primary, so it stops the clocks of the way out.
+		if (!asset.ready) this.channel._stuck(rt, null);
 		if (asset.ready) {
 			clearTimeout(rt.electrumWait);
 			asset.reason = null;

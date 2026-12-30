@@ -200,10 +200,10 @@ class AssetCoins {
 
 	/** Whether a channel stands beside the coins. While one closes none can be sent: they pay for bringing home what was in it. */
 	async _beside(rec) {
-		const { stands, beside, unsure } = await this.assets.channel.keeps(rec);
+		const { stands, beside, sure } = await this.assets.channel.keeps(rec);
 		const { channel, othersClosing, onChain } = await this._ask(rec, 'GET', '/x/assets/state');
 		if (!Array.isArray(onChain?.assets)) throw httpError(409, 'CHANNELS_UNKNOWN', 'This wallet cannot be emptied: what it holds cannot be read.');
-		if (!unsure && ((channel && !stands) || othersClosing > 0))
+		if (!sure && ((channel && !stands) || othersClosing > 0))
 			throw httpError(409, 'WALLET_HAS_CHANNELS', 'This wallet cannot be emptied while something of a channel is on its way back.');
 		return beside;
 	}

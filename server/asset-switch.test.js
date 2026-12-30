@@ -172,7 +172,7 @@ test('a switch', async (t) => {
 		assert.deepEqual([(await own.turn(id)).error, own.calls(START).length], ['OFFER_OVER', 0]);
 		assert.equal((await own.turn('cc'.repeat(32))).error, 'REVIEW_GONE');
 		const { status, code, retryMs } = (await own.offer()).switching;
-		assert.deepEqual([status, code, retryMs], ['refused', 'SWITCH_BUSY', 5000], 'the primary still holds to that one');
+		assert.deepEqual([status, code, retryMs], ['refused', 'OFFER_RUNS', 5000], 'the primary still holds to that one');
 		await own.step(5000);
 		const next = (await own.offer()).switching;
 		assert.notEqual(next.id, id);
@@ -600,16 +600,27 @@ test('the way out from an asset', async (t) => {
 		assert.deepEqual([leaving.waits, leaving.why], ['LESS', why]);
 	});
 
+	await t.test('says why less arrives than was agreed to: somebody else has switched it into an asset since', async () => {
+		const own = await opened();
+		own.says.primary = false;
+		const { leaving } = await own.review();
+		await own.agree(leaving);
+		back(own, { rate: 60 });
+		own.other(START, { quoteId: own.other(QUOTE, { to: ASSET }).quoteId });
+		const { leaving: asks } = await own.until((page) => { own.chain.mine(); return page.leaving.waits === 'LESS'; });
+		assert.deepEqual([asks.why, asks.leastSats], ['CHANGED', leaving.leastSats]);
+	});
+
 	/** After an hour without its primary the owner presses for the end alone, and this goes wrong with it. */
-	const pressed = async (fault) => {
+	const pressed = async (fault, where = FORCE) => {
 		const own = await dollars();
 		const leaving = await agreedLate(own);
 		const { force } = (await own.until((page) => page.leaving.force)).leaving;
 		assert.ok(force.leastSats < leaving.leastSats);
-		own.faults = { get: (at) => (own.events[at - 1].what === FORCE ? fault : undefined) };
-		await own.force(leaving.requestId, force);
+		own.faults = { get: (at) => (own.events[at - 1].what === where ? fault : undefined) };
+		const { error } = await own.force(leaving.requestId, force);
 		own.faults = new Map();
-		return { own, leaving, force };
+		return { own, leaving, force, error };
 	};
 	for (const fault of ['lost', 'stops before', 'daemon ends before']) await t.test(`a press for the end alone that never arrived sells no asset for less (${fault})`, async () => {
 		const { own, leaving } = await pressed(fault);
@@ -621,8 +632,9 @@ test('the way out from an asset', async (t) => {
 		}
 		assert.deepEqual([page.leaving.waits, page.leaving.why, page.leaving.leastSats, own.disk().turns.length], ['LESS', 'PRICE', leaving.leastSats, 1]);
 	});
-	for (const fault of ['no answer', 'stops after', 'daemon ends after']) await t.test(`one that arrived and whose answer was lost asks again before the bitcoin goes (${fault})`, async () => {
-		const { own, leaving, force } = await pressed(fault);
+	for (const [fault, where] of [['no answer'], ['stops after'], ['daemon ends after'], ['fails', 'write']]) await t.test(`one that arrived and was not written down asks again before the bitcoin goes (${fault})`, async () => {
+		const { own, leaving, force, error } = await pressed(fault, where);
+		if (where) assert.equal(error, undefined, 'it is done, so this is no refusal');
 		own.boot();
 		const { leaving: asks } = await own.until(({ leaving: now }) => { own.chain.mine(); return !now || now.waits === 'LESS'; }, { steps: 200 });
 		assert.deepEqual([asks?.why, asks?.leastSats, own.chain.paidTo('bcrt1qowner')], ['UNITS', leaving.leastSats, []]);

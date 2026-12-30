@@ -174,6 +174,7 @@ export const leavingWords = {
     held: 'What arrives is not known, because the channel is held.',
     begin: 'You can begin without an amount. Then the wallet switches, closes and sends nothing before this page has shown you one and you agreed to it.',
   },
+  open: 'What comes back of the channel is not in this sum, because it is not known yet. If it is bitcoin, it goes to this address too.',
   held: 'Bitcoin here now',
   openFee: 'Fee of the opening',
   steps: {
@@ -226,7 +227,7 @@ export const leavingWords = {
     FEE: 'The fees are higher than they were.',
     SPENT: 'Some of the money was spent in the meantime.',
     PRICE: 'The primary node gives less for the asset than before.',
-    CHANGED: 'What is in this wallet has changed.',
+    CHANGED: 'The fees or what is in this wallet have changed.',
     UNITS: `${alone} The asset has come back to this wallet and lies on the chain. Only bitcoin can go to your address.`,
     FORCED: `${alone} That costs more.`,
   } satisfies Record<NonNullable<Going['why']>, string>,
@@ -250,11 +251,12 @@ export const leavingWords = {
   alone: {
     why: {
       HOLDS: 'For an hour now the channel could not be closed together with the primary node. You can end it without the primary node.',
-      OFFERS: 'For two days in all the primary node has made no offer for the asset that you agreed to. You can end the channel without the primary node.',
+      OFFERS: 'For two days in all the primary node has made no offer that you agreed to. You can end the channel without the primary node.',
       SHORT: 'For two days in all the channel could not be switched back to bitcoin, and now what is in it does not pay the fee of that. You can end the channel without the primary node.',
     },
-    costs: ({ aboutSats, leastSats }: Arrives) =>
-      `That costs more and cannot be undone. About ${sats(aboutSats)} would arrive${leastSats ? `, and at least ${sats(leastSats)}.` : ` now. ${dear}`}`,
+    /** With all of the asset spent it does not: the way back takes a fee of its own. */
+    costs: ({ aboutSats, leastSats }: Arrives, spent: boolean) =>
+      `That ${spent ? '' : 'costs more and '}cannot be undone. About ${sats(aboutSats)} would arrive${leastSats ? `, and at least ${sats(leastSats)}.` : ` now. ${dear}`}`,
     asset: 'That cannot be undone. The asset comes back to this wallet and then lies on the chain. This version of Chicory cannot send it from there, and you cannot remove the wallet while it holds the asset.',
     either: 'That cannot be undone. The chain decides whether bitcoin comes back or the asset. If it is the asset, it then lies on the chain, and this version of Chicory cannot send it from there.',
     beside: ({ aboutSats, leastSats }: Arrives) =>
@@ -408,7 +410,11 @@ export function leavingFace({ channel, leaving, sending }: Coins): LeavingFace |
         steps.send(stays ? 'the bitcoin' : 'everything', sendSats),
       ],
       figures: [[text.held, sats(heldSats - assetSats)], ...(openSats ? [[text.openFee, sats(openSats)] as Figure] : [])],
-      notes: [...(unpaid ? [switchWords.unpaid(unpaid)] : []), switchSats ? text.longer : text.time],
+      notes: [
+        ...(unpaid ? [switchWords.unpaid(unpaid)] : []),
+        ...(step === 'forced' && !channel?.units && channel?.owedSats == null ? [text.open] : []),
+        switchSats ? text.longer : text.time,
+      ],
       agree: { label: stays ? text.confirmBitcoin : text.confirm, value: { requestId, leastSats } },
     };
   }
@@ -431,12 +437,12 @@ export function leavingFace({ channel, leaving, sending }: Coins): LeavingFace |
     ],
     agree: now ? { label: text.accept(now.leastSats), value: { requestId, leastSats: now.leastSats } } : null,
     stop: { says: stopped(step, waits), label: text.stop, requestId },
-    force: force ? { notes: [...ending(force), channelWords.slow], value: { requestId, leastSats: force.leastSats } } : null,
+    force: force ? { notes: [...ending(force, !!channel?.asset), channelWords.slow], value: { requestId, leastSats: force.leastSats } } : null,
   };
 }
 
 /** What the end without the primary node means, before somebody presses for it. */
-function ending({ units, why, ...arrives }: NonNullable<Going['force']>): string[] {
+function ending({ units, why, ...arrives }: NonNullable<Going['force']>, hasAsset: boolean): string[] {
   const { alone } = leavingWords;
-  return [alone.why[why], ...(units === false ? [alone.costs(arrives)] : [units ? alone.asset : alone.either, alone.beside(arrives)]), alone.late];
+  return [alone.why[why], ...(units === false ? [alone.costs(arrives, hasAsset)] : [units ? alone.asset : alone.either, alone.beside(arrives)]), alone.late];
 }

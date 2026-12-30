@@ -31,10 +31,14 @@ const lasts = ({ until }) => Date.now() < until - LAST_MS;
 /** What there is more in bitcoin after a switch back, and less where the asset does not pay all of its fee. */
 const brings = ({ gets, ownFeeSats }) => gets.sats - ownFeeSats;
 const unitOf = ({ assetId, shortId, name, ticker, decimals, source }) => ({ assetId, shortId, name, ticker, decimals, source });
-/** Why there is none, what this side of the channel lacks for it, and from when on it can be asked again. */
+/**
+ * Why there is none, what this side of the channel lacks for it, and from when on it can be asked again.
+ * A channel has one offer at a time, and only while an earlier one runs does `SWITCH_BUSY` name a time.
+ */
 function refusalOf({ code, extension }) {
 	const { needs, retryAt = null } = extension?.details ?? {};
-	return { code: extension?.code ?? code ?? null, shortSats: needs?.side === 'wallet' ? needs.sats : null, retryAt };
+	const why = extension?.code ?? code ?? null;
+	return { code: why === 'SWITCH_BUSY' && retryAt !== null ? 'OFFER_RUNS' : why, shortSats: needs?.side === 'wallet' ? needs.sats : null, retryAt };
 }
 const leftOf = (at) => Math.max(0, at - Date.now());
 /** Of a switch that this app did not begin only the ID of the asset is told, and who is known by it. */
@@ -93,8 +97,8 @@ class AssetSwitch {
 		const { ok, result, error } = await this._call(rec, 'POST', '/x/assets/switch/quote', { to }, OFFER_ANSWER_MS);
 		if (!ok) return { ...asked, id: null, status: 'refused', ...refusalOf(error) };
 		const { quoteId: id, gives, getsAbout: gets, feeSats, feeFromBalanceSats: ownFeeSats, keepsSats, receiveUnits, expiresAt: until, warnings } = result;
-		// The primary has one offer at a time, and this one is as good as over.
-		if (!lasts({ until })) return { ...asked, id: null, status: 'refused', code: 'SWITCH_BUSY', shortSats: null, retryAt: until };
+		// This one from before is as good as over.
+		if (!lasts({ until })) return { ...asked, id: null, status: 'refused', code: 'OFFER_RUNS', shortSats: null, retryAt: until };
 		const unpaid = warnings.find(({ code }) => code === 'UNPAID_INVOICES')?.count ?? 0;
 		return { ...asked, id, status: 'offer', gives, gets, feeSats, ownFeeSats, keepsSats, receiveUnits, unpaid, until };
 	}
@@ -121,8 +125,7 @@ class AssetSwitch {
 		if (!switching) return undefined;
 		const note = (next) => () => this.assets._save(rec, { switching: next });
 		if (turn?.never) return note({ ...switching, status: 'over', code: 'QUOTE_EXPIRED', shortSats: null, retryAt: null });
-		const start = () => this.assets.channel._due(rt.asset, 'start' + switching.id, START_AGAIN_MS, () => this._start(rec));
-		if (turn?.missing) return lasts(switching) ? start() : undefined;
+		if (turn?.missing) return this.assets.channel._due(rt.asset, 'start' + switching.id, START_AGAIN_MS, () => this._start(rec));
 		if (turn?.phase === 'returned') return note({ ...switching, status: 'over', code: turn.reason, shortSats: null, retryAt: null });
 		if (turn) return ENDED.has(turn.phase) ? note(null) : undefined;
 		if (!live) return note(null);
