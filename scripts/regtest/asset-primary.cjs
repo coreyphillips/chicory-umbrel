@@ -31,7 +31,7 @@ exports.beignetExtension = {
 			},
 			async 'POST /issued'() {
 				await minter.waitForConfirmation(batch.batchId);
-				return (await minter.listAssets()).map(({ assetId }) => Buffer.from(assetId).toString('hex'));
+				return (await minter.listAssets()).map(({ assetId }) => assetId);
 			}
 		});
 		return made;

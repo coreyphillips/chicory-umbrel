@@ -164,7 +164,7 @@ const lines = () => { const { stdout, stderr } = spawnSync('docker', ['logs', co
 /** Ends the app as a power cut does, as soon as this is so, and starts it again. */
 async function killOnce(what: string, isSo: () => Promise<unknown>, act: () => unknown) {
   await act();
-  await until(what, isSo, Boolean);
+  await until(what, isSo, Boolean, 300000);
   docker('kill', container);
   docker('start', container);
   await ready();
@@ -211,6 +211,9 @@ function between(deposit: string, last: string) {
   };
 }
 
+/** A payment moves parts of a sat, and the wallet names whole ones. */
+const same = (sats: number, others: number) => Math.abs(sats - others) <= 1;
+
 let address: string;
 let assetId: string;
 let uri: string;
@@ -223,26 +226,44 @@ async function meetPrimary() {
   await until('the primary to be connected', () => result('GET', own), state => state.module?.primary?.converts);
   return settled('its first look at the chain', () => true);
 }
-/** Every unit that was issued is in the wallet or with the primary. */
-async function unitsHold(inWallet: number) {
-  const held = () => {
+/** Every unit that was issued is in the wallet or with the primary, whose own may still be on their way to it. */
+function unitsHold(inWallet: number) {
+  return until('every unit', async () => {
+    mine();
     const [{ units }] = ofPrimary('GET', '/x/assets/primary').assets;
     return Number(units.inChannels) + Number(units.coming) + Number(units.onChain);
-  };
-  return until('every unit', async () => held(), units => units === ISSUED - inWallet);
+  }, units => units === ISSUED - inWallet);
 }
 /** From bitcoin into the asset: the offer first, then one press. */
-async function intoAsset(begin: (start: () => Promise<unknown>) => Promise<unknown> = start => start()) {
+async function intoAsset(begin: (start: () => Promise<unknown>) => Promise<unknown> = start => start()): Promise<any> {
   const { channel: before } = await settled('an offer', page => open(page) && page.offers.some((offer: any) => offer.assetId === assetId));
   const { switching: offer } = await press('/switch', { to: assetId });
   assert.deepEqual([offer.status, offer.unit.assetId, offer.gives.sats + offer.keepsSats], ['offer', assetId, before.oursSats]);
   await begin(() => press('/switch/confirm', { id: offer.id }));
-  await settled('the switch', ({ channel, switching }) => channel?.step === 'switching' && switching.phase === 'confirming');
+  const { switching } = await settled('the switch', ({ channel, switching }) => switching?.status === 'over' ||
+    (channel?.step === 'switching' && switching.phase === 'confirming'));
+  // One that was cut before both sides had signed it can come to nothing. The page says so, and the owner asks again.
+  if (switching.status === 'over') {
+    pass('The switch came to nothing, and says so', { code: switching.code });
+    return intoAsset();
+  }
   await refused('SWITCHING', 'POST', own + '/switch', { to: assetId });
   await blocks(3);
   const { channel } = await settled('the asset', page => open(page) && page.channel.asset);
   assert.deepEqual([channel.asset.units, channel.oursSats], [offer.gets.units, offer.keepsSats]);
-  return offer;
+  return { ...offer, reserveSats: before.theirsSats };
+}
+/**
+ * Whether the primary has of a deposit what the page said: its reserve, what payments moved, and what it gained by both
+ * switches, less their fees, which it paid. Both sides offer a closing that they pay for themselves, and either can be
+ * the one in the block. Answers the transactions before the first switch.
+ */
+function primaryHas({ fees, toOthersSats }: ReturnType<typeof between>, last: string, gainedSats: number): string[] {
+  const [closed, back, there, ...first] = Object.keys(fees).filter(txid => txid !== last).map(txid => rpc('getrawtransaction', txid, 2))
+    .sort((a: any, b: any) => a.confirmations - b.confirmations).map(({ txid }: any) => txid);
+  const has = gainedSats - fees[there] - fees[back];
+  assert.ok([has, has - fees[closed]].some(sats => same(sats, toOthersSats)), `the primary has ${toOthersSats}, and not ${has}`);
+  return first;
 }
 /** Pays what somebody else asks for, and answers how many units left. */
 async function pay(bill: object, amount: object = {}): Promise<number> {
@@ -272,7 +293,12 @@ try {
   assert.equal(page.channel.sizeSats, plan.amountSats);
   const { fundingTxid } = await row();
   await killAt('paying the primary its reserve', () => blocks(3));
-  page = await settled('the reserve', open);
+  // One that was written down and had not left yet is ended by the engine, at the first block after ten minutes. Then comes the next.
+  let minedAt = Date.now();
+  page = await until('the reserve', async () => {
+    if (Date.now() - minedAt > 20000) { minedAt = Date.now(); mine(); }
+    return coins();
+  }, open, 900000);
   const reserveSats = page.channel.theirsSats;
   assert.equal(reserveSats, plan.reserveSats);
   assert.equal(ofPrimary('GET', '/payments?direction=INCOMING').filter(({ amountSats }: any) => amountSats < 10000).length, 1);
@@ -318,10 +344,11 @@ try {
   await press('/leaving/confirm', { requestId: review.requestId, leastSats: review.leastSats });
   await settled('the wait for the primary', ({ leaving }) => leaving.waits === 'PRIMARY');
   await killAt('starting a switch', () => docker('start', primary));
-  await killOnce('the way back', async () => (await coins()).switching?.phase === 'confirming', () => {});
+  let turned: any;
+  await killOnce('the way back', async () => (turned = (await coins()).switching)?.phase === 'confirming', () => {});
   await killAt('closing the channel', () => blocks(3));
   page = await settled('the close', ({ channel }) => channel?.step === 'closed');
-  const gained = page.channel.oursSats - full.oursSats;
+  assert.ok(same(page.channel.oursSats - full.oursSats, turned.gets.sats), 'the switch back gave something else than it said');
   await killAt('sending all coins', () => mine());
   const { sending: sent } = await settled('the last transaction', ({ leaving, sending }) => leaving?.waits === 'SENT' && sending?.status === 'sent');
   mine();
@@ -331,17 +358,14 @@ try {
   assert.equal(arrived, sent.amountSats);
   assert.ok(arrived >= review.leastSats, 'less arrived than was agreed to');
   await unitsHold(0);
-  const { fees, feeSats, toOthersSats } = between(deposited, sent.txid);
-  const [closed, wayBack, wayThere, ...first] = Object.keys(fees).filter(txid => txid !== sent.txid).map(txid => rpc('getrawtransaction', txid, 2))
-    .sort((a: any, b: any) => a.confirmations - b.confirmations).map(({ txid }: any) => txid);
-  assert.deepEqual(first, [fundingTxid], 'the opening, two switches, the close and the last transaction, each once');
-  // What the primary has of it: its reserve and what it gained by both switches, whose fees are in the figures. Both sides
-  // offer a closing that they pay for themselves, and either can be the one in the block.
-  const kept = reserveSats + offer.gives.sats - gained - fees[wayThere] - fees[wayBack];
-  assert.ok([kept, kept - fees[closed]].includes(toOthersSats), `the primary has ${toOthersSats}, and not ${kept}`);
+  const whole = between(deposited, sent.txid);
+  const { feeSats, toOthersSats } = whole;
+  const moved = offer.keepsSats - full.oursSats;
+  assert.deepEqual(primaryHas(whole, sent.txid, offer.reserveSats + moved + offer.gives.sats - turned.gets.sats), [fundingTxid],
+    'the opening, two switches, the close and the last transaction, each once');
   assert.equal(arrived + toOthersSats + feeSats, DEPOSIT, 'some sats are missing');
   pass('Killed in the switch back, while it closed and while it sent: everything arrived once, and every sat and unit is accounted for',
-    { deposited: DEPOSIT, expected: review.aboutSats, agreedLeast: review.leastSats, arrived, toPrimary: toOthersSats, fees: feeSats });
+    { deposited: DEPOSIT, expected: review.aboutSats, agreedLeast: review.leastSats, arrived, toPrimary: toOthersSats, moved, fees: feeSats });
 
   // Money that comes now stays on the chain, until somebody asks for another channel. This one the primary ends alone.
   const SECOND = 200000;
@@ -377,6 +401,34 @@ try {
   pass('Ended by the primary alone while the money was on its way out: it came home and arrived',
     { deposited: SECOND, agreedFirst: again.leastSats, agreedThen: less.now.leastSats, arrived: end.amountSats, left: way.toOthersSats, fees: Object.values(way.fees) });
 
+  // The third holds nothing of the asset any more when its owner wants out, so the bitcoin in it pays for the way back.
+  const third = rpc('sendtoaddress', address, DEPOSIT / 1e8);
+  mine();
+  await settled('a third deposit', ({ confirmedSats }) => confirmedSats === DEPOSIT);
+  await press('/channel');
+  await settled('a third channel', ({ channel }) => channel?.step === 'confirming');
+  await blocks(3);
+  const more = await intoAsset();
+  const all = Number(more.gets.units);
+  // Each payment costs one unit more.
+  const most = await pay({}, { amountUnits: '15000' });
+  assert.equal(await pay({}, { amountUnits: String(all - most - 1) }), all - most);
+  const { channel: empty } = await holdsUnits(0);
+  await unitsHold(0);
+  const rest = rpc('getnewaddress');
+  const { leaving: short } = await press('/leaving', { address: rest });
+  assert.deepEqual([short.assetSats, short.aboutSats], [-short.switchSats, short.heldSats - short.closeSats - short.sendSats]);
+  await press('/leaving/confirm', { requestId: short.requestId, leastSats: short.leastSats });
+  await settled('the way back without units', ({ switching }) => switching?.phase === 'confirming');
+  const { sending: sentRest } = await until('the end of the third', mined, ({ leaving, sending }) => !leaving && sending?.address === rest, 300000);
+  assert.equal(Math.round(rpc('getreceivedbyaddress', rest) * 1e8), sentRest.amountSats);
+  assert.ok(sentRest.amountSats >= short.leastSats, 'less arrived than was agreed to');
+  const ways = between(third, sentRest.txid);
+  primaryHas(ways, sentRest.txid, more.reserveSats + more.keepsSats - empty.oursSats + more.gives.sats + short.switchSats);
+  assert.equal(sentRest.amountSats + ways.toOthersSats + ways.feeSats, DEPOSIT, 'some sats are missing');
+  pass('With all of the asset spent, the bitcoin beside it paid for the switch back and arrived',
+    { spent: all, expected: short.aboutSats, agreedLeast: short.leastSats, arrived: sentRest.amountSats, switchBack: short.switchSats, toPrimary: ways.toOthersSats });
+
   await refused('NAME_MISMATCH', 'DELETE', '/api/wallets/' + id, {});
   await blocks(6);
   await until('the end of its channels to be settled', () => request('POST', own + '/stop'), answer => answer.ok);
@@ -410,11 +462,17 @@ try {
   await press('/leaving/confirm', { requestId: blind.requestId, leastSats: null });
   const { leaving: { force } } = await settled('the last way out', ({ leaving }) => leaving.force);
   assert.deepEqual([force.why, force.units], ['HOLDS', true]);
-  await killAt('ending the channel without its primary', () => press('/leaving/force', { requestId: blind.requestId, leastSats: force.leastSats }).catch(() => {}));
-  await settled('the end alone', ({ channel, leaving }) => channel?.step === 'forced' && leaving.waits === 'FORCED');
-  const { sending: rest } = await until('the bitcoin beside it to be sent', mined, ({ leaving, sending }) => !leaving && sending?.status === 'confirmed', 600000);
-  assert.equal(Math.round(rpc('getreceivedbyaddress', home) * 1e8), rest.amountSats);
-  assert.ok(rest.amountSats >= force.leastSats, 'less arrived than was agreed to');
+  const endAlone = (least: number) => press('/leaving/force', { requestId: blind.requestId, leastSats: least }).catch(() => {});
+  await killAt('ending the channel without its primary', () => endAlone(force.leastSats));
+  // Killed before the engine heard of it, nothing has happened, and the page offers it again.
+  await until('the end alone', async () => {
+    const now = await coins();
+    if (now.leaving.force) await endAlone(now.leaving.force.leastSats);
+    return now;
+  }, ({ channel, leaving }) => channel?.step === 'forced' && leaving.waits === 'FORCED', 240000);
+  const { sending: beside } = await until('the bitcoin beside it to be sent', mined, ({ leaving, sending }) => !leaving && sending?.status === 'confirmed', 600000);
+  assert.equal(Math.round(rpc('getreceivedbyaddress', home) * 1e8), beside.amountSats);
+  assert.ok(beside.amountSats >= force.leastSats, 'less arrived than was agreed to');
   page = await coins();
   assert.deepEqual([page.confirmedSats, page.channel, page.onChain.map((unit: any) => [unit.assetId, unit.units])], [0, null, [[assetId, String(units)]]]);
   mine(100);
@@ -423,7 +481,7 @@ try {
   await until('the primary', async () => ofPrimary('GET', '/x/assets/info'), info => info.ready);
   await unitsHold(units);
   pass('Without its primary it ended the channel itself: the asset lies on the chain, and the bitcoin beside it arrived',
-    { units, agreedLeast: force.leastSats, arrived: rest.amountSats });
+    { units, agreedLeast: force.leastSats, arrived: beside.amountSats });
 } finally {
   for (const node of [primary, payer]) {
     if (process.exitCode || process.env.REGTEST_KEEP_LOGS) console.log(spawnSync('docker', ['logs', '--tail', '40', node], { encoding: 'utf8' }).stdout);
