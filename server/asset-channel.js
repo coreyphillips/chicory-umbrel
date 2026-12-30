@@ -61,8 +61,9 @@ const CLAIM_RATE = 1.5;
 const MIN_CLAIM_RATE = 10;
 // How much less of an asset's worth may arrive than its first offer said.
 const PRICE_PART = 50;
-// Why there is no offer now, where that lies with this wallet and not with its primary.
+// What the module says of a channel that has nothing to pay for its switch with.
 const UNPAYABLE = new Set(['SWITCH_NOTHING', 'SWITCH_FEE_SHORT']);
+// Why there is no offer now, where that lies with this wallet and not with its primary.
 const OURS = new Set(['SWITCH_FEERATE', 'ASSETS_STARTING', 'SERVICE_DRAINING', 'RECORDS_UNREADABLE', 'WALLET_ERROR', 'QUOTE_EXPIRED', 'SWITCH_CHANGED']);
 
 const over = ({ state }) => OVER.has(state);

@@ -78,7 +78,7 @@ test('a channel is what the wallet and the chain say of it', () => {
     [inAsset('forced', { oursSats: null, owedSats: null, units: true }), text.steps.forced, [['Coming back', DOLLARS]], [text.slow, text.lies]],
     [channel('forced', { oursSats: null, owedSats: null, units: true, asset: null }), text.steps.forced, [], [text.slow, text.lies]],
     [channel('forced', { oursSats: null, owedSats: null, units: false }), text.steps.forced, [], [text.slow]],
-    [channel('closed', { owedSats: null }), text.unknown, [], []],
+    [channel('closed', { owedSats: null, units: null }), text.unknown, [], []],
     [channel('forced', { owedSats: null }), text.unknown, [], []],
   ] as [Channel, string, ChannelFace['figures'], string[], string?, boolean?][])
     assert.deepEqual(channelFace(beside({ channel: one })), { about: null, says, wrong, figures, notes, press }, JSON.stringify(one));
@@ -91,9 +91,19 @@ test('the money can be taken out of every channel that can be closed', () => {
     const cannot = step === 'unread' || step === 'trouble';
     const face = leavingFace(beside({ channel: channel(step) }))!;
     const over = step === 'closing' || step === 'closed' || step === 'forced';
-    assert.deepEqual([face.form, face.says], cannot ? [false, out.cannot] : [true, over ? out.rest : out.how], step);
+    const how = step === 'switching' || step === 'held' ? out.how[step] : over ? out.how.rest : out.how.bitcoin;
+    assert.deepEqual([face.form, face.says], cannot ? [false, out.cannot] : [true, how], step);
     assert.deepEqual([face.agree, face.stop, face.force], [null, null, null]);
   }
+  // An asset is switched back first. One that comes back by the end of the channel stays, and only bitcoin goes out.
+  const says = (step: Channel['step'], over: object) => leavingFace(beside({ channel: channel(step, over) }))!.says;
+  for (const step of ['open', 'waiting'] as const) assert.equal(says(step, { asset: dollars }), out.how.asset, step);
+  assert.equal(says('closing', { asset: dollars }), out.how.rest);
+  for (const units of [true, null]) assert.equal(says('forced', { units, oursSats: null, owedSats: null }), out.how.units, String(units));
+  assert.equal(says('forced', { units: false }), out.how.rest);
+  const { asset, ...others } = out.how;
+  assert.match(asset, /switches the asset back.*sends everything/);
+  for (const [name, text] of Object.entries(others)) assert.equal(/everything/.test(text), name !== 'held' && name !== 'units', name);
 });
 
 test('the review names each step with its fee, and its sum holds', () => {
@@ -119,6 +129,14 @@ test('the review names each step with its fee, and its sum holds', () => {
     stop: { says: null, label: 'Not now', requestId: 'l1' },
   });
   assert.equal(300000 - 350 - 360 - 380, 298910);
+
+  // Of one whose asset is on its way back only the bitcoin goes out.
+  for (const units of [true, null]) {
+    const ended = leavingFace(beside({ channel: channel('forced', { units, oursSats: null, owedSats: null }),
+      leaving: review({ heldSats: 25000, closeSats: 0, aboutSats: 24620, leastSats: 24240 }) }))!;
+    assert.deepEqual([ended.steps, ended.agree!.label], [[`${back}. ${late}`, 'The wallet sends the bitcoin to this address, for a fee of about 380 sats.'],
+      'Take the bitcoin out']);
+  }
 
   // The offer for the asset brings the most of it here.
   const turned = leavingFace(beside({ channel: channel('open', { oursSats: 7800, asset: dollars }),
@@ -233,7 +251,8 @@ test('to end the channel alone is offered only when the server offers it, with w
     'Sending the asset later will need some bitcoin for the fee.';
   for (const [why, units, notes] of [
     ['OFFERS', true, [out.alone.why.OFFERS, out.alone.asset, rest]], ['HOLDS', null, [out.alone.why.HOLDS, out.alone.either, rest]],
-    ['NOTHING', false, [out.alone.why.NOTHING, 'That costs more and cannot be undone. About 294,029 sats would arrive, and at least 292,349 sats.']],
+    ['NOTHING', false, ['All of the asset is spent, and what is left in the channel does not pay for a switch back to bitcoin. You can end the channel ' +
+      'without the primary node.', 'That costs more and cannot be undone. About 294,029 sats would arrive, and at least 292,349 sats.']],
   ] as ['HOLDS' | 'OFFERS' | 'NOTHING', boolean | null, string[]][])
     assert.deepEqual(at({ force: { ...arrives, why, units } }).force!.notes, [...notes, out.alone.late, text.slow]);
   assert.match(at({ force: { aboutSats: 0, leastSats: 0, why: 'OFFERS', units: true } }).force!.notes[2], /not worth the fee/);
