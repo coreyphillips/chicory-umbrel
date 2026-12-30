@@ -181,7 +181,7 @@ export const leavingWords = {
     turn: (worth: number, fee: number) =>
       `The wallet switches the asset back to bitcoin. That gives ${sats(worth)} now, after a fee of ${sats(fee)}. The primary node sets the price, which can change until then.`,
     turnFor: (cost: number, fee: number) =>
-      `The wallet switches the channel back to bitcoin, for a fee of ${sats(fee)}. The bitcoin in the channel pays ${cost < fee ? sats(cost) + ' of ' : ''}it.`,
+      `The wallet switches the channel back to bitcoin, for a fee of ${sats(fee)}. The bitcoin in the channel pays ${cost < fee ? sats(cost) + ' of it, and the asset the rest' : 'it'}.`,
     close: (fee: number) => `The wallet and its primary node close the channel, for a fee of about ${sats(fee)}.`,
     back: 'What is yours in the channel comes back to this wallet.',
     late: (fee: number) => `What is yours in the channel comes back to this wallet${fee ? `, for a fee of about ${sats(fee)}` : ''}. ${late}`,

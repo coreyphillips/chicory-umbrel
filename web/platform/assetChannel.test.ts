@@ -148,7 +148,7 @@ test('the review names each step with its fee, and its sum holds', () => {
   assert.deepEqual(turned.figures, [['Bitcoin here now', '32,800 sats']]);
   assert.equal(32800 + 249880 - 360 - 380, 281940);
   // One that is worth less than the fee brings nothing.
-  for (const [assetSats, pays] of [[-4500, 'pays it.'], [-2520, 'pays 2,520 sats of it.']] as const) {
+  for (const [assetSats, pays] of [[-4500, 'pays it.'], [-2520, 'pays 2,520 sats of it, and the asset the rest.']] as const) {
     const short = leavingFace(beside({ channel: channel('open', { oursSats: 7800, asset: noDollars }),
       leaving: review({ heldSats: 32800 + assetSats, assetSats, switchSats: 4500, unpaid: 0 }) }))!;
     assert.deepEqual([short.figures, short.steps, short.notes], [[['Bitcoin here now', '32,800 sats']],
