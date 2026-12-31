@@ -276,10 +276,12 @@ class AssetChannel {
 			state = await this._ask(rec, 'GET', '/x/assets/state');
 			rows = await this._ask(rec, 'GET', '/channels');
 		}
+		// Without the module's answer nobody knows the rules here, and it can have gone since somebody asked for this.
+		if (!asset.info) throw httpError(503, 'NOT_READY', 'This wallet is not ready now.');
 		const live = rows.find((row) => !over(row));
 		const ends = rows.filter(over).map((row) => ({ row, asked: asset.ends.has(row.channelId), end: asset.ends.get(row.channelId)?.end ?? null }));
-		const now = { rec, rt, rows, live, beside: keepsSome(live), ends, state, turn, limits: asset.info?.limits ?? null,
-			away: !asset.info?.primary?.connected, ...held };
+		const now = { rec, rt, rows, live, beside: keepsSome(live), ends, state, turn, limits: asset.info.limits ?? null,
+			away: !asset.info.primary?.connected, ...held };
 		const last = ends.findLast((one) => !home(one));
 		const channel = live ? await this._standing(now) : last ? ending(last, state) : null;
 		const waits = channel && (await this._waits(now, live ?? last.row));

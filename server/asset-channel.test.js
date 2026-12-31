@@ -1043,6 +1043,20 @@ test('the way out', async (t) => {
 		assert.equal(channel.step, 'forced');
 	});
 
+	await t.test('no figure is told by other rules while the module, which says them, has just stopped to answer', async () => {
+		const own = await opened({ limits: LIMITS });
+		const { minSats, maxSats } = await own.page();
+		assert.deepEqual([minSats, maxSats], [153000, 234000]);
+		for (const asks of [own.page, own.review]) {
+			own.before = (what) => { if (what === 'GET /channels') Object.assign(own.rt.asset, { info: null, ready: false }); };
+			assert.deepEqual(await asks(), { error: 'NOT_READY' });
+			own.before = undefined;
+			await own.step();
+			assert.equal((await own.page()).maxSats, 234000);
+		}
+		assert.equal(own.record().leaving, undefined);
+	});
+
 	await t.test('while a switch of the channel is still being signed it does not close, and the wallet asks again by itself', async () => {
 		const own = await opened({ closes: 'busy' });
 		await agreed(own);
