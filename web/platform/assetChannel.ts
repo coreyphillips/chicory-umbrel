@@ -145,14 +145,14 @@ export const channelWords = {
     waiting: 'The channel cannot be used now. The wallet waits for its primary node.',
     closing: 'The channel is closing. What is yours in it comes back to this wallet.',
     closed: 'The channel is closed. What is yours in it comes back to this wallet once the closing is confirmed.',
-    forced: `${alone} What is yours in it comes back to this wallet by itself. ${late}`,
+    forced: ({ lost }) => `${alone} What is yours in it comes back to this wallet${lost ? ', but for a payment that was on its way' : ''}. ${late}`,
     switching: 'The channel is switching, and carries no payment until that is done.',
     held: 'The channel is held because of a switch, and carries no payment any more. Take the money out.',
     unread: 'What is in the channel cannot be read now. The wallet keeps trying.',
     trouble: ({ lost }) =>
       lost
         ? `${older} ${lost === 'asset' ? 'Ask the operator of the primary node to end it. If you still hold the asset in it, this version of Chicory can bring back neither the asset nor the bitcoin beside it.'
-          : 'The primary node has to end it. Then the bitcoin of yours in it comes back by itself, unless the channel was switched after this data was written.'} Keep this wallet, and let Chicory run.`
+          : 'The primary node has to end it. Then the bitcoin of yours in it comes back by itself, but for a payment that was on its way, and unless the channel was switched after this data was written.'} Keep this wallet, and let Chicory run.`
         : 'The data of this wallet is older than its channel, so the primary node ends the channel. This version of Chicory cannot bring back what is yours in it yet. Keep this wallet.',
   } satisfies Record<Channel['step'], string | ((channel: Channel) => string)>,
   /** The end of a channel that went further than this disk, where the wallet does not find its part. */

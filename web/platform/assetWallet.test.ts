@@ -12,6 +12,7 @@ import {
   review, sending, TO, turning, wallet,
 } from './assetWallet.fixture.ts';
 import { useAssetWallet, useAssetWalletRow } from './useAssetWallet.ts';
+import { waitOf } from '../../server/asset-rules.js';
 
 const seen = (one: AssetWalletState | null, over: Partial<Seen> = {}): Seen => ({
   network: 'regtest', online: true, unreadable: false, overview: { networks: ['regtest'], making: [], wallets: one ? [one] : [] },
@@ -88,7 +89,7 @@ test('every state of the server has one face', () => {
 });
 
 test('while the Bitcoin server does not give what the wallet goes by, the page says so at the top and what helps', () => {
-  const NO_ANSWER = 'Its Bitcoin server does not give this wallet what it needs to check blocks. What waits for a block goes on when the server does.';
+  const NO_ANSWER = 'Its Bitcoin server does not do what this wallet needs of it. What waits for the server goes on when it does.';
   const SILENT = 'The newest block that this wallet knows is more than a day old. What waits for a block goes on when its Bitcoin server gives new ones.';
   const CHOOSE = 'If this stays so, choose another Bitcoin server for your other wallet in Settings, under Network & servers. This page then offers to use it here too.';
   const blind = (code: string) => ruled({ module: { primary: node, limits, failing: [{ step: 'offers', code: 'PEER_UNREACHABLE' }, { step: 'blocks', code }] } });
@@ -106,6 +107,15 @@ test('while the Bitcoin server does not give what the wallet goes by, the page s
   const waits = { code: 'CHAIN_NO_ANSWER', sinceMs: 0 };
   assert.deepEqual(top(ruled(), { coins: beside({ channel: channel('closing', { waits }) }) }), [NO_ANSWER, true, null, CHOOSE]);
   assert.deepEqual(top(ruled(), { coins: beside({ channel: channel('switching'), switching: turning({ waits }) }) }), [NO_ANSWER, true, null, CHOOSE]);
+  // It can give every block, and not take the transaction that ends a channel, or one that claims what is left of it to this wallet.
+  const REFUSED_MS = 660000;
+  for (const row of [
+    { channelId: 'c1', exit: { waitsFor: 'server', since: Date.now() - REFUSED_MS } },
+    { channelId: 'c1', closeStatus: { over: false, outputs: [{ kind: 'balance', waitsFor: 'server' }] } },
+  ]) {
+    const refused = channel('forced', { owedSats: 150000, waits: waitOf(row, null, () => REFUSED_MS)! });
+    assert.deepEqual(top(ruled(), { coins: beside({ channel: refused }) }), [NO_ANSWER, true, null, CHOOSE], Object.keys(row).at(-1));
+  }
   // Any other word is no fault of the server, and what is worse than it goes first.
   assert.deepEqual(top(blind('PEER_UNREACHABLE')), [words.running, false, null, null]);
   assert.deepEqual(top(ruled(), { coins: beside({ channel: channel('forced', { waits: { code: 'EXIT_FEES_HIGH', sinceMs: 0 } }) }) }), [words.running, false, null, null]);

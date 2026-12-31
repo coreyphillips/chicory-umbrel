@@ -54,7 +54,7 @@ const BITCOIN = 'bitcoin';
 
 const waiting: Record<string, string> = {
   EXIT_COIN_SHORT:
-    'The transaction that ends the channel needs a confirmed coin of this wallet that pays more for it, and there is none. Send some bitcoin to this wallet, as this page says under Deposit.',
+    'What brings the money of the channel back to this wallet needs a confirmed coin that pays its fee, and there is none. Send some bitcoin to this wallet, as this page says under Deposit.',
   EXIT_FEES_HIGH: 'Blocks cost much now. This goes on by itself once they cost less.',
   CHAIN_NO_ANSWER: 'This waits for the Bitcoin server, as this page says at the top.',
   CHAIN_SILENT: 'This waits for the Bitcoin server, as this page says at the top.',

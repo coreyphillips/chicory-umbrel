@@ -132,9 +132,9 @@ export const words = {
     CANNOT_START_HERE:
       'This wallet can never start here again. Its files were copied, moved, restored or damaged. Write its words down before you remove it: another bitcoin wallet app that takes these words shows the bitcoin on the chain. An asset, and what was in a channel, do not come back that way.',
   } as Record<string, string>,
-  /** It runs, and its Bitcoin server does not give what it goes by. */
+  /** It runs, and its Bitcoin server does not give what it goes by, or does not take what it sends. */
   blind: {
-    CHAIN_NO_ANSWER: 'Its Bitcoin server does not give this wallet what it needs to check blocks. What waits for a block goes on when the server does.',
+    CHAIN_NO_ANSWER: 'Its Bitcoin server does not do what this wallet needs of it. What waits for the server goes on when it does.',
     CHAIN_SILENT: 'The newest block that this wallet knows is more than a day old. What waits for a block goes on when its Bitcoin server gives new ones.',
   },
   start: 'Start the wallet',
@@ -656,7 +656,7 @@ function sendingFace({ coins }: Seen): WalletFace['sending'] {
   };
 }
 
-/** Why nothing that waits for a block goes on: what the module could not do last, or what a channel or a switch waits for. */
+/** Why nothing goes on that the Bitcoin server has a part in: what the module could not do last, or what a channel or a switch waits for. */
 function blindness({ module }: AssetWalletState, coins: Coins | null) {
   const { channel, switching } = coins ?? {};
   const found = [...(module?.failing ?? []), channel?.waits, switching?.status === 'agreed' ? switching.waits : undefined];

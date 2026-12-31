@@ -5,12 +5,14 @@ import { channelFace, leavingFace } from './assetChannel.ts';
 import type { Channel, ChannelFace, Leaving, Opening } from './assetChannel.ts';
 import { words } from './assetWallet.ts';
 import { unitsText } from './assetAmounts.ts';
+import { waitOf } from '../../server/asset-rules.js';
 import { agreed, beside, channel, coins, dollars, limits, noDollars, opening, plan, review, sending, TO } from './assetWallet.fixture.ts';
 
 const { channel: text, leaving: out } = words;
 const BLOCK = 'A block comes about every ten minutes.';
 const STEPS = Object.keys(text.steps) as Channel['step'][];
 const DOLLARS = unitsText('25695', dollars);
+const FORCED = 'The channel was ended by one side alone. What is yours in it comes back to this wallet. That can take a day or longer, and Chicory has to run all that time.';
 /** What is said of a channel that has gone further than this disk, where the engine says no more of it. */
 const TROUBLE = 'The data of this wallet is older than its channel, so the primary node ends the channel. ' +
   'This version of Chicory cannot bring back what is yours in it yet. Keep this wallet.';
@@ -77,13 +79,13 @@ test('a channel is what the wallet and the chain say of it', () => {
     [inAsset('held'), text.steps.held, size, [], null, true],
     [inAsset('unread'), text.steps.unread, size, []],
     [channel('closed', { owedSats: 271493 }), text.steps.closed, [['Coming back', '271,493 sats']], [text.slow]],
-    [channel('forced', { owedSats: 270709 }), text.steps.forced, [['Coming back', '270,709 sats']], [text.slow]],
+    [channel('forced', { owedSats: 270709 }), FORCED, [['Coming back', '270,709 sats']], [text.slow]],
     [channel('closed', { owedSats: 0 }), text.steps.closed, [], [text.slow]],
-    [channel('forced', { owedSats: 0 }), text.steps.forced, [], [text.slow]],
-    [inAsset('forced', { oursSats: null, owedSats: null, units: true }), text.steps.forced, [['Coming back', DOLLARS]], [text.slow, text.liesWith]],
-    [inAsset('forced', { owedSats: 5719, units: false }), text.steps.forced, [['Coming back', '5,719 sats']], [text.slow]],
-    [channel('forced', { oursSats: null, owedSats: null, units: true, asset: null }), text.steps.forced, [], [text.slow, text.liesWith]],
-    [channel('forced', { oursSats: null, owedSats: null, units: false }), text.steps.forced, [], [text.slow]],
+    [channel('forced', { owedSats: 0 }), FORCED, [], [text.slow]],
+    [inAsset('forced', { oursSats: null, owedSats: null, units: true }), FORCED, [['Coming back', DOLLARS]], [text.slow, text.liesWith]],
+    [inAsset('forced', { owedSats: 5719, units: false }), FORCED, [['Coming back', '5,719 sats']], [text.slow]],
+    [channel('forced', { oursSats: null, owedSats: null, units: true, asset: null }), FORCED, [], [text.slow, text.liesWith]],
+    [channel('forced', { oursSats: null, owedSats: null, units: false }), FORCED, [], [text.slow]],
     [channel('closed', { owedSats: null, units: null }), text.unknown, [], []],
     [channel('closed', { owedSats: null, units: null, looks: true }), 'The channel is closed. The wallet is looking for what came back of it.', [], []],
     [channel('forced', { owedSats: null, units: null }), text.unknown, [], []],
@@ -94,7 +96,7 @@ test('a channel is what the wallet and the chain say of it', () => {
 
 const HOUR = 3600000;
 const SERVER = 'This waits for the Bitcoin server, as this page says at the top.';
-const COIN = 'The transaction that ends the channel needs a confirmed coin of this wallet that pays more for it, and there is none. ' +
+const COIN = 'What brings the money of the channel back to this wallet needs a confirmed coin that pays its fee, and there is none. ' +
   'Send some bitcoin to this wallet, as this page says under Deposit.';
 const COSTS = 'Blocks cost much now. This goes on by itself once they cost less.';
 const RAISED = 'If the fee turns out too low, the wallet raises it by itself with the bitcoin beside the channel.';
@@ -123,6 +125,13 @@ test('what a channel waits for beside its blocks is one sentence, and after ten 
   // Only for the coin can somebody do something.
   const wrong = (code: string) => channelFace(beside({ channel: channel('forced', { waits: { code, sinceMs: 0 } }) }))!.wrong;
   assert.deepEqual(['EXIT_COIN_SHORT', 'EXIT_FEES_HIGH', 'CHAIN_NO_ANSWER'].map(wrong), [true, false, false]);
+});
+
+test('what claims the money of an end can lack a coin too, once that end is in a block', () => {
+  const lacks = waitOf({ channelId: 'c1', closeStatus: { over: false, outputs: [{ kind: 'balance', waitsFor: 'coin' }] } }, null, () => 0);
+  const { says, wrong, notes } = channelFace(beside({ channel: channel('forced', { owedSats: 150000, waits: { ...lacks!, helpSats: 5000 } }) }), limits)!;
+  // Neither is it the transaction that ended the channel that waits, nor does the money come without somebody.
+  assert.deepEqual([says, wrong, notes], [FORCED, true, [COIN]]);
 });
 
 test('where the network has rules for this wallet, a fee that turns out too low is raised, and only at an end by one side', () => {
@@ -162,7 +171,8 @@ test('of a channel of which this disk has only older data the page says what com
   const older = 'The data of this wallet is older than its channel, so the wallet cannot close the channel itself. ';
   const keep = ' Keep this wallet, and let Chicory run.';
   for (const [lost, says] of [
-    ['bitcoin', older + 'The primary node has to end it. Then the bitcoin of yours in it comes back by itself, unless the channel was switched after this data was written.' + keep],
+    ['bitcoin', older + 'The primary node has to end it. Then the bitcoin of yours in it comes back by itself, but for a payment that was on its way, ' +
+      'and unless the channel was switched after this data was written.' + keep],
     ['asset', older + 'Ask the operator of the primary node to end it. If you still hold the asset in it, this version of Chicory can bring back neither the asset nor the bitcoin beside it.' + keep],
   ] as const) {
     const live = channel('trouble', { oursSats: null, theirsSats: null, lost });
@@ -178,7 +188,9 @@ test('of a channel of which this disk has only older data the page says what com
   const over = (more: Partial<Channel>) => channel('forced', { oursSats: null, owedSats: null, units: false, ...more });
   for (const lost of ['asset', 'bitcoin'] as const) for (const under of [limits, null]) {
     const found = channelFace(beside({ channel: over({ lost }) }), under)!;
-    assert.deepEqual([found.says, found.wrong, found.figures, found.notes], [text.steps.forced, false, [['Coming back', 'not known now']], []]);
+    assert.deepEqual([found.says, found.wrong, found.figures, found.notes], [
+      'The channel was ended by one side alone. What is yours in it comes back to this wallet, but for a payment that was on its way. ' +
+      'That can take a day or longer, and Chicory has to run all that time.', false, [['Coming back', 'not known now']], []]);
     assert.deepEqual(leavingFace(beside({ channel: over({ lost }), leaving: agreed('FORCED') }), under)!.notes, [out.goesOn]);
     // Where the wallet does not find its part, nothing says that it comes back.
     const stays = 'because its data is older than the channel. This version of Chicory cannot bring that back. Keep this wallet.';

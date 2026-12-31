@@ -243,8 +243,9 @@ the numbers of `server/asset-rules.js` hold:
 
 Where the engine says that a channel went further than the data on this disk
 (`localDataLoss`), its figures are 0 because nobody knows them, and are not shown.
-Only the primary can end such a channel. What it held in bitcoin then comes back.
-Of a channel with an asset in it nothing does in this version.
+Only the primary can end such a channel. What it held in bitcoin then comes back,
+but for a payment that was on its way. Of a channel with an asset in it nothing
+does in this version.
 
 `server/asset-channel.js` does one step at a time. It writes down what the owner
 agreed to and the name of the next call. Everything else it reads from the
