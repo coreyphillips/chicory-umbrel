@@ -684,6 +684,39 @@ test('the way out from an asset', async (t) => {
 		await own.until((page) => page.channel?.step === 'confirming');
 	});
 
+	await t.test('after one of which nothing came back the next channel is as any other, however the engine lists them', async () => {
+		for (const ids of [['1', '2', '3'], ['3', '2', '1']]) {
+			const own = await opened({ tells: true, idFrom: ids[0] });
+			const next = async (idFrom) => {
+				Object.assign(own.says, { idFrom, lost: false, ends: undefined });
+				own.chain.deposit(DEPOSIT);
+				await own.block();
+				await own.again();
+				await own.block(3);
+				await own.until(({ channel }) => channel?.step === 'open' && channel.theirsSats > 0);
+			};
+			const leaves = async () => {
+				const { leaving: { requestId, leastSats } } = await own.leave();
+				const before = own.chain.paidTo(TO).length;
+				const { opening } = await own.until((page) => { own.chain.mine(); return !page.leaving; }, { steps: 30 });
+				assert.deepEqual([own.chain.paidTo(TO).length, own.chain.paidTo(TO).at(-1) >= leastSats, !!requestId], [before + 1, true, true]);
+				return opening;
+			};
+			assert.deepEqual(await leaves(), { waits: 'ENDED', tries: 1 }, 'a first one, that came home');
+
+			await next(ids[1]);
+			await agrees(own);
+			await own.block(3);
+			await own.until(({ channel }) => channel.asset && channel.step === 'open');
+			Object.assign(own.says, { lost: true, ends: 'force' });
+			await own.step();
+			assert.deepEqual((await own.block()).opening, { waits: 'ENDED', tries: 1, untold: true }, 'the second is the last one now');
+
+			await next(ids[2]);
+			assert.deepEqual(await leaves(), { waits: 'ENDED', tries: 1 }, 'and the third came home');
+		}
+	});
+
 	await t.test('and the bitcoin does once all of the asset was spent', async () => {
 		const { own, leaving: { requestId } } = await older(true);
 		assert.deepEqual(told(await own.page()), ['trouble', 'asset', undefined, null, undefined, 'TROUBLE', undefined]);

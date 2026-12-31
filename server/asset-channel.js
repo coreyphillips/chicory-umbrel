@@ -72,6 +72,9 @@ const came = (end) => end?.depth > 0;
 /** Whether nothing is waited for any more. What still needs a coin of the wallet would not get it once all are sent away. */
 const home = ({ row, end }) => came(end) && !wantsCoin(row);
 const endedAlone = ({ row, end }) => end?.alone ?? row.state !== 'CLOSED';
+const endedAt = ({ end: { height } }) => (height > 0 ? height : Infinity);
+/** Of channels whose ends are known the one that ended last, if there is any. One without a block yet is later than all others. */
+const endedLast = (ends) => ends.reduce((last, one) => (last && endedAt(last) >= endedAt(one) ? last : one), undefined);
 /** Whether a payment that was on its way at the end can still come back. */
 const paysStill = ({ htlcCount, closeStatus }) => htlcCount > 0 && closeStatus?.over !== true;
 /** With all of an asset spent it costs less than the way back and the closing together. */
@@ -397,7 +400,8 @@ class AssetChannel {
 		const waits = (code, more) => ({ opening: { waits: code, tries, ...more } });
 		if (rec.phrasePending || !rec.primary || !ends.every(home)) return {};
 		// Money that came back from a channel goes into another one only when somebody wants that.
-		if (rows.length !== after) return waits('ENDED', untold(rows.at(-1)) ? { untold: true } : {});
+		const last = endedLast(ends);
+		if (rows.length !== after) return waits('ENDED', last && untold(last.row) ? { untold: true } : {});
 		const { called } = asset;
 		const unheard = !!called && called.key === key && called.proc === rt.proc && !called.answered;
 		if (tries >= OPENINGS && !unheard) return waits('FAILED');
@@ -507,7 +511,8 @@ class AssetChannel {
 		this._stuck(rt, false);
 		if (ends.some(({ end }) => !end)) return { waits: ends.some(({ asked, end }) => asked && !end) ? 'UNKNOWN' : 'LOOKING' };
 		if (ends.some((one) => !home(one) && !untold(one.row))) return { waits: channel.step === 'forced' ? 'FORCED' : 'CLOSED' };
-		if (ends.some(({ end }) => end.unsure)) return { waits: 'UNSURE' };
+		// What came back of an earlier one does not hold up the way out of this one.
+		if (endedLast(ends)?.end.unsure) return { waits: 'UNSURE' };
 
 		const last = !!rec.leaving.sending && rec.leaving.sending === rec.sending;
 		const done = () => this.assets._save(rec, { leaving: null });

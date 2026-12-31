@@ -1311,7 +1311,8 @@ test('what the chain says of an end', async (t) => {
 		};
 		const row = { state, fundingTxid: funding.getId(), fundingOutputIndex: 1, localBalanceSats };
 		const ask = async (questions) => questions.map(([method, ...params]) => chain.answer(method, params));
-		return { chain, funding, spend, row, end: (...own) => endOf(ask, row, new Set(own.map((tx) => tx.getId())), row.module) };
+		const read = (own) => endOf(ask, row, new Set(own.map((tx) => tx.getId())), row.module);
+		return { chain, funding, spend, row, end: async (...own) => { const { height, ...rest } = await read(own); return rest; }, at: async (...own) => (await read(own)).height };
 	};
 	const plain = { units: false, turned: false, unsure: false };
 	const none = { ...plain, depth: 0, owedSats: 50000, txids: [], alone: null };
@@ -1338,7 +1339,8 @@ test('what the chain says of an end', async (t) => {
 
 	// It is judged by the chain, whatever word the engine has for it.
 	for (const state of ['FORCE_CLOSED', 'CLOSED']) await t.test('ended alone, it is home when all that is ours has come, and as deep as the last of it: ' + state, async () => {
-		const { chain, funding, end } = channel(50000, state);
+		const { chain, funding, end, at } = channel(50000, state);
+		assert.equal(await at(), undefined);
 		const send = (from, vout, ...outputs) => transaction([{ txid: from.getId(), vout }], outputs);
 		const commitment = numbered(send(funding, 1, [locked('a'), 330], [locked('b'), 330], [locked('late'), 20000], [locked('ours'), 28840], [locked('primary'), 50000]));
 		const first = send(commitment, 2, [ours('first'), 19000]);
@@ -1356,6 +1358,7 @@ test('what the chain says of an end', async (t) => {
 		chain.mine(4);
 		assert.equal((await end(first, second)).depth, 4);
 		assert.equal((await end(second)).depth, 0);
+		assert.equal(await at(first, second), chain.get(commitment.getId()).height, 'the block of the end itself, whenever our part came');
 	});
 
 	for (const [localSats, payment] of [[20000, 45000], [50000, 20000]]) await t.test(`a payment of ${payment} sats that comes back before our part is not taken for it`, async () => {

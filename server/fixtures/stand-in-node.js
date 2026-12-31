@@ -227,11 +227,12 @@ const NAMED = ['POST /channel/open-v2', 'POST /keysend'];
  * its end where that is bitcoin alone. With units in it, it finds nothing.
  * With `limits` it is a wallet under mainnet's rules. One that `tells` says
  * of a close where our part of it is. `failing` is what its module cannot do,
- * and `row` what its engine says more of each channel.
+ * `row` what its engine says more of each channel, and `idFrom` what the ID of
+ * its next one begins with.
  */
 function node({ disk, memory, chain, says, peer }) {
 	const { primary = false, converts = true, opens, pays, closes, forces, ends, sweeps = true, sees = true, runs = true, rate = 2, trouble = false, lost = false,
-		limits, tells = false, failing = [], row: more } = says;
+		limits, tells = false, failing = [], row: more, idFrom = '' } = says;
 	const now = disk.read('node') ?? { openings: [], payments: [], frozen: {} };
 	const save = () => disk.write('node', now);
 	const paymentsOf = ({ id }, status) => sum(now.payments.filter((one) => one.channel === id && one.status === status), ({ sats }) => sats);
@@ -257,7 +258,7 @@ function node({ disk, memory, chain, says, peer }) {
 		const { txid, sats, units } = turns.sideOf(opening);
 		end(opening, 'FORCE_CLOSED',
 			[[locked('a'), 330], [locked('b'), 330], [locked('part' + opening.id), sats - fee - 660], [locked('primary'), opening.sats - sats]], txid);
-		Object.assign(opening, { delay: byThem ? 0 : DELAY, back: { units: lost ? 0 : units }, untold: lost && units > 0 });
+		Object.assign(opening, { delay: byThem ? 0 : DELAY, back: { units: lost ? 0 : units }, lost, untold: lost && units > 0 });
 	};
 	const claim = (opening) => {
 		if (!sweeps || trouble || opening.untold || opening.state !== 'FORCE_CLOSED' || chain.depth(opening.end) <= opening.delay) return;
@@ -272,15 +273,20 @@ function node({ disk, memory, chain, says, peer }) {
 	const row = (opening) => {
 		const state = trouble ? 'ERRORED' : opening.state ?? (lost || turns.held(opening) ? 'ERRORED' : !opening.signed ? 'AWAITING_TX_SIGNATURES' : opening.closing ? 'SHUTTING_DOWN'
 			: !isOpen(opening) ? 'AWAITING_FUNDING_CONFIRMED' : !primary ? 'AWAITING_REESTABLISH' : opening.units ? 'CHANNEL_READY' : 'NORMAL');
-		const unknown = trouble || lost;
+		// Once the engine knows that its data is older it says so for good.
+		const older = lost || opening.lost;
+		const unknown = trouble || older;
 		return { channelId: opening.id, peerPubkey: opening.peer, state, isOpener: true, capacitySats: opening.sats, localBalanceSats: unknown ? 0 : here(opening),
 			remoteBalanceSats: unknown ? 0 : theirs(opening), fundingTxid: opening.txid, fundingOutputIndex: 0,
-			htlcCount: inFlight(opening), htlcUsable: state === 'NORMAL', ...turns.row(opening), ...((tells || lost) && opening.state && { closeStatus: closeOf(opening) }),
-			...(lost && { localDataLoss: true }), ...more };
+			htlcCount: inFlight(opening), htlcUsable: state === 'NORMAL', ...turns.row(opening), ...((older || (tells && opening.state)) && { closeStatus: closeOf(opening) }),
+			...(older && { localDataLoss: true }), ...more };
 	};
-	const closeOf = ({ end: closingTxid, home, state, untold }) => (untold ? { closingTxid, over: false } : { closingTxid, over: chain.depth(home ?? '') >= 6,
-		outputs: [{ kind: 'balance', txid: closingTxid, ...(state === 'FORCE_CLOSED' && home && { spendingTxid: home, spendingHeight: chain.get(home)?.height ?? 0 }) }] });
+	// Of a channel that went further than this disk the engine has one also before anything ended it, and lists no outputs then either.
+	const closeOf = ({ end: closingTxid, home, state, untold }) => ({ closingTxid, confirmationHeight: Math.max(0, chain.get(closingTxid)?.height ?? 0),
+		...(!state || untold ? { over: false } : { over: chain.depth(home ?? '') >= 6,
+			outputs: [{ kind: 'balance', txid: closingTxid, ...(state === 'FORCE_CLOSED' && home && { spendingTxid: home, spendingHeight: chain.get(home)?.height ?? 0 }) }] }) });
 	const find = ({ channelId }) => now.openings.find(({ id }) => id === channelId);
+	const unknown = now.openings.filter(({ state, untold }) => (state ? untold : lost));
 
 	// What went on by itself since the last request.
 	for (const payment of now.payments) if (payment.status === 'PENDING' && primary && pays !== 'PENDING') payment.status = pays === 'FAILED' ? 'FAILED' : 'COMPLETED';
@@ -325,9 +331,10 @@ function node({ disk, memory, chain, says, peer }) {
 		'GET /liquidity': () => ({ maxSendableSats: live() && !turns.isAsset(live()) && row(live()).state === 'NORMAL' ? here(live()) : 0 }),
 		'POST /wallet/refresh': () => ({}),
 		'GET /balance': () => ({ onchain: sum(own['GET /utxos'](), ({ valueSats }) => valueSats), lightning: live() && !lost ? here(live()) : 0,
-			...(lost && (live() || now.openings.some(({ untold }) => untold)) && { unknownBalanceChannels: 1 }) }),
+			...(unknown.length && { unknownBalanceChannels: unknown.length }) }),
 		'GET /transactions': () => transactionsOn(chain),
-		'GET /channels': () => [...now.openings.map(row), ...(memory.talking ? [{ channelId: memory.talking.id, peerPubkey: peer, state: 'DUAL_FUNDING_V2', isOpener: true,
+		// The engine lists them by their IDs, whichever came first.
+		'GET /channels': () => [...now.openings.toSorted((a, b) => (a.id < b.id ? -1 : 1)).map(row), ...(memory.talking ? [{ channelId: memory.talking.id, peerPubkey: peer, state: 'DUAL_FUNDING_V2', isOpener: true,
 			capacitySats: memory.talking.sats, localBalanceSats: memory.talking.sats, remoteBalanceSats: 0, htlcCount: 0 }] : [])],
 		'POST /channel/funding-quote'({ peerPubkey, satsPerVbyte }) {
 			if (!primary || peerPubkey !== peer) return refuse('PEER_NOT_CONNECTED');
@@ -348,7 +355,7 @@ function node({ disk, memory, chain, says, peer }) {
 			}
 			const left = sum(inputs, ({ valueSats }) => valueSats) - sats - openFee(inputs.length, feerate);
 			if (left < 0) return refuse('INSUFFICIENT_FUNDS');
-			const id = crypto.randomBytes(32).toString('hex');
+			const id = idFrom + crypto.randomBytes(32).toString('hex').slice(idFrom.length);
 			const taken = inputs.map(({ txid, vout }) => txid + vout);
 			if (opens !== 'fails') for (const input of taken) {
 				now.frozen[input] = Date.now();

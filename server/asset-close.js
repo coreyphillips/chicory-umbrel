@@ -63,7 +63,8 @@ async function closersOf(ask, txids, channels) {
  * wallet's transactions. `depth` counts the blocks on all of the end, and is 0
  * until our part is in the wallet. `owedSats` is what the wallet does not see
  * yet, and `txids` what brings the rest. `alone` is that one side ended it,
- * and null while nothing has.
+ * and null while nothing has. `height` is that of the block with it, for the
+ * order of several, which the engine lists by their IDs.
  *
  * `units` is that an asset came back. Only the asset module sees that it is
  * all there: `settled` is that it waits for nothing more, and `lies` that units
@@ -117,7 +118,7 @@ async function endOf(ask, row, own, { settled = true, lies = false } = {}) {
 		return { alone: null, depth: 0, owedSats, txids: [], units: candidate && !localDataLoss ? null : auxiliary, turned, unsure: false };
 	}
 	const alone = byOneSide(end.tx);
-	const told = { alone, units: turned && !localDataLoss ? conversion.direction === 'to-asset' : auxiliary, turned };
+	const told = { alone, units: turned && !localDataLoss ? conversion.direction === 'to-asset' : auxiliary, turned, height: end.height };
 	/** What only others can say is waited for, but not for ever. */
 	const unless = (sure, owedSats, came) => {
 		const depth = Math.min(...came.map(depthOf));
