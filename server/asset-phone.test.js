@@ -1192,14 +1192,15 @@ test('what goes wrong reaches the phone as a code and a sentence that are known'
 	await t.test('and one that does not run says so in its own words', async () => {
 		const { own, phone } = await paired(t);
 		own.rt.asset.ready = false;
-		own.rt.asset.reason = { code: 'START_FAILED', message: PRIVATE, retrying: true };
 		const before = own.events.length;
-		for (const [action, , , right] of ACTIONS) {
+		for (const [retrying, says] of [[true, 'This wallet does not run right now. Chicory on Umbrel is starting it again.'],
+			[false, 'This wallet did not start. Open it in Chicory on Umbrel to see why.']]) for (const [action, , , right] of ACTIONS) {
+			own.rt.asset.reason = { code: 'START_FAILED', message: PRIVATE, retrying };
 			if (!right || ['getConversion', 'convert', 'send', 'receive'].includes(action)) continue;
 			const args = { getReceiveStatus: [{ paymentHash: HASH, uri: invoice, bitcoinTracking: 'lightning-only' }], prepareSend: [{ request: invoice }], quoteMax: [{ request: invoiceOf() }] }[action]
 				?? ACTIONS.find(([one]) => one === action)[1];
 			const { error, message } = await phone.ask(action, ...args);
-			assert.deepEqual([error, message], ['NOT_READY', 'This wallet did not start. Open it in Chicory on Umbrel to see why.'], action);
+			assert.deepEqual([error, message], ['NOT_READY', says], action);
 		}
 		own.rt.asset.reason = { code: 'ELECTRUM_UNREACHABLE', message: 'x', retrying: true };
 		assert.equal((await phone.ask('snapshot')).message, 'Its Electrum server does not answer. The wallet starts when the server does.');

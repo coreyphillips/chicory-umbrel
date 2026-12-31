@@ -137,6 +137,7 @@ const STEPS = new Map(Object.entries({
 	OFFER_OVER: 'QUOTE_EXPIRED',
 	REVIEW_GONE: 'QUOTE_EXPIRED'
 }));
+const STARTS_AGAIN = 'This wallet does not run right now. Chicory on Umbrel is starting it again.';
 const isKnown = (code) => WORDS.has(code) || assetMessage(code) !== UNKNOWN;
 const wordsOf = (code) => WORDS.get(code) ?? assetMessage(code);
 
@@ -172,7 +173,7 @@ function createAssetPhones(assets) {
 
 	const unready = (walletId) => {
 		const { ready, reason } = assets._live(walletId).asset;
-		return ready ? null : REASONS[reason?.code] ?? WORDS.get('NOT_READY');
+		return ready ? null : REASONS[reason?.code] ?? (reason?.retrying ? STARTS_AGAIN : WORDS.get('NOT_READY'));
 	};
 
 	/** The daemon's answer. Of a refusal its code alone counts, and nothing that the daemon wrote goes on. */
