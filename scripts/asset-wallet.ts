@@ -824,6 +824,8 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     for (const [name, its] of [
       ['end-coin', beside({ channel: endsNow('EXIT_COIN_SHORT', { waits: { code: 'EXIT_COIN_SHORT', sinceMs: HOURS, helpSats: 5000 } }) })],
       ['end-coin-leaving', beside({ channel: endsNow('EXIT_COIN_SHORT', { waits: { code: 'EXIT_COIN_SHORT', sinceMs: 0, helpSats: 5000 } }), leaving: agreed('FORCED') })],
+      ['end-coin-comes', beside({ arrivingSats: 5000, channel: endsNow('EXIT_COIN_SHORT', { waits: { code: 'EXIT_COIN_SHORT', sinceMs: HOURS, helpSats: 5000, comes: true } }) })],
+      ['end-asset', beside({ channel: inAsset('forced', { ...ended, units: true }) })],
       ['end-fees', beside({ channel: endsNow('EXIT_FEES_HIGH', { waits: { code: 'EXIT_FEES_HIGH', sinceMs: 60 * 3600000 } }) })],
       ['end-server', beside({ channel: endsNow('CHAIN_NO_ANSWER') })],
       ['end-raised', beside({ channel: channel('forced', { owedSats: 170709 }), leaving: agreed('FORCED') })],
@@ -840,8 +842,11 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
       ['lost-ended', coins({ confirmedSats: 25000, freeSats: 25000, opening: opening('ENDED', { untold: true }) })],
       ['leaving-busy', beside({ leaving: agreed('BUSY') })],
       ['leaving-alone', beside({ channel: channel('waiting'), leaving: agreed('PRIMARY', { force: { aboutSats: 189020, leastSats: 168340, why: 'HOLDS', units: false } }) })],
+      ['leaving-alone-asset', beside({ channel: inAsset('waiting'), leaving: agreed('PRIMARY', { force: { ...few, why: 'HOLDS', units: true } }) })],
       ['leaving-high-fee', beside({ channel: inAsset('open'),
         leaving: review({ heldSats: 122680, assetSats: 89880, switchSats: 22500, highFee: true, unpaid: 0, aboutSats: 121940, leastSats: 97140 }) })],
+      ['leaving-first-high-fee', beside({ channel: inAsset('open'),
+        leaving: { ...agreed('LESS', { why: 'FIRST', now: { aboutSats: 121940, leastSats: 97140 }, highFee: true }), leastSats: null } as Coins['leaving'] })],
       ['leaving-kept', coins({ confirmedSats: 200000, freeSats: 170000, held: { sats: 30000, by: 'END' },
         leaving: agreed('KEPT', { keptSats: 30000, by: 'END', now: { aboutSats: 169780, leastSats: 169560 } }) })],
     ] as [string, Coins][]) {
@@ -849,10 +854,12 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
       const leaves = leavingFace(its, limits);
       const parts = [channelFace(its, limits), leaves, switchFace(its)].flatMap(part => (part ? [part.says, ...part.notes] : []));
       for (const text of [...parts, ...(leaves?.force?.notes ?? [])]) if (text) await says(text);
-      // An address stands beside the end that lacks a coin, and where there is neither a channel nor a way out.
-      const wants = its.channel?.waits?.code === 'EXIT_COIN_SHORT';
+      // An address stands beside the end that lacks a coin, until one is on its way, and where there is neither a channel nor a way out.
+      const waits = its.channel?.waits;
+      const wants = waits?.code === 'EXIT_COIN_SHORT' && !waits.comes;
       await expect(code).toHaveCount(wants || (!its.channel && !its.leaving) ? 1 : 0);
       if (wants) await says(words.deposit.help(5000));
+      if (waits?.comes) await says(words.deposit.comes);
       await soundThere(name);
     }
     show(main(), beside({ ...fits, freeSats: 25000, channel: unsaidOf('trouble', 'bitcoin') }));
