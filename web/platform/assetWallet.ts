@@ -110,7 +110,8 @@ export const words = {
   /** Of a wallet with real money: what else is true of it, before and after what is true of any. */
   mainnet: {
     first: 'This kind of wallet is new, and has hardly been used with real money.',
-    last: 'An older version of Chicory cannot run this wallet, and nobody watches its channel then, so take the money out before you go back to one.',
+    last:
+      'Never leave Chicory off for a day or longer while there is a channel: the primary node could then take what is yours in it. An older version of Chicory cannot run this wallet, and nobody watches its channel then, so take the money out before you go back to one.',
     understood: 'I understand that I can lose the money in the channel of this wallet.',
   },
   warning:
