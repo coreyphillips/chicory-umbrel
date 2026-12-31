@@ -271,7 +271,7 @@ class AssetChannel {
 			rows = await this._ask(rec, 'GET', '/channels');
 		}
 		const live = rows.find((row) => !over(row));
-		const ends = rows.filter(over).map((row) => ({ row, end: asset.ends.get(row.channelId)?.end ?? null }));
+		const ends = rows.filter(over).map((row) => ({ row, asked: asset.ends.has(row.channelId), end: asset.ends.get(row.channelId)?.end ?? null }));
 		const now = { rec, rt, rows, live, beside: keepsSome(live), ends, state, turn, limits: asset.info?.limits ?? null,
 			away: !asset.info?.primary?.connected, ...held };
 		const channel = live ? await this._standing(now) : ending(ends, state);
@@ -481,7 +481,7 @@ class AssetChannel {
 			return { act: act ?? note, ...more, ...(why && { force: { why, ...forced(now, channel, rate) } }) };
 		}
 		this._stuck(rt, false);
-		if (ends.some(({ end }) => !end)) return { waits: 'UNKNOWN' };
+		if (ends.some(({ end }) => !end)) return { waits: ends.some(({ asked, end }) => asked && !end) ? 'UNKNOWN' : 'LOOKING' };
 		if (!ends.every(home)) return { waits: channel.step === 'forced' ? 'FORCED' : 'CLOSED' };
 		if (ends.some(({ end }) => end.unsure)) return { waits: 'UNSURE' };
 
@@ -732,10 +732,11 @@ const onlyBitcoin = (state, { channelId, htlcCount }) => state?.close?.channelId
 function ending(ends, state) {
 	const last = ends.findLast((one) => !home(one));
 	if (!last) return null;
-	const { row, end } = last;
+	const { row, asked, end } = last;
 	// The engine goes on with the figures from before a switch, whichever side of it comes back.
 	const known = !switched(row) || (end?.alone !== null && end?.units === false && !end.turned);
-	return { step: endedAlone(last) ? 'forced' : 'closed', sizeSats: row.capacitySats, oursSats: known ? row.localBalanceSats : null,
+	// `looks` is that the server was not asked yet, which is no reason to say that nobody knows.
+	return { ...(!asked && { looks: true }), step: endedAlone(last) ? 'forced' : 'closed', sizeSats: row.capacitySats, oursSats: known ? row.localBalanceSats : null,
 		owedSats: known ? end?.owedSats ?? null : null, units: end?.units ?? null, asset: assetIn(state) };
 }
 

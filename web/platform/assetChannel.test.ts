@@ -82,6 +82,7 @@ test('a channel is what the wallet and the chain say of it', () => {
     [channel('forced', { oursSats: null, owedSats: null, units: true, asset: null }), text.steps.forced, [], [text.slow, text.lies]],
     [channel('forced', { oursSats: null, owedSats: null, units: false }), text.steps.forced, [], [text.slow]],
     [channel('closed', { owedSats: null, units: null }), text.unknown, [], []],
+    [channel('closed', { owedSats: null, units: null, looks: true }), 'The channel is closed. The wallet is looking for what came back of it.', [], []],
     [channel('forced', { owedSats: null, units: null }), text.unknown, [], []],
   ] as [Channel, string, ChannelFace['figures'], string[], string?, boolean?][])
     assert.deepEqual(channelFace(beside({ channel: one })), { about: null, says, wrong, figures, notes, press }, JSON.stringify(one));
@@ -202,7 +203,7 @@ test('once it is agreed to, the page says what the wallet waits for and what sta
     ['OPENING', 'opening', goes], ['BLOCKS', 'confirming', goes], ['PAYMENT', 'open', goes], ['PRIMARY', 'waiting', goes], ['NO_FEE', 'open', goes],
     ['SWITCHING', 'switching', switching], ['STUCK', 'held', nothing], ['UNREAD', 'unread', nothing], ['TROUBLE', 'trouble', nothing],
     ['CLOSING', 'open', closing], ['CLOSING', 'closing', closing], ['NO_FEE', 'closing', closing],
-    ['CLOSED', 'closed', stay, true], ['FORCED', 'forced', stay, true], ['UNKNOWN', 'closed', stay],
+    ['CLOSED', 'closed', stay, true], ['FORCED', 'forced', stay, true], ['UNKNOWN', 'closed', stay], ['LOOKING', 'closed', stay],
     ['HELD', null, stay], ['SENDING', null, stay], ['NO_FEE', null, stay], ['EARLIER', null, stay, true], ['NOT_WORTH', null, stay],
   ] as [Extract<Leaving, { status: 'agreed' }>['waits'], Channel['step'] | null, string, boolean?][]) {
     assert.deepEqual(leavingFace(beside({ channel: step && channel(step), leaving: agreed(waits, waits === 'BLOCKS' ? { blocks: 1 } : {}) })), {

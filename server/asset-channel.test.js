@@ -879,6 +879,25 @@ test('the way out', async (t) => {
 		assert.equal(own.calls(PREPARE).length, 1);
 	});
 
+	await t.test('that nobody knows it is said only once the server was asked', async () => {
+		const own = await opened();
+		own.says.ends = 'close';
+		const said = async () => {
+			const { channel: { step, looks, owedSats }, leaving } = await own.page();
+			return [step, looks, owedSats, leaving?.waits];
+		};
+		assert.deepEqual(await said(), ['closed', true, null, undefined]);
+		await own.step();
+		assert.deepEqual(await said(), ['closed', undefined, 0, undefined]);
+		await agreed(own);
+		own.says.server = false;
+		// As after a new start of the app.
+		own.rt.asset.ends.clear();
+		assert.deepEqual(await said(), ['closed', true, null, 'LOOKING']);
+		await own.step();
+		assert.deepEqual(await said(), ['closed', undefined, null, 'UNKNOWN']);
+	});
+
 	await t.test('it is ended alone only when nothing else has worked for an hour', async () => {
 		const own = await opened();
 		const { requestId, leastSats } = await agreed(await (async () => {

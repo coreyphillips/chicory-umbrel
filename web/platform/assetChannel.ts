@@ -21,6 +21,8 @@ export type Channel = {
   owedSats?: number | null;
   /** Of one that is over: whether an asset comes back. Null is not known. */
   units?: boolean | null;
+  /** Of one that is over: the wallet has not asked yet what came of it. */
+  looks?: boolean;
   /** What it holds, where that is an asset, and about what more can be paid to it. */
   asset: Units & { receivableUnits: string | null } | null;
   reserve: { sats: number; status: 'due' | 'paying' | 'failed' | 'asks' } | null;
@@ -69,7 +71,7 @@ export type Leaving = { requestId: string; address: string } & (
     status: 'agreed';
     leastSats: number | null;
     waits: 'OPENING' | 'BLOCKS' | 'PAYMENT' | 'PRIMARY' | 'SWITCHING' | 'STUCK' | 'UNREAD' | 'OFFER' | 'CLOSING' | 'CLOSED' | 'FORCED'
-      | 'UNKNOWN' | 'UNSURE' | 'NO_FEE' | 'LESS' | 'HELD' | 'KEPT' | 'SENDING' | 'REFUSED' | 'SENT' | 'EARLIER' | 'NOT_WORTH' | 'TROUBLE';
+      | 'LOOKING' | 'UNKNOWN' | 'UNSURE' | 'NO_FEE' | 'LESS' | 'HELD' | 'KEPT' | 'SENDING' | 'REFUSED' | 'SENT' | 'EARLIER' | 'NOT_WORTH' | 'TROUBLE';
     blocks?: number | null;
     /** Why there was no offer, what the channel lacks for one, and when the wallet asks for the next. */
     code?: string | null;
@@ -135,6 +137,7 @@ export const channelWords = {
     unread: 'What is in the channel cannot be read now. The wallet keeps trying.',
     trouble: 'The data of this wallet is older than its channel, so the primary node ends the channel. This version of Chicory cannot bring back what is yours in it yet. Keep this wallet.',
   } satisfies Record<Channel['step'], string | ((channel: Channel) => string)>,
+  looks: 'The channel is closed. The wallet is looking for what came back of it.',
   unknown: 'What became of the channel is not known now. The wallet keeps asking your Bitcoin server.',
   slow: 'If the fee turns out too low, this takes much longer, and nothing here can raise it.',
   size: 'Size',
@@ -211,6 +214,7 @@ export const leavingWords = {
     CLOSING: 'The wallet and its primary node are closing the channel.',
     CLOSED: 'The channel is closed. The wallet waits until its money has come back.',
     FORCED: `${alone} The wallet waits until its money has come back. ${late}`,
+    LOOKING: channelWords.looks,
     UNKNOWN: channelWords.unknown,
     UNSURE: 'Nobody can say for certain what came back of the channel, so the wallet sends nothing by itself. Stop here, and send the coins back.',
     NO_FEE: 'The fee cannot be estimated now. The wallet waits until it can.',
@@ -326,9 +330,9 @@ export function channelFace({ channel, opening, leaving, minSats, keptSats }: Co
   const text = channelWords;
   const plain = { about: null, wrong: false, figures: [], notes: [], press: null };
   if (channel) {
-    const { step, payments = 0, blocks, owedSats, units, reserve } = channel;
+    const { step, payments = 0, blocks, owedSats, units, looks, reserve } = channel;
     const over = step === 'closed' || step === 'forced';
-    if (over && owedSats == null && units == null) return { ...plain, says: text.unknown };
+    if (over && owedSats == null && units == null) return { ...plain, says: looks ? text.looks : text.unknown };
     const asks = reserve?.status === 'asks';
     return {
       ...plain,
