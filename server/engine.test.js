@@ -422,7 +422,7 @@ test('the installed engine is read right', { skip: !fs.existsSync(installedEngin
 	const { assetWalletsAvailable, assetWalletsOnMainnet, refusesWithoutModule } = require('./engine');
 	assert.equal(assetWalletsAvailable(installedEngine), true);
 	const { surfaces } = require(path.join(path.dirname(installedEngine), '../lightning/channel/auxiliary-api.js')).AUXILIARY_CHANNELS_API;
-	assert.ok(surfaces.includes('assetClose:v1'), 'its own list is where the app reads it');
+	assert.ok(surfaces.includes('assetConversion:v1'), 'its own list is where the app reads it');
 	assert.equal(assetWalletsOnMainnet(installedEngine), surfaces.includes('mainnetFinalWallets:v1'));
 	assert.equal(refusesWithoutModule(installedEngine), engineVersion(installedEngine) !== '0.47.11',
 		'every engine after 0.47.11 refuses by itself (coreyphillips/beignet#2403)');
