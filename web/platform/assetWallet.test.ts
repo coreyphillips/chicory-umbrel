@@ -81,7 +81,7 @@ test('every state of the server has one face', () => {
   const real = 'This kind of wallet is new, and has hardly been used with real money. The money in its channel lives on this Umbrel\u{2019}s disk alone. ' +
     'If the disk is lost, or you uninstall Chicory, restore Umbrel from a backup or move it, that money is lost: the words bring back only bitcoin on the chain. ' +
     'Keep small amounts here, and take the money out first. Never start a copy of this disk beside the original. ' +
-    'Never leave Chicory off for a day or longer while there is a channel: the primary node could then take what is yours in it. ' +
+    'Never leave Chicory off for more than a few hours while there is a channel, and never while a payment is on its way: the primary node could then take what is yours in it. ' +
     'An older version of Chicory cannot run this wallet, and nobody watches its channel then, so take the money out before you go back to one.';
   for (const [face, label] of warned) assert.deepEqual([warningOf(face, 'regtest'), warningOf(face, 'mainnet')], [words.warning, real], label);
   const none = faceOf(seen(null, { overview: { networks: [], making: [], wallets: [] } }));
