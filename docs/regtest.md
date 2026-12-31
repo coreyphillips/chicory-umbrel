@@ -239,7 +239,9 @@ the numbers of `server/asset-rules.js` hold:
 - **An end by one side** can cost more than its fee was fixed at. The wallet raises
   it with the coins beside the channel, which are held until the end has six
   blocks. If it has none, the page asks for one, with an address and an amount,
-  until enough is on its way.
+  until enough is on its way. What the end brings is fetched once that costs no
+  more than a tenth of it, or 10 sat/vB. Until then the page says that blocks cost
+  much.
 - **A Bitcoin server** has to give the headers by which the engine proves blocks.
   While it does not, a switch waits, and no channel is opened.
 
@@ -318,7 +320,7 @@ which says what a block costs and can keep back the headers. It deposits the lea
 that fits, more than fits and the most. The node refuses the wallet until its
 operator has named it. The headers stay away in the middle of a switch, the switch
 back is asked for by its rate while fees are high, and an end without the node
-waits for a coin until it gets one.
+waits for a coin until it gets one, and then for lower fees.
 
 `REGTEST_FORCE_MS` is how long the node has to stand in the way before the page
 offers to end the channel alone. The manager reads it for wallets on regtest

@@ -2,7 +2,8 @@
 // for each switch. An engine on regtest holds to them when its own file says so, and this check writes it there, for the
 // wallet and for its primary. The app has no setting for it, and finds the rules out as it does on mainnet. The deposits
 // are the least that fits, more than fits, and the most. The primary has to name the wallet first, the Bitcoin server
-// gives no headers in the middle of a switch, fees are high on the way back, and an end by one side lacks a coin.
+// gives no headers in the middle of a switch, fees are high on the way back, and an end by one side lacks a coin and has
+// to wait for lower fees.
 import assert from 'node:assert/strict';
 import {
   container, docker, mine, ofPayer, ofPrimary, ofWallet, pass, primary, result, rpc, SERVER, serverSays, settings, startPayer, startPrimary, startServer, stopNodes, until,
@@ -159,10 +160,14 @@ try {
   await until('the wallet to raise the fee', async () => { mine(); return rpc('getmempoolentry', end); }, ({ descendantcount }) => descendantcount > 1, 240000);
   await until('no word for a coin any more', coins, ({ channel }) => channel?.waits?.code !== 'EXIT_COIN_SHORT');
   rpc('prioritisetransaction', end, 0, 1000000);
-  const { onChain, confirmedSats: rest } = await until('the asset on the chain', mined, ({ leaving, onChain }) => !leaving && onChain.length, 900000);
+  // What the end brings can wait, and does for as long as its fee would take more than a tenth of it.
+  await until('the word that blocks cost much', mined, ({ channel }) => channel?.waits?.code === 'EXIT_FEES_HIGH', 600000);
+  await feesAre(1);
+  const { onChain, sending: rest } = await until('the asset on the chain', mined, page => over(page) && page.onChain.length, 600000);
   assert.deepEqual(onChain.map((unit: any) => [unit.assetId, unit.units]), [[assetId, units]]);
-  assert.ok(rest > 0 && rest < lacks.helpSats, `of the coin ${rest} sats are left`);
-  pass('An end by one side asked for a coin, and went on by itself with it', { gives: last.gives.sats, asked: lacks.helpSats, left: rest, units });
+  assert.ok(rest.amountSats < lacks.helpSats, `of the coin ${rest.amountSats} sats were left`);
+  pass('An end by one side asked for a coin, went on by itself with it, and waited for lower fees with the asset',
+    { gives: last.gives.sats, asked: lacks.helpSats, left: rest.amountSats, units });
 } catch (error) {
   process.exitCode = 1;
   throw error;
