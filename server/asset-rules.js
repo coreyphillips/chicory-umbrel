@@ -102,13 +102,13 @@ const outputWaits = ({ closeStatus }, word) => !!closeStatus?.outputs?.some(({ w
 const wantsCoin = (row) => outputWaits(row, 'coin');
 
 /**
- * What a channel that closes waits for beside blocks, and for how long by now. The module says it of one that held an asset. Of
- * any other the engine does: first of the transaction that ends it, and then of what claims our part, which it gives no time
- * for. `seenMs` is how long this app has seen such a word.
+ * What a channel that closes waits for beside blocks, and for how long by now. The module says it of one that held an asset, and
+ * since when only once its next pass has written that down. Of any other the engine does: first of the transaction that ends it,
+ * and then of what claims our part, which it gives no time for. `seenMs` is how long this app has seen such a word.
  */
 function waitOf(row, close, seenMs) {
 	const { channelId, exit } = row;
-	if (close?.channelId === channelId && close.reason) return { code: close.reason, sinceMs: close.now - close.since };
+	if (close?.channelId === channelId && close.reason) return { code: close.reason, sinceMs: close.since ? close.now - close.since : 0 };
 	const word = exit?.waitsFor ?? ['coin', 'server', 'fee'].find((one) => outputWaits(row, one));
 	if (!WAITS[word]) return null;
 	const sinceMs = exit ? Date.now() - exit.since : seenMs(channelId + word);

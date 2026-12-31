@@ -96,6 +96,7 @@ test('what an end waits for is what the module says of it, and else what the eng
 	const close = { channelId: 'c1', reason: 'PEER_UNREACHABLE', since: 1000, now: 9000 };
 	assert.deepEqual(waitOf(exit('fee'), close, none), { code: 'PEER_UNREACHABLE', sinceMs: 8000 });
 	assert.deepEqual(waitOf({ channelId: 'c1' }, close, none), { code: 'PEER_UNREACHABLE', sinceMs: 8000 });
+	assert.deepEqual(waitOf({ channelId: 'c1' }, { ...close, since: null }, none), { code: 'PEER_UNREACHABLE', sinceMs: 0 }, 'it has not said since when yet');
 	for (const other of [{ ...close, reason: null, since: null }, { ...close, channelId: 'c2' }])
 		assert.equal(waitOf(exit('fee'), other, none).code, 'EXIT_FEES_HIGH', JSON.stringify(other));
 });
