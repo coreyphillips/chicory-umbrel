@@ -276,6 +276,7 @@ test('what stands in the way is said before anything is written', async (t) => {
 		['REGISTRY_UNREADABLE', {}, () => fs.writeFileSync(path.join(data, 'registry.json'), '[')],
 		['ASSETS_UNAVAILABLE', {}, () => fs.rmSync(standIn.loader)],
 		['ASSETS_UNAVAILABLE', { network: 'mainnet' }],
+		['ASSETS_UNAVAILABLE', { network: 'mainnet', understood: true }],
 		['ASSETS_UNAVAILABLE', { network: 'toString' }],
 		['ASSETS_UNAVAILABLE', { network: undefined }],
 		['NO_ELECTRUM', { electrum: undefined }],
@@ -307,14 +308,45 @@ test('what stands in the way is said before anything is written', async (t) => {
 	}
 });
 
-test('the table of networks is the only place that knows where a wallet can be made', async (t) => {
-	const { MAKES_ON } = require('./asset-maker');
-	MAKES_ON.mainnet = ['--network', 'mainnet', '--asset-conversion'];
-	t.after(() => { delete MAKES_ON.mainnet; });
+test('on mainnet one is made where the engine says that it can, for who says that it is understood', async (t) => {
+	const open = engine(path.join(root, 'open'), { onMainnet: true });
+	process.env.BEIGNET_BIN = open.bin;
+	t.after(() => { process.env.BEIGNET_BIN = standIn.bin; });
+	const onMainnet = { ...input, network: 'mainnet', electrum: await electrum(t, { chain: 'mainnet' }) };
 	const assets = app();
 	assert.deepEqual(assets.networks(), ['regtest', 'mainnet']);
-	const { wallet } = await assets.make({ ...input, network: 'mainnet', electrum: await electrum(t, { chain: 'mainnet' }) });
-	assert.equal(records()[0].network, 'mainnet');
-	assert.equal(assets.environment(assets.registry.asset(wallet.id), '/loader.js').BEIGNET_NETWORK, 'mainnet');
-	assert.equal((await assets.make(input)).made, true, 'and one on another network is another wallet');
+	const nothing = () => {
+		assert.deepEqual([fs.existsSync(marker), others(), open.inits(), records()], [false, [], [], []]);
+		assert.deepEqual(assets.overview().making, []);
+	};
+	for (const understood of [undefined, false, null, 'true', 1, {}]) {
+		await assert.rejects(assets.make({ ...onMainnet, understood }), refused('NOT_UNDERSTOOD'), String(understood));
+		nothing();
+	}
+	fs.rmSync(open.loader);
+	await assert.rejects(assets.make({ ...onMainnet, understood: true }), refused('ASSETS_UNAVAILABLE'), 'nor without the module');
+	fs.writeFileSync(open.loader, '');
+	nothing();
+
+	// Each who asks is asked, also while it is made, and one that was left half made is finished for nobody else.
+	open.says({ init: 'disk full' });
+	const understood = assets.make({ ...onMainnet, understood: true });
+	assert.deepEqual(assets.overview().making, ['mainnet']);
+	await assert.rejects(assets.make(onMainnet), refused('NOT_UNDERSTOOD'));
+	await assert.rejects(understood, refused('MAKING_FAILED'));
+	const [half] = others();
+	open.says({});
+	await assert.rejects(app().make(onMainnet), refused('NOT_UNDERSTOOD'));
+	assert.deepEqual([others(), open.inits().length], [[half], 1]);
+	const { wallet, made } = await app().make({ ...onMainnet, understood: true });
+	assert.deepEqual([wallet.id, wallet.network, made], [half, 'mainnet', true]);
+	oneWallet(app(), half);
+	assert.deepEqual(open.inits()[1].args, ['--network', 'mainnet', '--asset-conversion', '--accept-device-bound']);
+	assert.deepEqual(await app().make(onMainnet), { wallet: app().state(half), made: false }, 'one that is there is only answered');
+	const again = app();
+	assert.equal(again.environment(again.registry.asset(half), '/loader.js').BEIGNET_NETWORK, 'mainnet');
+	assert.equal('understood' in records()[0], false);
+
+	assert.equal((await again.make(input)).made, true, 'and one on another network is another wallet, which nobody is asked about');
+	assert.deepEqual(open.inits()[2].args, ['--network', 'regtest', '--asset-conversion']);
 });

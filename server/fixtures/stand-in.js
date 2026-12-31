@@ -48,8 +48,8 @@ function lines(file) {
 	}
 }
 
-/** The folder of the engine, with the module unless `module` is false. */
-function engine(root, { module = true, refusesAlone = false, real } = {}) {
+/** The folder of the engine, with the module unless `module` is false. `onMainnet` is one whose gate for mainnet is open. */
+function engine(root, { module = true, refusesAlone = false, onMainnet = false, real } = {}) {
 	const write = (file, text) => {
 		fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
 		fs.writeFileSync(path.join(root, file), text);
@@ -65,7 +65,10 @@ function engine(root, { module = true, refusesAlone = false, real } = {}) {
 		markers.CHANNEL_SEND_ROUTE_MARKERS));
 	write(beignet + 'dist/cli/config.js', literals(markers.RECOVERY_AUTO_APPLY_MARKERS, markers.TOR_PROXY_SCOPE_MARKERS));
 	write(beignet + 'dist/cli/daemon-options.js', literals(markers.FFOR_ROLE_MARKERS));
-	write(beignet + 'dist/lightning/channel/auxiliary-api.js', refusesAlone ? "'finalProviderRequired:v1'" : '');
+	const surfaces = [...(refusesAlone ? ['finalProviderRequired:v1'] : []), ...(onMainnet ? ['mainnetFinalWallets:v1'] : [])];
+	// Whether its gate is open or not, the word for it is in the file.
+	write(beignet + 'dist/lightning/channel/auxiliary-api.js', `// mainnetFinalWallets:v1 only while its gate is open
+exports.AUXILIARY_CHANNELS_API = { version: 1, surfaces: ${JSON.stringify(surfaces)}, declared: ['mainnetFinalWallets:v1'] };\n`);
 	if (module) {
 		write('assets/loader.js', '');
 		write('node_modules/doberge/package.json', '{}');
@@ -177,6 +180,7 @@ function makeWallet(print, refuse) {
 	const pending = path.join(dir, 'final-wallet-init.pending');
 	const databases = [network + '.db', network + '.db.opening-signer'].map((name) => path.join(data, name));
 	if (!process.argv.includes('--asset-conversion')) return refuse('FATAL', 'not a wallet with asset conversion');
+	if (network === 'mainnet' && !process.argv.includes('--accept-device-bound')) return refuse('FATAL', 'nobody accepted what is lost with the disk');
 	if (fs.existsSync(file)) return print({ ok: true, result: { message: 'Config already exists', network } });
 	fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 	const write = (to, text) => {

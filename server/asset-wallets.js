@@ -20,7 +20,7 @@ const { AssetSwitch } = require('./asset-switch');
 const { MAKES_ON, assetPaths, checkDisk, filesDigest, httpError, makeAssetWallet, remember } = require('./asset-maker');
 const { config } = require('./config');
 const { electrumTlsEnv } = require('./electrum-tls');
-const { assetModule, assetWalletsAvailable, refusesWithoutModule } = require('./engine');
+const { assetModule, assetWalletsAvailable, assetWalletsOnMainnet, refusesWithoutModule } = require('./engine');
 const { PORCH_UNSUPPORTED, parseNodeUri } = require('./lfbw');
 const netmode = require('./network-mode');
 
@@ -46,14 +46,13 @@ const REASONS = {
 	NOT_ANSWERING: 'This wallet does not answer.',
 	MODULE_FAILED: 'The part of the engine that runs asset channels did not start.',
 	UPDATE_NEEDED: 'This version of the app cannot run this wallet. It needs an update of the app.',
-	CANNOT_START_HERE: 'The files of this wallet are not the ones it was made with: they were copied, moved, restored or damaged. It can never start here again.',
-	WRONG_NETWORK: 'The engine does not run this wallet on this network.'
+	CANNOT_START_HERE: 'The files of this wallet are not the ones it was made with: they were copied, moved, restored or damaged. It can never start here again.'
 };
 const FOR_GOOD = new Set(['CANNOT_START_HERE']);
 
-// What the engine says when the wallet's own files are not what they were, and when the network is not.
+// What the engine says when the wallet's own files are not what they were, and of a wallet that only a later one runs.
 const OTHER_FILES = /original wallet device|Original opening signer files have changed/;
-const OTHER_NETWORK = /Final wallet requires \w+, encrypted local SQLite|the enrolled \w+ final wallet identity|This final wallet generation requires|Final wallet binding does not match/;
+const LATER_ENGINE = /Final wallet requires \w+, encrypted local SQLite|the enrolled \w+ final wallet identity|This final wallet generation requires|Final wallet binding does not match/;
 
 class AssetWallets {
 	constructor(manager) {
@@ -65,6 +64,7 @@ class AssetWallets {
 		this.channel = new AssetChannel(this);
 		this.switches = new AssetSwitch(this);
 		this.supported = assetWalletsAvailable();
+		this.onMainnet = assetWalletsOnMainnet();
 		this.refusesAlone = refusesWithoutModule();
 	}
 
@@ -88,7 +88,8 @@ class AssetWallets {
 
 	/** The networks on which this app can make one. */
 	networks() {
-		return this.supported && assetModule() ? Object.keys(MAKES_ON) : [];
+		if (!this.supported || !assetModule()) return [];
+		return Object.keys(MAKES_ON).filter((network) => network !== 'mainnet' || this.onMainnet);
 	}
 
 	overview() {
@@ -116,9 +117,19 @@ class AssetWallets {
 		if (this.registry.loadError) throw httpError(409, 'REGISTRY_UNREADABLE', 'The list of wallets on this Umbrel could not be read.');
 	}
 
-	/** One wallet a network. Whoever asks while it is being made gets the same one. */
-	make(input) {
-		const { network } = input;
+	/**
+	 * One wallet a network. Whoever asks while it is being made gets the same one. On mainnet each who asks has to say that
+	 * it is `understood` what can be lost, also who comes to a making that is under way or was left half done.
+	 */
+	async make(input) {
+		const { network, understood } = input;
+		this._refuseIfUnread();
+		const there = this.registry.assetList().find((rec) => rec.network === network);
+		if (there) return { wallet: this.state(there.id), made: false };
+		if (!this.networks().includes(network))
+			throw httpError(409, 'ASSETS_UNAVAILABLE', 'This version of the app cannot make an asset wallet on this network.');
+		if (network === 'mainnet' && understood !== true)
+			throw httpError(409, 'NOT_UNDERSTOOD', 'Read what can be lost, and say that you understand it.');
 		if (!this.making.has(network)) {
 			this.making.set(network, this._make(input).finally(() => this.making.delete(network)));
 		}
@@ -127,11 +138,6 @@ class AssetWallets {
 
 	async _make(input) {
 		const { network } = input;
-		this._refuseIfUnread();
-		const there = this.registry.assetList().find((rec) => rec.network === network);
-		if (there) return { wallet: this.state(there.id), made: false };
-		if (!this.networks().includes(network))
-			throw httpError(409, 'ASSETS_UNAVAILABLE', 'This version of the app cannot make an asset wallet on this network.');
 		if (!this.registry.list().length)
 			throw httpError(409, 'ORDINARY_WALLET_FIRST', 'Make a bitcoin wallet first. The asset wallet comes beside it.');
 		const settings = {
@@ -442,7 +448,7 @@ class AssetWallets {
 
 	/** Why it does not run, and when it is tried again. */
 	_failed(rec, rt, said) {
-		if (OTHER_NETWORK.test(said)) return this._say(rt, 'WRONG_NETWORK');
+		if (LATER_ENGINE.test(said)) return this._say(rt, 'UPDATE_NEEDED');
 		if (OTHER_FILES.test(said)) return this._otherFiles(rec, rt, said);
 		if (/extension/i.test(said)) return this._moduleFailed(rec, rt, said);
 		this._retry(rec, rt, 'START_FAILED', said);

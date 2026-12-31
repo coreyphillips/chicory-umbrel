@@ -98,7 +98,7 @@ export class Host {
     };
     if (route === 'GET list') return this.overview;
     if (route === 'POST list') {
-      this.overview = { ...this.overview, wallets: [wallet({ phrasePending: true, primary: null, module: { primary: null } })] };
+      this.overview = { ...this.overview, wallets: [wallet({ network: body.network, phrasePending: true, primary: null, module: { primary: null } })] };
       return { wallet: this.overview.wallets[0], made: true };
     }
     if (route === 'GET /api/wallets/other') return { id: 'other', name: 'Spending', electrum, lfbw: { primaryUri: PRIMARY } };

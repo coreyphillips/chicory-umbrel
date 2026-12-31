@@ -1,7 +1,7 @@
 import type { FormEvent, ReactNode } from 'react';
 import React, { useEffect, useId, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { problemText, words } from './assetWallet';
+import { problemText, warningOf, words } from './assetWallet';
 import type { ActName, Value, WalletFace } from './assetWallet';
 import { focusBrowserNode } from './browserFocus';
 import { copyText } from './clipboard';
@@ -37,6 +37,19 @@ function Outcome({ page: { pending, problem }, network, acts }: { page: Page; ne
   if (pending?.lost && acts.includes(pending.name)) return <p role="alert">{words.unknown(pending.name)}</p>;
   if (problem && acts.includes(problem.act)) return <p role="alert">{problemText(problem.act, problem.code, network)}</p>;
   return null;
+}
+
+/** On mainnet nobody makes one without a word that they know what can be lost. It is given anew each time this is drawn. */
+function Make({ page, network }: { page: Page; network: string }) {
+  const [understood, setUnderstood] = useState(false);
+  const asks = network === 'mainnet';
+  return <>
+    {asks && <label className="asset-wallet-consent">
+      <input type="checkbox" checked={understood} onChange={event => setUnderstood(event.target.checked)} />
+      <span>{words.mainnet.understood}</span>
+    </label>}
+    <Press page={page} act="make" value={understood ? 'understood' : undefined} ready={!asks || understood}>{words.make}</Press>
+  </>;
 }
 
 function Part({ title, children }: { title: string; children: ReactNode }) {
@@ -311,6 +324,7 @@ function AssetWalletPage({ id, network, onClose }: { id: string; network: string
   const uri = face.kind === 'wallet' ? face.wallet.primary : null;
   const usable = face.kind === 'wallet' && !!face.primary;
   const offered = face.kind === 'before' && face.makes;
+  const warning = warningOf(face, network);
   const last = page.pending?.name ?? page.problem?.act;
   /** A part stays while one of its presses is not settled, so that what became of it is in sight. */
   const stays = (acts: ActName[]) => usable && !!last && acts.includes(last);
@@ -367,11 +381,9 @@ function AssetWalletPage({ id, network, onClose }: { id: string; network: string
     <p role="status" className="asset-wallet-busy">{page.pending && !page.pending.lost && words.busy[page.pending.name]}</p>
     {face.kind === 'wallet' && face.help && <Press page={page} act={face.help}>{words[face.help]}</Press>}
     <Outcome page={page} network={network} acts={acts} />
-    {offered && <>
-      <p>{words.about}</p>
-    </>}
-    {(offered || face.kind === 'wallet') && <p className="asset-wallet-warning">{words.warning}</p>}
-    {offered && <Press page={page} act="make">{words.make}</Press>}
+    {offered && <p>{words.about}</p>}
+    {warning && <p className="asset-wallet-warning">{warning}</p>}
+    {offered && <Make page={page} network={network} />}
     {face.kind === 'before' && !offered && <p>{problemText('make', 'ASSETS_UNAVAILABLE', network)}</p>}
     {face.kind === 'wallet' && <React.Fragment key={face.wallet.id}>
       {face.phrase === 'first' && phrase}

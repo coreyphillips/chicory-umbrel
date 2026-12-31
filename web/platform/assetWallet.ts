@@ -98,6 +98,12 @@ export const words = {
   unreadableNow: 'The list of wallets on this Umbrel cannot be read. Restart Chicory. This page shows what it read last.',
   about:
     'This wallet holds bitcoin or one asset, and can switch between them. It has recovery words of its own; your other wallet is not touched.',
+  /** Of a wallet with real money: what else is true of it, before and after what is true of any. */
+  mainnet: {
+    first: 'This kind of wallet is new, and has hardly been used with real money.',
+    last: 'An older version of Chicory cannot run this wallet, and nobody watches its channel then, so take the money out before you go back to one.',
+    understood: 'I understand that I can lose the money in the channel of this wallet.',
+  },
   warning:
     'The money in its channel lives on this Umbrel’s disk alone. If the disk is lost, or you uninstall Chicory, restore Umbrel from a backup or move it, that money is lost: the words bring back only bitcoin on the chain. Keep small amounts here, and take the money out first. Never start a copy of this disk beside the original.',
   make: 'Make the asset wallet',
@@ -222,6 +228,7 @@ export const words = {
       : 'It is not known yet whether that worked. This page asks until it knows.',
   problems: {
     ASSETS_UNAVAILABLE: 'This version of Chicory cannot make an asset wallet here.',
+    NOT_UNDERSTOOD: 'Read the warning and tick the box under it first.',
     ORDINARY_WALLET_FIRST: 'Make a bitcoin wallet first. The asset wallet comes beside it.',
     REGISTRY_UNREADABLE: 'The list of wallets on this Umbrel cannot be read. Restart Chicory and try again.',
     NO_ELECTRUM: 'No Bitcoin server is set. Choose one in Settings, under Network & servers.',
@@ -386,7 +393,7 @@ export async function look(last: Seen, otherId: string): Promise<Seen> {
   return next;
 }
 
-/** What a press is given: an address, a name or an ID, or what somebody agrees to. */
+/** What a press is given: an address, a name or an ID, that somebody has understood, or what somebody agrees to. */
 export type Value = string | Agreed | { name: string; giveUp: true };
 /** One press: the request, and how the server's state shows that it happened. Null is that it cannot tell yet. */
 export type Act = { method: string; path: string; body: object; done(now: Seen): boolean | null };
@@ -399,7 +406,7 @@ export function actOf(name: ActName, seen: Seen, value: Value = ''): Act {
   switch (name) {
     case 'make':
       return {
-        method: 'POST', path: PATH, body: { network: seen.network, electrum: seen.other?.electrum },
+        method: 'POST', path: PATH, body: { network: seen.network, electrum: seen.other?.electrum, ...(value && { understood: true }) },
         done: now => !!walletOf(now) || (now.overview?.making.includes(seen.network) ? null : false),
       };
     case 'saved':
@@ -541,6 +548,12 @@ export type Face =
   | { kind: 'before'; status: string; makes: boolean }
   | WalletFace;
 
+/** What can be lost. It stands in every state of a wallet, and where one can be made. */
+export function warningOf(face: Face, network: string): string | null {
+  if (face.kind === 'before' && !face.makes) return null;
+  return network === 'mainnet' ? [words.mainnet.first, words.warning, words.mainnet.last].join(' ') : words.warning;
+}
+
 function primaryFace({ module, primary: uri }: AssetWalletState, { offers, coins }: Seen): WalletFace['primary'] {
   const node = module?.primary;
   const { primary } = words;
@@ -608,8 +621,7 @@ export function faceOf(seen: Seen): Face {
     return { kind: 'before', status: online ? '' : away, makes: overview.networks.includes(network) };
   }
   const { id, name, ready, reason, phrasePending, primary, electrum } = wallet;
-  // It speaks of the network, and can as well be a wallet that a later version made.
-  const code = reason?.code === 'WRONG_NETWORK' ? 'UPDATE_NEEDED' : reason?.code ?? '';
+  const code = reason?.code ?? '';
   const usable = ready && !phrasePending;
   const lost = ready && seen.coinsCode === 'SERVER_AWAY';
   const coins = usable ? seen.coins : null;

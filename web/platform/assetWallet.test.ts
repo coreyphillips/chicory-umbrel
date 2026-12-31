@@ -4,7 +4,7 @@ import { afterEach, beforeEach, mock, test } from 'node:test';
 import React from 'react';
 import { act, create } from 'react-test-renderer';
 import type { ReactTestRenderer } from 'react-test-renderer';
-import { faceOf, hasPassed, look, nothingSeen, problemText, rowShown, words } from './assetWallet.ts';
+import { faceOf, hasPassed, look, nothingSeen, problemText, rowShown, warningOf, words } from './assetWallet.ts';
 import type { ActName, AssetWalletState, Coins, Face, Seen, Value } from './assetWallet.ts';
 import {
   agreed, beside, channel, coins, depositAddress, dollars, electrum, failing, Host, node, offer, offered, opening, PHRASE, PRIMARY, review, sending, TO,
@@ -28,6 +28,7 @@ function parts(face: Face) {
 test('every state of the server has one face', () => {
   const all = ['phrase again', 'primary', 'channel', 'address', 'sending', 'removable'];
   const other = { name: 'Spending', electrum: { ...electrum, port: 50002 }, primary: null };
+  const warned: [Face, string][] = [];
   for (const [state, status, expected, over] of [
     [wallet(), words.running, all],
     [wallet({ primary: null, module: { primary: null } }), words.running, ['phrase again', 'primary', 'sending', 'removable']],
@@ -47,7 +48,6 @@ test('every state of the server has one face', () => {
     [failing('MODULE_FAILED'), words.reasons.MODULE_FAILED, ['phrase again']],
     [failing('MODULE_FAILED', { running: true, module: { primary: node } }), words.reasons.MODULE_FAILED, ['phrase again']],
     [failing('UPDATE_NEEDED'), words.reasons.UPDATE_NEEDED, ['phrase again']],
-    [failing('WRONG_NETWORK'), words.reasons.UPDATE_NEEDED, ['phrase again']],
     [failing('NOT_ANSWERING'), words.reasons.NOT_ANSWERING, ['phrase again']],
     [failing('CANNOT_START_HERE'), words.reasons.CANNOT_START_HERE, ['phrase again', 'removable']],
     [failing('CANNOT_START_HERE', { phrasePending: true }), words.reasons.CANNOT_START_HERE, ['phrase first', 'removable']],
@@ -58,12 +58,28 @@ test('every state of the server has one face', () => {
     const label = state?.reason?.code ?? (state ? 'ready' : 'none');
     assert.deepEqual([face.status, parts(face)], [status, expected], label);
     assert.doesNotMatch(JSON.stringify(face), /The server says/, label);
+    warned.push([face, label]);
   }
   assert.deepEqual(faceOf(seen(null, { overview: { networks: ['regtest'], making: ['regtest'], wallets: [] } })).kind, 'making');
   assert.deepEqual(faceOf(seen(null, { overview: null })), { kind: 'reading', status: words.reading });
   assert.deepEqual(faceOf(seen(null, { overview: null, online: false })), { kind: 'reading', status: words.away });
   assert.equal(faceOf(seen(wallet(), { online: false })).status, words.awayNow, 'what was read last stays, and is said to be that');
   assert.equal(faceOf(seen(wallet({ network: 'mainnet' }))).kind, 'before', 'a wallet of another network is not this one');
+
+  // What can be lost is said in each of them, and with real money more of it.
+  warned.push(
+    [faceOf(seen(null, { overview: { networks: [], making: ['regtest'], wallets: [] } })), 'making'],
+    [faceOf(seen(null, { overview: null })), 'reading'],
+    [faceOf(seen(null, { overview: null, online: false })), 'nobody answers'],
+    [faceOf(seen(wallet(), { online: false })), 'nobody answers any more'],
+  );
+  const real = 'This kind of wallet is new, and has hardly been used with real money. The money in its channel lives on this Umbrel\u{2019}s disk alone. ' +
+    'If the disk is lost, or you uninstall Chicory, restore Umbrel from a backup or move it, that money is lost: the words bring back only bitcoin on the chain. ' +
+    'Keep small amounts here, and take the money out first. Never start a copy of this disk beside the original. ' +
+    'An older version of Chicory cannot run this wallet, and nobody watches its channel then, so take the money out before you go back to one.';
+  for (const [face, label] of warned) assert.deepEqual([warningOf(face, 'regtest'), warningOf(face, 'mainnet')], [words.warning, real], label);
+  const none = faceOf(seen(null, { overview: { networks: [], making: [], wallets: [] } }));
+  assert.deepEqual([none.kind, warningOf(none, 'mainnet')], ['before', null], 'nothing can be lost where none can be made');
 });
 
 test('the row is there only where this network has such a wallet, or can', () => {
@@ -183,7 +199,7 @@ test('coins that the wallet holds are not left out, and the page says until when
 test('every refusal of the server has a sentence, and none of them is written for an engineer', () => {
   const codes: Record<ActName, string> = {
     make: 'ASSETS_UNAVAILABLE ORDINARY_WALLET_FIRST REGISTRY_UNREADABLE NO_ELECTRUM BAD_ELECTRUM ELECTRUM_UNREACHABLE ' +
-      'ELECTRUM_WRONG_CHAIN NO_PORT DISK_UNSUPPORTED MAKING_BUSY MAKING_FAILED',
+      'ELECTRUM_WRONG_CHAIN NO_PORT DISK_UNSUPPORTED MAKING_BUSY MAKING_FAILED NOT_UNDERSTOOD',
     saved: 'NOT_FOUND', start: 'NOT_FOUND', server: 'ELECTRUM_UNREACHABLE ELECTRUM_WRONG_CHAIN BAD_ELECTRUM NOT_FOUND',
     primary: 'BAD_PRIMARY IROH_UNSUPPORTED PORCH_UNSUPPORTED CHANNELS_UNKNOWN WALLET_HAS_CHANNELS CHANNEL_CLOSING PAYMENT_LATE NOT_FOUND',
     review: 'BAD_ADDRESS NO_COINS COINS_HELD NO_FEE SEND_REFUSED ALREADY_SENDING ALREADY_LEAVING CHANNELS_UNKNOWN CHANNEL_OPENING CHANNEL_CLOSING ' +
@@ -253,10 +269,10 @@ async function until(done: () => unknown, what: string) {
   }
 }
 /** The page over this host, reading every `every` ms. */
-async function open(every = 5) {
+async function open(every = 5, network = 'regtest') {
   const page = {} as ReturnType<typeof useAssetWallet>;
   function Probe() {
-    Object.assign(page, useAssetWallet({ id: 'other', network: 'regtest' }, every));
+    Object.assign(page, useAssetWallet({ id: 'other', network }, every));
     return null;
   }
   let root!: ReactTestRenderer;
@@ -285,6 +301,20 @@ test('making it: one request, and the server says what came of it', async () => 
   assert.equal(host.of('POST list').length, 1, 'two presses are one request');
   assert.deepEqual(host.bodies.find(({ route }: any) => route === 'POST list'), { route: 'POST list', body: { network: 'regtest', electrum } });
   assert.equal(host.of('POST deposit-address').length, 0);
+});
+
+test('making it on mainnet: the request says that it is understood what can be lost', async () => {
+  host.overview.networks = ['regtest', 'mainnet'];
+  const one = await open(5, 'mainnet');
+  await until(() => one.page.face.kind === 'before', 'the first answer');
+  host.next.set('POST list', { code: 'NOT_UNDERSTOOD' });
+  await one.press('make');
+  await one.settled();
+  assert.equal(problemText('make', one.page.problem!.code, 'mainnet'), 'Read the warning and tick the box under it first.');
+  await one.press('make', 'understood');
+  await one.settled();
+  assert.deepEqual(host.bodies.filter(({ route }: any) => route === 'POST list').map(({ body }: any) => body),
+    [{ network: 'mainnet', electrum }, { network: 'mainnet', electrum, understood: true }]);
 });
 
 test('making it, and the answer is lost: another window and a reload show the same wallet', async () => {

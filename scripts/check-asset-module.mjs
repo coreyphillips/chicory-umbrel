@@ -1,5 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -41,6 +42,13 @@ daemon.kill('SIGKILL');
 fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
 if (!runs) {
   console.error('The asset module does not run on this engine: ' + JSON.stringify(answer));
+  process.exit(1);
+}
+// The app offers wallets on mainnet as soon as its engine makes them there. A module from before that would refuse such a
+// wallet right after it was made. One that runs them names the limits that the network has, also where there are none.
+const { AUXILIARY_CHANNELS_API: { surfaces } } = createRequire(import.meta.url)(path.join(engine, 'node_modules/beignet/dist/lightning/channel/auxiliary-api.js'));
+if (surfaces.includes('mainnetFinalWallets:v1') && !('limits' in answer.result)) {
+  console.error('This engine makes asset wallets on mainnet, and the asset module does not run them there.');
   process.exit(1);
 }
 console.log('The asset module runs on this engine.');
