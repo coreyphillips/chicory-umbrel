@@ -57,8 +57,9 @@ const CLAIM_RATE = 1.5;
 const MIN_CLAIM_RATE = 10;
 // How much less of an asset's worth may arrive than its first offer said.
 const PRICE_PART = 50;
-// Why there is no offer now, where that lies with this wallet and not with its primary.
-const OURS = new Set(['SWITCH_FEERATE', 'ASSETS_STARTING', 'SERVICE_DRAINING', 'RECORDS_UNREADABLE', 'WALLET_ERROR', 'QUOTE_EXPIRED', 'SWITCH_CHANGED', 'OFFER_RUNS']);
+// Why there is no offer now, where that lies with this wallet, its Bitcoin server or the fees, and not with its primary.
+const OURS = new Set(['SWITCH_FEERATE', 'SWITCH_FEE_HIGH', 'ASSETS_STARTING', 'SERVICE_DRAINING', 'RECORDS_UNREADABLE', 'WALLET_ERROR', 'QUOTE_EXPIRED', 'SWITCH_CHANGED',
+	'OFFER_RUNS', 'CHAIN_NO_ANSWER', 'CHAIN_SILENT', 'WALLET_UNSUPPORTED']);
 
 /** So long a primary may be away or hold the channel before it can be ended without it. */
 const forceMs = ({ network }) => (network === 'regtest' && config.regtestForceMs) || FORCE_MS;
@@ -153,12 +154,13 @@ class AssetChannel {
 			if (!rate) throw httpError(502, 'NO_FEE', 'The fee cannot be estimated now.');
 			const leaving = { requestId: crypto.randomUUID(), address, agreed: false, at: Date.now() };
 			// What an asset is worth only an offer says, and what a switch leaves only its end.
-			const offer = asset && step === 'open' && !payments ? await switches.offer(rec, BITCOIN, asset) : null;
+			const offer = asset && step === 'open' && !payments ? await switches.offer(rec, BITCOIN, asset, { anyFee: true }) : null;
 			const switching = offer ?? switches.kept(rec);
 			if (offer?.status !== 'offer' && ((now.live && asset) || step === 'switching' || step === 'held'))
 				return this.assets._save(rec, { switching, leaving: { ...leaving, heldSats: null, leastSats: null, code: offer?.code ?? null } });
 			const { heldSats: thereSats, owedSats, count } = whole(now, channel);
-			const back = offer && { units: offer.gives.units, assetSats: brings(offer), switchSats: offer.feeSats, unpaid: offer.unpaid };
+			const back = offer && { units: offer.gives.units, assetSats: brings(offer), switchSats: offer.feeSats, unpaid: offer.unpaid,
+				...(offer.highFee && { highFee: true }) };
 			const heldSats = thereSats + (back?.assetSats ?? 0);
 			const openSats = step === 'opening' ? rec.opening?.feeSats ?? 0 : 0;
 			const closeSats = now.live ? closeFee(rate) : step === 'forced' && owedSats ? claimFee(rate) : 0;

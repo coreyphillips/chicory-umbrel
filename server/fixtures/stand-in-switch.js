@@ -14,7 +14,9 @@
  * switch, and with `decides: false` nobody ever says which side of one came
  * back. An `older` module does not say how a channel closes, and names none that
  * closes without units. With `between`, units come in after an answer has read
- * the balances, and before it reads the channels.
+ * the balances, and before it reads the channels. With `limits` a switch to an
+ * asset gives no less and no more than that, and a `fee` above a tenth of what
+ * a switch moves is refused until its rate is named.
  */
 const crypto = require('node:crypto');
 
@@ -37,7 +39,8 @@ const refuse = (code, details, status = 409) =>
 
 /** `node` is the stand-in's daemon, with what this needs of its channel. */
 function switches({ now, chain, says, node: { live, here, inFlight, save, transaction, locked } }) {
-	const { primary = false, quotes, againMs, lacks, price = 1, starts, turns, knows = true, decides = true, older = false, between = false, estimated = 0 } = says;
+	const { primary = false, quotes, againMs, lacks, price = 1, starts, turns, knows = true, decides = true, older = false, between = false, estimated = 0,
+		limits, fee = FEE_SATS, rate = 2 } = says;
 	now.turns ??= [];
 	now.onChain ??= 0;
 	const goesOn = ({ phase }) => ['agreeing', 'confirming', 'stuck'].includes(phase);
@@ -101,6 +104,19 @@ function switches({ now, chain, says, node: { live, here, inFlight, save, transa
 		held, reason, at, now: Date.now()
 	});
 
+	/** The offer, or its fee where that is much and nobody has named its rate yet. The primary holds to it either way. */
+	function priced(quote, named) {
+		const { gives, gets, feeSats, feeFromBalanceSats, satPerVbyte, expiresAt } = quote;
+		const amount = gives.sats ?? gets.sats + feeSats - feeFromBalanceSats;
+		return limits && named === undefined && feeSats * 10 > amount ? refuse('SWITCH_FEE_HIGH', { feeSats, satPerVbyte, retryAt: expiresAt }) : shown(quote);
+	}
+
+	/** Which of its bounds a switch would pass, and what it lacks. */
+	function passes(sats) {
+		if (!limits || (sats >= limits.leastSats && sats <= limits.mostSats)) return null;
+		return sats > limits.mostSats ? refuse('SWITCH_ABOVE_LIMIT') : refuse('SWITCH_BELOW_LIMIT', { needs: { side: 'wallet', sats: limits.leastSats - sats } });
+	}
+
 	/** Why there can be none now, as far as this side alone can say. */
 	function stops(to) {
 		const opening = live();
@@ -109,32 +125,34 @@ function switches({ now, chain, says, node: { live, here, inFlight, save, transa
 		if (open()) return refuse(open().held ? 'CHANNEL_HELD' : 'SWITCH_IN_PROGRESS');
 		if (!primary) return refuse('PEER_UNREACHABLE', undefined, 503);
 		if (inFlight(opening)) return refuse('SWITCH_BUSY');
-		return (to === BITCOIN) === isAsset(opening) ? null : refuse('SWITCH_NOTHING');
+		if ((to === BITCOIN) !== isAsset(opening)) return refuse('SWITCH_NOTHING');
+		return to === BITCOIN ? null : passes(here(opening) - KEPT_SATS);
 	}
 
-	function ask(to) {
+	function ask(to, named) {
 		const at = Date.now();
 		const stopped = stops(to);
 		if (stopped) return stopped;
 		const opening = live();
 		const holds = holdsOf(opening);
 		const last = now.quote?.expiresAt > at && !now.turns.some(({ id }) => id === now.quote.quoteId) ? now.quote : null;
-		if (last) return last.to === to && last.holds === holds ? shown(last) : refuse('SWITCH_BUSY', { retryAt: last.expiresAt });
-		if (estimated > 1800000) return refuse('SWITCH_FEERATE');
+		if (last) return last.to === to && last.holds === holds && (named ?? last.satPerVbyte) === last.satPerVbyte ? priced(last, named)
+			: refuse('SWITCH_BUSY', { retryAt: last.expiresAt });
+		if (estimated > 1800000 || named < rate) return refuse('SWITCH_FEERATE');
 		const day = Math.floor(at / DAY_MS);
 		now.day = now.day?.day === day ? now.day : { day, given: 0 };
 		if (quotes === 'PRIMARY_DAILY_LIMIT' || now.day.given >= QUOTES) return refuse('PRIMARY_DAILY_LIMIT', { retryAt: (day + 1) * DAY_MS });
 		if (quotes) return refuse(quotes, { needs: lacks, ...(againMs && { retryAt: Date.now() + againMs }) });
 		now.day.given++;
 		const sats = here(opening) - KEPT_SATS;
-		const units = Math.floor(((sats - FEE_SATS) / SATS_FOR_A_UNIT) * 0.99 * price);
-		const worth = Math.floor(holds * SATS_FOR_A_UNIT * 0.99 * price) - FEE_SATS;
+		const units = Math.floor(((sats - fee) / SATS_FOR_A_UNIT) * 0.99 * price);
+		const worth = Math.floor(holds * SATS_FOR_A_UNIT * 0.99 * price) - fee;
 		// What the units do not pay of the fee comes out of the bitcoin beside them.
 		const short = to === BITCOIN ? Math.max(0, -worth) : 0;
-		now.quote = { quoteId: crypto.randomBytes(32).toString('hex'), to, holds, feeSats: FEE_SATS, feeFromBalanceSats: short, expiresAt: at + QUOTE_MS, ...(to === BITCOIN
+		now.quote = { quoteId: crypto.randomBytes(32).toString('hex'), to, holds, satPerVbyte: named ?? 3 * rate, feeSats: fee, feeFromBalanceSats: short, expiresAt: at + QUOTE_MS, ...(to === BITCOIN
 			? { gives: { assetId: ASSET, units: String(holds) }, gets: { sats: worth + short }, keepsSats: here(opening) - short, receiveUnits: null }
 			: { gives: { sats }, gets: { assetId: ASSET, units: String(units) }, keepsSats: KEPT_SATS, receiveUnits: String(Math.floor(units / 2)) }) };
-		return shown(now.quote);
+		return priced(now.quote, named);
 	}
 
 	function start(quoteId) {
@@ -208,9 +226,10 @@ function switches({ now, chain, says, node: { live, here, inFlight, save, transa
 			'GET /x/assets/state': kept(state),
 			'GET /x/assets/switch'({ to }) {
 				const { code = null, details } = stops(to)?.error.extension ?? {};
-				return { can: !code, reason: code, ...details, warnings: [], now: Date.now() };
+				const about = limits && to !== BITCOIN && live() && !isAsset(live());
+				return { can: !code, reason: code, ...details, warnings: [], now: Date.now(), ...(about && { limits, givesAbout: { sats: here(live()) - KEPT_SATS } }) };
 			},
-			'POST /x/assets/switch/quote': kept(({ to }) => ask(to)),
+			'POST /x/assets/switch/quote': kept(({ to, satPerVbyte }) => ask(to, satPerVbyte)),
 			'POST /x/assets/switch/start': kept(({ quoteId }) => start(quoteId)),
 			'GET /x/assets/switch/status'({ id }) {
 				if (!knows) return refuse('WALLET_ERROR', undefined, 502);

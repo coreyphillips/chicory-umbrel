@@ -9,7 +9,7 @@ import type { Unit, Units } from './assetAmounts.ts';
 import { channelFace, channelWords, leavingFace, leavingWords } from './assetChannel.ts';
 import type { Agreed, Channel, ChannelFace, Leaving, LeavingFace, Opening } from './assetChannel.ts';
 import { chainFace, switchFace, switchWords } from './assetSwitch.ts';
-import type { ChainFace, SwitchFace, Switching } from './assetSwitch.ts';
+import type { Asks, ChainFace, SwitchFace, Switching } from './assetSwitch.ts';
 
 const PATH = '/api/asset-wallets';
 const READ_MS = 10000;
@@ -407,8 +407,8 @@ export async function look(last: Seen, otherId: string): Promise<Seen> {
   return next;
 }
 
-/** What a press is given: an address, a name or an ID, that somebody has understood, or what somebody agrees to. */
-export type Value = string | Agreed | { name: string; giveUp: true };
+/** What a press is given: an address, a name or an ID, that somebody has understood, or what somebody asks for or agrees to. */
+export type Value = string | Asks | Agreed | { name: string; giveUp: true };
 /** One press: the request, and how the server's state shows that it happened. Null is that it cannot tell yet. */
 export type Act = { method: string; path: string; body: object; done(now: Seen): boolean | null };
 
@@ -453,8 +453,15 @@ export function actOf(name: ActName, seen: Seen, value: Value = ''): Act {
         done: now => known(now, ({ channel, opening }) =>
           channel?.reserve?.status !== 'asks' && opening?.waits !== 'ENDED' && opening?.waits !== 'FAILED'),
       };
-    case 'quote':
-      return { method: 'POST', path: own + '/switch', body: { to: value }, done: now => known(now, ({ switching }) => !!switching && switching.to === value) };
+    case 'quote': {
+      const { to, satPerVbyte } = value as Asks;
+      // Where a rate is named the fee is no reason any more, so that one is from before.
+      const old = (one: Switching) => !!satPerVbyte && 'code' in one && one.code === 'SWITCH_FEE_HIGH';
+      return {
+        method: 'POST', path: own + '/switch', body: value as Asks,
+        done: now => known(now, ({ switching }) => !!switching && switching.to === to && !old(switching)),
+      };
+    }
     case 'switch':
       // One that came to nothing at once is an answer too.
       return {

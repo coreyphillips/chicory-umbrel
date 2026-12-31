@@ -8,7 +8,9 @@ import type { Unit } from './assetAmounts.ts';
 import type { Coins } from './assetWallet.ts';
 
 type Amount = { sats: number } | { assetId: string; units: string };
-type Asked = { id: string | null; to: string; unit: Unit; code: string | null; shortSats: number | null; retryMs: number | null };
+/** What the wallet named beside a refusal: a fee that is much, with its rate, or the least and the most of a switch and about what this one would give. */
+type Facts = { feeSats?: number; satPerVbyte?: number; leastSats?: number; mostSats?: number; givesSats?: number };
+type Asked = { id: string | null; to: string; unit: Unit; code: string | null; shortSats: number | null; retryMs: number | null; facts?: Facts };
 export type Switching = {
   status: 'offer';
   id: string;
@@ -47,7 +49,7 @@ const amountText = (amount: Amount, unit: Unit | null) =>
 const block = 'A block comes about every ten minutes.';
 
 /** Why there is no offer, or why nothing was switched. Each is true at any later time too. */
-const refusals: Record<string, string> = {
+const refusals: Record<string, string | ((facts: Facts) => string)> = {
   SWITCH_NOTHING: 'There is nothing to switch: the channel holds too little, or holds that already.',
   SWITCH_FEE_SHORT: 'What is in the channel does not pay the fee of a switch.',
   SWITCH_BELOW_RESERVE: 'One side of the channel holds too little bitcoin for a switch. A payment through the channel can change that.',
@@ -56,7 +58,7 @@ const refusals: Record<string, string> = {
   SWITCH_IN_PROGRESS: 'Another switch was under way.',
   PRIMARY_DAILY_LIMIT: 'The primary node had no more offers for this day.',
   QUOTE_EXPIRED: 'The offer had run out.',
-  PEER_GAVE_NO_PRICE: 'The primary node named no price.',
+  PEER_GAVE_NO_PRICE: 'The primary node had no price then. It can have one again in a few minutes.',
   PEER_UNREACHABLE: 'The primary node did not answer.',
   ASSETS_STARTING: 'The wallet was still starting.',
   SERVICE_DRAINING: 'The wallet was starting again.',
@@ -71,10 +73,32 @@ const refusals: Record<string, string> = {
   RECORDS_UNREADABLE: 'The wallet could not read what it knows of this channel.',
   WALLET_ERROR: 'The wallet could not read what it holds.',
   SWITCH_FAILED: 'One of its steps did not work.',
+  PRIMARY_FULL: 'The wallets of the primary node hold about as much together as they may for now. Try again later, or ask its operator.',
+  WALLET_NOT_NAMED: 'The primary node sells assets only to wallets that its operator has named, and this one is not among them. Give the operator the ID of this wallet.',
+  ASSET_NOT_TAKEN: 'This asset cannot be held here: it was issued too early, or more of it can be issued later. Ask the operator of the primary node.',
+  ONE_ASSET_ONLY: 'The primary node can sell only one asset.',
+  WALLET_UNSUPPORTED: 'This wallet was not made for assets. Only a new one can hold them.',
+  CHAIN_NO_ANSWER: 'Its Bitcoin server did not give this wallet what it needs to check blocks.',
+  CHAIN_SILENT: 'The newest block that this wallet knew was more than a day old.',
+  // An offer can be a little less than what the wallet would give, and is then the one that passes the bound.
+  SWITCH_BELOW_LIMIT: ({ leastSats = 0, givesSats = 0 }) =>
+    leastSats
+      ? `A switch to an asset takes at least ${sats(leastSats)}${givesSats < leastSats ? `, and this one would give about ${sats(givesSats)}` : ''}. A payment to this wallet can change that.`
+      : 'This wallet has too little for a switch to an asset. A payment to it can change that.',
+  SWITCH_ABOVE_LIMIT: ({ mostSats = 0, givesSats = 0 }) =>
+    mostSats
+      ? `A switch to an asset takes at most ${sats(mostSats)}${givesSats > mostSats ? `, and this one would give about ${sats(givesSats)}` : ''}. Pay some of it out first.`
+      : 'This wallet has too much for one switch to an asset. Pay some of it out first.',
+  SWITCH_FEE_HIGH: ({ feeSats }) =>
+    feeSats
+      ? `The network fee of this switch is ${sats(feeSats)} now. That is more than a tenth of what it moves.`
+      : 'The network fee is more than a tenth of what this switch moves.',
 };
-/** `shortSats` is the bitcoin that the channel lacks for it, where the wallet knows that. */
-export const refusalText = (code: string | null, shortSats?: number | null) =>
-  `${refusals[code ?? ''] ?? 'The primary node or this wallet refused it.'}${shortSats ? ` It lacks at least ${sats(shortSats)}.` : ''}`;
+/** `shortSats` is the bitcoin that the channel lacks for it, where the wallet knows that. Words with figures of their own say it by them. */
+export function refusalText(code: string | null, shortSats?: number | null, facts: Facts = {}): string {
+  const says = refusals[code ?? ''] ?? 'The primary node or this wallet refused it.';
+  return typeof says === 'function' ? says(facts) : says + (shortSats ? ` It lacks at least ${sats(shortSats)}.` : '');
+}
 
 export const switchWords = {
   title: 'Switch',
@@ -110,6 +134,8 @@ export const switchWords = {
   refused: 'There was no offer.',
   over: 'Nothing was switched.',
   later: (ms: number) => (ms > 0 ? `You can ask again in ${waitText(ms)}.` : 'You can ask again now.'),
+  highFee: 'You can wait until fees are lower, or ask for the offer with this fee.',
+  withFee: 'Ask for the offer with this fee',
   read: 'All right',
   phases: {
     starting: 'The wallet asks its primary node to begin the switch.',
@@ -142,11 +168,14 @@ export type SwitchFace = {
   /** The asset that somebody is about to get, to be compared by all of its ID. */
   asset: Unit | null;
   notes: string[];
-  /** What can be asked for. */
-  choices: { to: string; label: string; unit: Unit | null }[];
+  /** Whether the operator of the primary node has to be given the ID of this wallet. */
+  names: boolean;
+  /** What can be asked for: a switch to this, at a fee rate where somebody has to name one. */
+  choices: { asks: Asks; label: string }[];
   agree: string | null;
   forget: { id: string; label: string } | null;
 };
+export type Asks = { to: string; satPerVbyte?: number };
 
 /** A channel whose asset is all spent is switched back all the same. */
 const nothing = (gives: Amount | null) => !!gives && 'units' in gives && gives.units === '0';
@@ -172,9 +201,9 @@ export function switchFace({ channel, switching, offers, leaving }: Coins): Swit
   const spent = asset?.units === '0';
   const open = channel?.step === 'open' && !leaving;
   const choices = !open ? [] : asset
-    ? [{ to: BITCOIN, label: spent ? text.cost : text.see(null), unit: null }]
-    : offers.map(unit => ({ to: unit.assetId, label: text.see(unit), unit }));
-  const plain = { wrong: false, figures: [], asset: null, notes: [], choices: [], agree: null, forget: null };
+    ? [{ asks: { to: BITCOIN }, label: spent ? text.cost : text.see(null) }]
+    : offers.map(unit => ({ asks: { to: unit.assetId }, label: text.see(unit) }));
+  const plain = { wrong: false, figures: [], asset: null, notes: [], names: false, choices: [], agree: null, forget: null };
   if (!switching) return choices.length ? { ...plain, says: !asset ? text.to : spent ? text.spent : text.back(asset), choices } : null;
   const { status, to, unit } = switching;
   if (status === 'agreed') {
@@ -191,7 +220,7 @@ export function switchFace({ channel, switching, offers, leaving }: Coins): Swit
   if (status === 'offer') {
     const { id, gives, gets, feeSats, ownFeeSats, keepsSats, receiveUnits, unpaid, leftMs } = switching;
     const cancel = { id, label: text.cancel };
-    if (leftMs <= 0) return { ...plain, says: text.ranOut, choices: [{ to, label: text.another, unit: null }], forget: cancel };
+    if (leftMs <= 0) return { ...plain, says: text.ranOut, choices: [{ asks: { to }, label: text.another }], forget: cancel };
     const toAsset = to !== BITCOIN;
     return {
       ...plain, says: nothing(gives) ? text.nothing : text.offer,
@@ -206,11 +235,14 @@ export function switchFace({ channel, switching, offers, leaving }: Coins): Swit
       agree: id, forget: cancel,
     };
   }
-  const { id, code, shortSats, retryMs } = switching;
+  const { id, code, shortSats, retryMs, facts } = switching;
+  const satPerVbyte = code === 'SWITCH_FEE_HIGH' && open ? facts?.satPerVbyte : undefined;
   return {
-    ...plain, choices,
-    says: `${status === 'over' ? text.over : text.refused} ${refusalText(code, shortSats)}`,
-    notes: choices.length && retryMs !== null ? [text.later(retryMs)] : [],
+    ...plain,
+    choices: satPerVbyte ? [...choices, { asks: { to, satPerVbyte }, label: text.withFee }] : choices,
+    says: `${status === 'over' ? text.over : text.refused} ${refusalText(code, shortSats, facts)}`,
+    notes: satPerVbyte ? [text.highFee] : choices.length && retryMs !== null ? [text.later(retryMs)] : [],
+    names: code === 'WALLET_NOT_NAMED',
     forget: id ? { id, label: text.read } : null,
   };
 }

@@ -171,7 +171,7 @@ function bench(says = {}) {
 	own.agree = (leaving) => own.ask(({ channel }) => channel.agree('w', leaving));
 	own.stay = (leaving) => own.ask(({ channel }) => channel.stay('w', leaving));
 	own.force = (requestId, { leastSats }) => own.ask(({ channel }) => channel.force('w', { requestId, leastSats }));
-	own.offer = (to = ASSET) => own.ask(({ switches }) => switches.review('w', to));
+	own.offer = (to = ASSET, satPerVbyte = undefined) => own.ask(({ switches }) => switches.review('w', { to, satPerVbyte }));
 	own.turn = (id) => own.ask(({ switches }) => switches.agree('w', { id }));
 	own.forget = (id) => own.ask(({ switches }) => switches.forget('w', { id }));
 	own.again = () => {

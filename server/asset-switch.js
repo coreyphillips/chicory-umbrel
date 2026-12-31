@@ -34,11 +34,13 @@ const unitOf = ({ assetId, shortId, name, ticker, decimals, source }) => ({ asse
 /**
  * Why there is none, what this side of the channel lacks for it, and from when on it can be asked again.
  * A channel has one offer at a time, and only while an earlier one runs does `SWITCH_BUSY` name a time.
+ * A fee that is much for the amount has to be named, and `facts` says it with its rate.
  */
 function refusalOf({ code, extension }) {
-	const { needs, retryAt = null } = extension?.details ?? {};
+	const { needs, retryAt = null, feeSats, satPerVbyte } = extension?.details ?? {};
 	const why = extension?.code ?? code ?? null;
-	return { code: why === 'SWITCH_BUSY' && retryAt !== null ? 'OFFER_RUNS' : why, shortSats: needs?.side === 'wallet' ? needs.sats : null, retryAt };
+	return { code: why === 'SWITCH_BUSY' && retryAt !== null ? 'OFFER_RUNS' : why, shortSats: needs?.side === 'wallet' ? needs.sats : null, retryAt,
+		...(why === 'SWITCH_FEE_HIGH' && { facts: { feeSats, satPerVbyte } }) };
 }
 const leftOf = (at) => Math.max(0, at - Date.now());
 /** Of a switch that this app did not begin only the ID of the asset is told, and who is known by it. */
@@ -53,8 +55,11 @@ class AssetSwitch {
 		this.assets = assets;
 	}
 
-	/** Asks the primary for an offer. Nothing is switched before `agree`. `may` refuses somebody who lost the right to ask while waiting for the turn. */
-	review(id, to, may = () => {}) {
+	/**
+	 * Asks the primary for an offer, at a fee rate that somebody named or at the wallet's own. Nothing is switched before `agree`.
+	 * `may` refuses somebody who lost the right to ask while waiting for the turn.
+	 */
+	review(id, { to, satPerVbyte }, may = () => {}) {
 		const { channel } = this.assets;
 		return channel._press(id, async (rec, rt) => {
 			may();
@@ -68,7 +73,7 @@ class AssetSwitch {
 			// From one asset to another it goes by bitcoin.
 			const unit = to === BITCOIN ? now.asset : !now.asset && offers.find(({ assetId }) => assetId === to);
 			if (!unit) throw httpError(409, 'NOT_OFFERED', 'The primary node does not offer this now.');
-			const switching = await this.offer(rec, to, unit);
+			const switching = await this.offer(rec, to, unit, { satPerVbyte });
 			this.assets._save(rec, { leaving: null, switching });
 		});
 	}
@@ -93,16 +98,33 @@ class AssetSwitch {
 		});
 	}
 
-	/** What the primary gives now for all that is in the channel, or why it gives nothing. */
-	async offer(rec, to, unit, tries = 1) {
+	/**
+	 * What the primary gives now for all that is in the channel, or why it gives nothing. The way out takes `anyFee`: it
+	 * shows what arrives, and nothing begins there for less than was agreed to. Such an offer says that its fee is high.
+	 */
+	async offer(rec, to, unit, { tries = 1, satPerVbyte, anyFee = false } = {}) {
 		const asked = { to, unit: unitOf(unit), tries, at: Date.now() };
-		const { ok, result, error } = await this._call(rec, 'POST', '/x/assets/switch/quote', { to }, OFFER_ANSWER_MS);
-		if (!ok) return { ...asked, id: null, status: 'refused', ...refusalOf(error) };
+		const { ok, result, error } = await this._call(rec, 'POST', '/x/assets/switch/quote', { to, ...(satPerVbyte && { satPerVbyte }) }, OFFER_ANSWER_MS);
+		if (!ok) {
+			const why = await this._bounds(rec, to, refusalOf(error));
+			if (!anyFee || why.code !== 'SWITCH_FEE_HIGH') return { ...asked, id: null, status: 'refused', ...why };
+			const offer = await this.offer(rec, to, unit, { tries, satPerVbyte: why.facts.satPerVbyte });
+			return { ...offer, ...(offer.status === 'offer' && { highFee: true }) };
+		}
 		const { quoteId: id, gives, getsAbout: gets, feeSats, feeFromBalanceSats: ownFeeSats, keepsSats, receiveUnits, expiresAt: until, warnings } = result;
 		// This one from before is as good as over.
 		if (!lasts({ until })) return { ...asked, id: null, status: 'refused', code: 'OFFER_RUNS', shortSats: null, retryAt: until };
 		const unpaid = warnings.find(({ code }) => code === 'UNPAID_INVOICES')?.count ?? 0;
 		return { ...asked, id, status: 'offer', gives, gets, feeSats, ownFeeSats, keepsSats, receiveUnits, unpaid, until };
+	}
+
+	/** What one switch may move, and what this one would, only the check says. Without its answer the refusal stands alone. */
+	async _bounds(rec, to, why) {
+		if (why.code !== 'SWITCH_BELOW_LIMIT' && why.code !== 'SWITCH_ABOVE_LIMIT') return why;
+		const { ok, result } = await this._call(rec, 'GET', '/x/assets/switch?to=' + to).catch(() => ({ ok: false }));
+		if (!ok || !result.limits || !result.givesAbout) return why;
+		const { limits: { leastSats, mostSats }, givesAbout: { sats: givesSats } } = result;
+		return { ...why, facts: { leastSats, mostSats, givesSats } };
 	}
 
 	/**
@@ -161,9 +183,9 @@ class AssetSwitch {
 				gives: going.gives ?? known.gives ?? null, gets: going.gets ?? known.gets ?? null };
 		}
 		if (!switching || leaving || turn || (switching.status === 'offer' && channel?.step !== 'open')) return null;
-		const { status, id, to, unit, gives, gets, feeSats, ownFeeSats, keepsSats, receiveUnits, unpaid, until, code, shortSats, retryAt } = switching;
+		const { status, id, to, unit, gives, gets, feeSats, ownFeeSats, keepsSats, receiveUnits, unpaid, until, code, shortSats, retryAt, facts } = switching;
 		if (status === 'offer') return { status, id, to, unit, gives, gets, feeSats, ownFeeSats, keepsSats, receiveUnits, unpaid, leftMs: leftOf(until - LAST_MS) };
-		return { status, id, to, unit, code, shortSats, retryMs: retryAt === null ? null : leftOf(retryAt) };
+		return { status, id, to, unit, code, shortSats, retryMs: retryAt === null ? null : leftOf(retryAt), ...(facts && { facts }) };
 	}
 
 	/**
@@ -177,7 +199,7 @@ class AssetSwitch {
 		if (offer && lasts(offer)) return { offer, lasts: true, nextMs: null };
 		const tries = last?.tries ?? 0;
 		const next = last ? Math.max(last.at + Math.min(ASK_AGAIN_MOST_MS, ASK_AGAIN_MS * 2 ** (tries - 1)), last.retryAt ?? 0) : 0;
-		const ask = async () => this.assets._save(rec, { switching: await this.offer(rec, BITCOIN, asset, tries + 1) });
+		const ask = async () => this.assets._save(rec, { switching: await this.offer(rec, BITCOIN, asset, { tries: tries + 1, anyFee: true }) });
 		return { offer, lasts: false, code: last?.code ?? null, shortSats: last?.shortSats ?? null, nextMs: leftOf(next), act: Date.now() >= next ? ask : undefined };
 	}
 

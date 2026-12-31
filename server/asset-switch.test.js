@@ -19,6 +19,10 @@ const DEPOSIT = 300000;
 const QUOTE = 'POST /x/assets/switch/quote';
 const START = 'POST /x/assets/switch/start';
 const STATUS = 'GET /x/assets/switch/status';
+const CHECK = 'GET /x/assets/switch';
+/** Mainnet's bounds, and a deposit from which a first switch fits them. */
+const RULES = { limits: { leastSats: 100000, mostSats: 200000 } };
+const FITS = 200000;
 
 const clock = (t) => {
 	mock.timers.enable({ apis: ['Date'], now: 1e12 });
@@ -26,10 +30,10 @@ const clock = (t) => {
 };
 
 /** A wallet whose channel is open, with the primary's reserve in it. */
-async function opened(says = {}) {
+async function opened(says = {}, sats = DEPOSIT) {
 	const own = bench(says);
 	await own.step();
-	own.chain.deposit(DEPOSIT);
+	own.chain.deposit(sats);
 	await own.block();
 	await own.block(3);
 	await own.until(({ channel }) => channel?.step === 'open' && channel.theirsSats > 0);
@@ -44,8 +48,8 @@ async function agrees(own, to = ASSET) {
 }
 
 /** The same with the asset in it. */
-async function dollars(says) {
-	const own = await opened(says);
+async function dollars(says, sats) {
+	const own = await opened(says, sats);
 	await agrees(own);
 	await own.block(3);
 	await own.until(({ channel }) => channel.asset && channel.step === 'open');
@@ -300,6 +304,52 @@ test('a switch', async (t) => {
 		assert.equal((await own.offer()).switching.shortSats, null, 'nobody here can add that');
 	});
 
+	await t.test('that is of less or of more than the primary takes is refused with its bounds, and with what this one would give', async () => {
+		const own = await opened(RULES, FITS);
+		const [{ id }] = own.disk().openings;
+		const asked = (await own.offer()).switching;
+		assert.deepEqual([asked.status, asked.facts], ['offer', undefined]);
+		own.pays(id, 80000);
+		await own.step(3 * MINUTE);
+		const givesSats = asked.gives.sats - 80000;
+		const { switching } = await own.offer();
+		assert.deepEqual([switching.status, switching.code, switching.shortSats, switching.facts],
+			['refused', 'SWITCH_BELOW_LIMIT', 100000 - givesSats, { ...RULES.limits, givesSats }]);
+		own.boot();
+		await own.until(({ channel }) => channel.step === 'open');
+		assert.deepEqual((await own.page()).switching.facts, { ...RULES.limits, givesSats }, 'also after a new start');
+
+		own.says.limits = { leastSats: 1000, mostSats: 50000 };
+		const more = (await own.offer()).switching;
+		assert.deepEqual([more.code, more.shortSats, more.facts], ['SWITCH_ABOVE_LIMIT', null, { ...own.says.limits, givesSats }]);
+		own.faults = { get: (at) => (own.events[at - 1].what === CHECK ? 'lost' : undefined) };
+		const alone = (await own.offer()).switching;
+		assert.deepEqual([alone.code, 'facts' in alone], ['SWITCH_ABOVE_LIMIT', false], 'without the figures there is still the reason');
+	});
+
+	await t.test('whose fee is much for the amount is not offered before somebody names its rate', async () => {
+		const own = await opened(RULES, FITS);
+		Object.assign(own.says, { fee: 30000, rate: 20 });
+		const { switching } = await own.offer();
+		assert.deepEqual([switching.status, switching.code, switching.facts], ['refused', 'SWITCH_FEE_HIGH', { feeSats: 30000, satPerVbyte: 60 }]);
+		assert.equal((await own.offer()).switching.code, 'SWITCH_FEE_HIGH', 'to ask once more changes nothing');
+		assert.equal(own.calls(START).length, 0);
+		const offer = (await own.offer(ASSET, 60)).switching;
+		assert.deepEqual([offer.status, offer.feeSats], ['offer', 30000]);
+		assert.deepEqual(own.calls(QUOTE).map(({ given }) => given), [{ to: ASSET }, { to: ASSET }, { to: ASSET, satPerVbyte: 60 }]);
+		await own.turn(offer.id);
+		assert.equal((await own.block(3)).channel.asset.units, offer.gets.units);
+
+		const back = (await own.offer(BITCOIN)).switching;
+		assert.deepEqual([back.code, back.facts], ['SWITCH_FEE_HIGH', { feeSats: 30000, satPerVbyte: 60 }]);
+		assert.equal((await own.offer(BITCOIN, 60)).switching.gets.sats > 0, true);
+	});
+
+	await t.test('is refused at a rate below what the wallet takes', async () => {
+		const own = await opened(RULES, FITS);
+		assert.equal((await own.offer(ASSET, 1)).switching.code, 'SWITCH_FEERATE');
+	});
+
 	await t.test('back from where the asset is spent takes its fee from the bitcoin in the channel', async () => {
 		const own = await dollars();
 		own.spends();
@@ -382,6 +432,56 @@ test('the way out from an asset', async (t) => {
 		const [arrived] = own.chain.paidTo('bcrt1qowner');
 		assert.ok(Math.abs(arrived - leaving.aboutSats) < 100, String([arrived, leaving.aboutSats]));
 		emptied(own, leaving.leastSats);
+	});
+
+	await t.test('a fee that is much for the amount stops nobody there: the review says it with what arrives', async () => {
+		const own = await dollars(RULES, FITS);
+		own.says.fee = 30000;
+		const { leaving } = await own.review();
+		assert.deepEqual([leaving.status, leaving.switchSats, leaving.highFee], ['review', 30000, true]);
+		assert.deepEqual(own.calls(QUOTE).slice(-2).map(({ given }) => given), [{ to: BITCOIN }, { to: BITCOIN, satPerVbyte: 6 }]);
+		assert.ok(leaving.aboutSats > 140000 && leaving.leastSats < leaving.aboutSats - 30000, JSON.stringify(leaving));
+		// The one that it saw runs out, so the wallet asks for the next by itself, and again names what it is told.
+		await own.step(3 * MINUTE);
+		await own.agree(leaving);
+		await own.until(({ channel }) => channel.step === 'switching');
+		assert.equal(own.disk().turns.at(-1).feeSats, 30000);
+		await own.block(3);
+		await own.block();
+		await own.block();
+		emptied(own, leaving.leastSats);
+		// Where it is not much nothing is said.
+		const plain = await dollars(RULES, FITS);
+		assert.equal('highFee' in (await plain.review()).leaving, false);
+	});
+
+	await t.test('more fee than was agreed to is asked for, however it was named', async () => {
+		const own = await dollars(RULES, FITS);
+		const { leaving } = await own.review();
+		assert.equal(leaving.switchSats, 4500);
+		own.says.fee = 60000;
+		await own.step(3 * MINUTE);
+		await own.agree(leaving);
+		await own.step();
+		const page = await own.page();
+		assert.deepEqual([page.leaving.waits, page.leaving.why, page.leaving.now.aboutSats < leaving.leastSats, page.channel.step], ['LESS', 'FEE', true, 'open']);
+	});
+
+	await t.test('a wallet that was not made for assets has bitcoin alone, and it comes out without any offer', async () => {
+		const own = await opened({ ...RULES, quotes: 'WALLET_UNSUPPORTED' }, FITS);
+		const { switching } = await own.offer();
+		assert.deepEqual([switching.status, switching.code], ['refused', 'WALLET_UNSUPPORTED']);
+		const asked = own.calls(QUOTE).length;
+		const { leaving } = await own.review();
+		assert.ok(leaving.leastSats > 160000, JSON.stringify(leaving));
+		await own.agree(leaving);
+		let steps = 0;
+		while (own.record().leaving) {
+			await own.block();
+			assert.ok(++steps < 10, 'it waits for something');
+		}
+		emptied(own, leaving.leastSats);
+		assert.equal(own.calls(QUOTE).length, asked);
 	});
 
 	const out = async (own) => {
@@ -532,6 +632,8 @@ test('the way out from an asset', async (t) => {
 			[{ estimated: 31 * MINUTE, primary: false }, 'NO_FEE'],
 			[{ quotes: 'WALLET_ERROR' }, 'OFFER'],
 			[{ quotes: 'SWITCH_BUSY', againMs: 2 * MINUTE }, 'OFFER'],
+			[{ quotes: 'CHAIN_NO_ANSWER' }, 'OFFER'],
+			[{ quotes: 'CHAIN_SILENT' }, 'OFFER'],
 			[{ sees: false }, 'SERVER_AWAY']
 		]) {
 			const own = await dollars();

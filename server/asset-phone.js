@@ -34,6 +34,7 @@ const isSats = whole(0, 2100000000000000);
 const isUnits = (value) => like(/^(0|[1-9][0-9]{0,19})$/)(value) && BigInt(value) < 2n ** 64n;
 const isInvoice = (value) => upTo(LONGEST)(value) && /^ln[a-z0-9]+$/i.test(value);
 const isTarget = (value) => value === BITCOIN || isHash(value);
+const isRate = (value) => Number.isFinite(value) && value >= 1 && value <= 250;
 
 /** An object with all that it needs and nothing that is not named, each in its form. */
 function fields(needs, may = {}) {
@@ -62,7 +63,7 @@ const ACTIONS = new Map(Object.entries({
 	quoteMax: { spend: true, moves: true, args: [fields(TO_SEND, RATE)] },
 	prepareSend: { spend: true, moves: true, args: [fields(TO_SEND, { ...AMOUNTS, ...RATE, max: (value) => typeof value === 'boolean' })] },
 	send: { spend: true, args: [known('id', isId)] },
-	quoteConversion: { spend: true, args: [fields({ to: orNull(isHash) })] },
+	quoteConversion: { spend: true, args: [fields({ to: orNull(isHash) }, { satPerVbyte: orNull(isRate) })] },
 	convert: { spend: true, args: [known('id', isId)] }
 }));
 
@@ -90,7 +91,7 @@ const ROUTES = new Map(Object.entries({
 	'POST /invoice/pay-all': { spend: true, moves: true, coin: true, ms: PAID_MS, form: fields({ ...INVOICE, debitMsat: isMsat, maxFeeMsat: isMsat }) },
 	'POST /x/assets/send/quote': { spend: true, moves: true, ms: PRICED_MS, form: fields({ request: isInvoice }, { amountUnits: isUnits }) },
 	'POST /x/assets/send': { spend: true, moves: true, form: fields({ quoteId: isId, maxUnits: isUnits }) },
-	'POST /x/assets/switch/quote': { spend: true, form: fields({ to: isTarget }) },
+	'POST /x/assets/switch/quote': { spend: true, form: fields({ to: isTarget }, { satPerVbyte: isRate }) },
 	'POST /x/assets/switch/start': { spend: true, form: fields({ quoteId: isId }) }
 }));
 
@@ -242,8 +243,9 @@ function createAssetPhones(assets) {
 		}
 
 		/** The phone ends a price some seconds before the primary does, and then asks for the next one at once. */
-		async function quote(to, last = false) {
-			const { switching } = await switches.review(walletId, to, mayPay).catch(async (err) => {
+		async function quote(asks, last = false) {
+			const { to } = asks;
+			const { switching } = await switches.review(walletId, asks, mayPay).catch(async (err) => {
 				if (err.public) throw err;
 				// Whether there is no channel, no primary, or nothing to switch, the module knows.
 				const { can, reason, ...details } = (['NOT_OPEN', 'NOT_OFFERED'].includes(err.code) && (await asked('GET', '/x/assets/switch?to=' + to).catch(() => null))) || {};
@@ -252,18 +254,21 @@ function createAssetPhones(assets) {
 			const overMs = switching?.status === 'offer' ? switching.leftMs + LAST_MS : switching?.code === 'OFFER_RUNS' ? switching.retryMs : Infinity;
 			if (!last && overMs <= SOON_OVER_MS) {
 				await new Promise((go) => setTimeout(go, overMs + CLOCKS_MS));
-				return quote(to, true);
+				return quote(asks, true);
 			}
 			if (switching?.status === 'refused') {
-				const { code, shortSats, retryMs } = switching;
+				const { code, shortSats, retryMs, facts: { leastSats, mostSats, givesSats, ...fee } = {} } = switching;
 				const now = Date.now();
-				throw refusal(STEPS.get(code) ?? code, { details: { now, ...(retryMs !== null && { retryAt: now + retryMs }), ...(shortSats !== null && { needs: { side: 'wallet' } }) } });
+				throw refusal(STEPS.get(code) ?? code, { details: { now, ...(retryMs !== null && { retryAt: now + retryMs }), ...(shortSats !== null && { needs: { side: 'wallet' } }),
+					...(mostSats && { limits: { leastSats, mostSats }, givesAbout: { sats: givesSats } }), ...fee } });
 			}
 			if (switching?.status !== 'offer') throw refusal(switching ? 'SWITCH_IN_PROGRESS' : 'CHANNEL_SETTLING');
 			const { id, ownFeeSats, keepsSats, receiveUnits, unpaid, leftMs } = switching;
 			const { gives, gets, feeSats } = filled(switching, switching);
+			const { limits } = (to !== BITCOIN && assets._live(walletId).asset.info) || {};
 			const now = Date.now();
 			return { quoteId: id, gives, getsAbout: gets, feeSats, feeFromBalanceSats: ownFeeSats, keepsSats, receiveUnits, expiresAt: now + leftMs, now,
+				...(limits && { limits: { leastSats: limits.leastSats, mostSats: limits.mostSats } }),
 				warnings: unpaid ? [{ code: 'UNPAID_INVOICES', count: unpaid }] : [] };
 		}
 
@@ -295,7 +300,7 @@ function createAssetPhones(assets) {
 				return asked('GET', '/x/assets/switch?to=' + to);
 			},
 			'GET /x/assets/switch/status': ({ id }) => standing(id),
-			'POST /x/assets/switch/quote': ({ to }) => quote(to),
+			'POST /x/assets/switch/quote': (asks) => quote(asks),
 			'POST /x/assets/switch/start': ({ quoteId }) => start(quoteId)
 		};
 

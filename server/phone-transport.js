@@ -11,8 +11,12 @@ function deadline(operation, ms) {
 }
 const PUBLIC_DELIVERY_ERRORS = new Set(['INVALID_SUBSCRIPTION', 'PUSH_UNAVAILABLE', 'WALLET_UNAVAILABLE', 'DEVICE_NOT_PAIRED']);
 function packetError(error) {
-  if (error?.public || error?.name === 'WalletError' || PUBLIC_DELIVERY_ERRORS.has(error?.code))
-    return { code: String(error.code || 'WALLET_ERROR').slice(0, 96), message: String(error.message).slice(0, 384) };
+  if (error?.public || error?.name === 'WalletError' || PUBLIC_DELIVERY_ERRORS.has(error?.code)) {
+    const { feeSats, satPerVbyte } = error;
+    // A fee that is much has to be named by its rate, so the phone is told both.
+    return { code: String(error.code || 'WALLET_ERROR').slice(0, 96), message: String(error.message).slice(0, 384),
+      ...(Number.isFinite(feeSats) && Number.isFinite(satPerVbyte) && { feeSats, satPerVbyte }) };
+  }
   return { code: 'UNAVAILABLE', message: 'The wallet could not complete this request. Check Activity before retrying a payment.' };
 }
 function frame(payload) {

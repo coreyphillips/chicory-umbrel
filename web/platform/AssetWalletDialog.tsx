@@ -216,7 +216,7 @@ function Channel({ page, network, channel }: { page: Page; network: string; chan
 const TURNS: ActName[] = ['quote', 'switch', 'putAway'];
 
 /** The switch of the channel between bitcoin and an asset. Who gets an asset compares its ID first, and all of it. */
-function Switch({ page, network, face }: { page: Page; network: string; face: WalletFace['switching'] }) {
+function Switch({ page, network, face, nodeId }: { page: Page; network: string; face: WalletFace['switching']; nodeId: string | null }) {
   const text = words.switch;
   return <Part title={text.title}>
     <p role="status" data-wrong={face?.wrong}>{face?.says}</p>
@@ -226,9 +226,10 @@ function Switch({ page, network, face }: { page: Page; network: string; face: Wa
         <p>{text.id}<br /><code>{face.asset.assetId.replace(/(.{4})(?=.)/g, '$1 ')}</code></p>
         <p>{text.proof}</p>
       </>}
+      {face.names && <OwnId id={nodeId} />}
       <Notes notes={face.notes} />
       {face.agree && <Press page={page} act="switch" value={face.agree}>{text.confirm}</Press>}
-      {face.choices.map(({ to, label }) => <Press key={to} page={page} act="quote" value={to}>{label}</Press>)}
+      {face.choices.map(({ asks, label }) => <Press key={asks.to + (asks.satPerVbyte ?? '')} page={page} act="quote" value={asks}>{label}</Press>)}
       {face.forget && <Press page={page} act="putAway" value={face.forget.id} look="link">{face.forget.label}</Press>}
     </>}
     <Outcome page={page} network={network} acts={TURNS} />
@@ -409,7 +410,7 @@ function AssetWalletPage({ id, network, onClose }: { id: string; network: string
       {face.primary && <Primary page={page} network={network} primary={face.primary} nodeId={face.nodeId}
         editing={form === 'primary'} onEdit={editing => openForm(editing ? 'primary' : null)} />}
       {(face.channel || stays(['channel'])) && <Channel page={page} network={network} channel={face.channel} />}
-      {(face.switching || stays(TURNS)) && <Switch page={page} network={network} face={face.switching} />}
+      {(face.switching || stays(TURNS)) && <Switch page={page} network={network} face={face.switching} nodeId={face.nodeId} />}
       {face.onChain && <OnChain face={face.onChain} />}
       {face.deposit && <Deposit deposit={face.deposit} />}
       {(face.leaving || stays(LEAVES)) && <TakeOut page={page} network={network} leaving={face.leaving} />}

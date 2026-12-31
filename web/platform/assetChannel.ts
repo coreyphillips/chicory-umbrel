@@ -56,6 +56,8 @@ type Review = Arrives & {
    */
   assetSats?: number;
   switchSats?: number;
+  /** Whether that fee is more than a tenth of what the switch moves, where the wallet minds. */
+  highFee?: boolean;
   unpaid?: number;
 };
 export type Leaving = { requestId: string; address: string } & (
@@ -195,6 +197,7 @@ export const leavingWords = {
   },
   time: `Each step waits for a block. ${block} All of it takes much longer when a fee is too low or the primary node is away. It goes on when you close this page.`,
   longer: `The switch waits for three blocks and each other step for one. ${block} All of it takes much longer when a fee is too low, or the primary node is away or makes no offer. It goes on when you close this page.`,
+  highFee: 'The fee of the switch is more than a tenth of what it moves now. If you wait until fees are lower, more arrives.',
   confirm: 'Take everything out',
   confirmBitcoin: 'Take the bitcoin out',
   begin: 'Begin without an amount',
@@ -407,7 +410,7 @@ export function leavingFace({ channel, leaving, sending }: Coins): LeavingFace |
         agree: { label: text.begin, value: { requestId, leastSats: null } },
       };
     }
-    const { heldSats, openSats, closeSats, sendSats, assetSats = 0, switchSats = 0, unpaid = 0 } = leaving;
+    const { heldSats, openSats, closeSats, sendSats, assetSats = 0, switchSats = 0, highFee, unpaid = 0 } = leaving;
     const { steps } = text;
     const stays = mayBring(channel);
     return {
@@ -420,6 +423,7 @@ export function leavingFace({ channel, leaving, sending }: Coins): LeavingFace |
       ],
       figures: [[text.held, sats(heldSats - assetSats)], ...(openSats ? [[text.openFee, sats(openSats)] as Figure] : [])],
       notes: [
+        ...(highFee ? [text.highFee] : []),
         ...(unpaid ? [switchWords.unpaid(unpaid)] : []),
         ...(step === 'forced' && !channel?.units && channel?.owedSats == null ? [text.open] : []),
         switchSats ? text.longer : text.time,

@@ -40,8 +40,8 @@ function phoneOf(t, own) {
 		/** The answer to one request, or its refusal as `error` and `message`. */
 		request: (payload) => own.ask(async () => {
 			const answer = await phone.pairing().dispatch(DEVICE, wire(payload)).then(wire, (err) => {
-				const { code, message } = packetError(err);
-				return { error: code, message };
+				const { code, ...more } = packetError(err);
+				return { error: code, ...more };
 			});
 			return own.stopped() ? { error: 'STOPPED' } : answer;
 		}),

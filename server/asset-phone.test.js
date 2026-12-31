@@ -100,9 +100,9 @@ const clock = (t, ...more) => {
 };
 
 /** A wallet whose channel is open and has bitcoin in it, with a phone. */
-async function opened(own) {
+async function opened(own, sats = DEPOSIT) {
 	await own.step();
-	own.chain.deposit(DEPOSIT);
+	own.chain.deposit(sats);
 	await own.block();
 	await own.block(3);
 	await own.until(({ channel }) => channel?.step === 'open' && channel.theirsSats > 0);
@@ -296,7 +296,8 @@ test('the arguments of an action are checked before anything is asked', async (t
 		['snapshot', {}], ['listAssets', null], ['canConvert'], ['canConvert', null, null], ['canConvert', BITCOIN], ['canConvert', ASSET.toUpperCase()], ['canConvert', '../state'], ['canConvert', {}],
 		['getConversion'], ['getConversion', null], ['getConversion', 'short'], ['getConversion', ID + '?x=1'], ['getConversion', '../../../../info'], ['getConversion', 'x'.repeat(129)],
 		['quoteConversion'], ['quoteConversion', null], ['quoteConversion', {}], ['quoteConversion', { to: BITCOIN }], ['quoteConversion', { to: '../x' }],
-		['quoteConversion', { to: null, satPerVbyte: 1 }], ['quoteConversion', { to: null, walletId: 'o' }], ['quoteConversion', [null]],
+		['quoteConversion', { to: null, satPerVbyte: 0.9 }], ['quoteConversion', { to: null, satPerVbyte: 251 }], ['quoteConversion', { to: null, satPerVbyte: '5' }],
+		['quoteConversion', { to: null, walletId: 'o' }], ['quoteConversion', [null]],
 		['convert'], ['convert', null], ['convert', {}], ['convert', { id: 5 }], ['convert', { id: 'a/../../info' }], ['convert', [ID]],
 		['send', {}], ['send', { id: '' }], ['send', ID], ['receive', {}], ['receive', { id: 'a b c d e f g' }],
 		['getReceiveStatus', {}], ['getReceiveStatus', { paymentHash: 'x' }], ['getReceiveStatus', { paymentHash: HASH + '/' }],
@@ -712,6 +713,37 @@ test('a switch from the phone', async (t) => {
 		const none = bench({ primary: true });
 		await none.step();
 		assert.equal((await (await phoneOf(t, none).pair()).ask('quoteConversion', { to: ASSET })).error, 'NO_CHANNEL');
+	});
+
+	await t.test('under mainnet\'s rules says how much one may move, and the fee where somebody has to name it', async () => {
+		const limits = { leastSats: 100000, mostSats: 200000 };
+		const { own, phone } = await paired(t, { says: { primary: true, limits }, holds: (one) => opened(one, 200000) });
+		const asks = (more) => phone.ask('quoteConversion', { to: ASSET, ...more });
+		const { gives, limits: said } = await asks();
+		assert.deepEqual(said, limits);
+		own.pays(own.disk().openings[0].id, 80000);
+		mock.timers.tick(3 * MINUTE);
+		const few = await asks();
+		const about = (gives.sats - 80000).toLocaleString('en-US');
+		assert.deepEqual([few.error, few.message], ['SWITCH_BELOW_LIMIT',
+			`A switch to an asset takes at least 100,000 sats, and this one would give about ${about} sats. A payment to this wallet can change that.`]);
+		const check = await phone.ask('canConvert', ASSET);
+		assert.deepEqual([check.can, check.message, check.limits], [false, few.message, limits]);
+
+		Object.assign(own.says, { limits: { leastSats: 1000, mostSats: 200000 }, fee: 30000 });
+		const dear = await asks();
+		assert.deepEqual(dear, { error: 'SWITCH_FEE_HIGH', feeSats: 30000, satPerVbyte: 6,
+			message: 'The network fee of this switch is 30,000 sats now. That is more than a tenth of what it moves. Try again when fees are lower.' });
+		assert.equal((await asks({ satPerVbyte: null })).error, 'SWITCH_FEE_HIGH');
+		const named = await asks({ satPerVbyte: dear.satPerVbyte });
+		assert.equal(named.feeSats, 30000);
+		assert.equal((await phone.ask('convert', named)).phase, 'starting');
+		await own.block(3);
+		await own.until(({ channel }) => channel.asset);
+		const back = await phone.ask('quoteConversion', { to: null });
+		assert.equal(back.error, 'SWITCH_FEE_HIGH');
+		const { limits: none, feeSats } = await phone.ask('quoteConversion', { to: null, satPerVbyte: back.satPerVbyte });
+		assert.deepEqual([none, feeSats], [undefined, 30000], 'nothing limits the way back');
 	});
 
 	await t.test('comes to nothing once its price has run out, and the phone hears that', async () => {

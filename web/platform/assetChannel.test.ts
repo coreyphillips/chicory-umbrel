@@ -153,6 +153,10 @@ test('the review names each step with its fee, and its sum holds', () => {
   assert.deepEqual(turned.steps, ['The wallet switches the asset back to bitcoin. That gives 249,880 sats now, after a fee of 4,500 sats. ' +
     'The primary node sets the price, which can change until then.', close, send]);
   assert.deepEqual(turned.notes, ['2 requests of this wallet are not paid yet. Nobody can pay them after the switch.', out.longer]);
+  // Where the fee of the switch is much for the amount, that is said beside what arrives.
+  const dear = leavingFace(beside({ channel: channel('open', { oursSats: 7800, asset: dollars }),
+    leaving: review({ heldSats: 122680, assetSats: 89880, switchSats: 22500, highFee: true, unpaid: 0 }) }))!;
+  assert.deepEqual(dear.notes, ['The fee of the switch is more than a tenth of what it moves now. If you wait until fees are lower, more arrives.', out.longer]);
   // What the asset brings stands in its own line, so it is not in the first one too.
   assert.deepEqual(turned.figures, [['Bitcoin here now', '32,800 sats']]);
   assert.equal(32800 + 249880 - 360 - 380, 281940);
