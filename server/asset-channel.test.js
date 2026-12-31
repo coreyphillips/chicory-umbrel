@@ -1030,20 +1030,24 @@ test('the way out', async (t) => {
 	});
 
 	await t.test("under mainnet's rules an end alone counts the channel's own rate, and what the wallet may add to it", async () => {
-		const own = await opened({ limits: LIMITS });
-		own.says.primary = false;
-		await agreed(own);
-		const { channel: { oursSats }, confirmedSats, leaving } = await own.until((page) => page.leaving.force, { steps: 70 });
-		const claims = 260 + 380;
-		const left = oursSats + confirmedSats - 660;
-		const adds = Math.ceil(oursSats / 10);
-		assert.deepEqual(leaving.force, { why: 'HOLDS', units: false, aboutSats: left - 484 - claims, leastSats: left - 484 - 2 * claims - adds });
-		// The engine raises that rate, and says what it is.
-		own.says.row = { feeratePerKw: 2500 };
-		const { force } = (await own.page()).leaving;
-		assert.deepEqual([force.aboutSats, force.leastSats], [left - 2420 - claims, left - 2420 - 2 * claims - adds]);
-		const { channel } = await own.force(leaving.requestId, force);
-		assert.equal(channel.step, 'forced');
+		// A tenth of what comes back, where the coins beside the channel have as much.
+		for (const [limits, most] of [[LIMITS, 'coins'], [SMALLER, 'tenth']]) {
+			const own = await opened({ limits });
+			own.says.primary = false;
+			await agreed(own);
+			const { channel: { oursSats }, confirmedSats, leaving } = await own.until((page) => page.leaving.force, { steps: 70 });
+			const claims = 260 + 380;
+			const left = oursSats + confirmedSats - 660;
+			const adds = { coins: confirmedSats, tenth: Math.ceil(oursSats / 10) };
+			assert.equal(Math.min(...Object.values(adds)), adds[most]);
+			assert.deepEqual(leaving.force, { why: 'HOLDS', units: false, aboutSats: left - 484 - claims, leastSats: left - 484 - 2 * claims - adds[most] });
+			// The engine raises that rate, and says what it is.
+			own.says.row = { feeratePerKw: 2500 };
+			const { force } = (await own.page()).leaving;
+			assert.deepEqual([force.aboutSats, force.leastSats], [left - 2420 - claims, left - 2420 - 2 * claims - adds[most]]);
+			const { channel } = await own.force(leaving.requestId, force);
+			assert.equal(channel.step, 'forced');
+		}
 	});
 
 	await t.test('no figure is told by other rules while the module, which says them, has just stopped to answer', async () => {

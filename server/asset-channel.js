@@ -818,15 +818,15 @@ function whyBack({ leaving }, heldSats, offer) {
  * channel that holds an asset, or may hold one, only the coins beside it are
  * counted, and they pay for the asset's way home. `units` is whether some of it
  * comes back, and null that the chain decides that. The least of it counts the
- * most that the wallet may add for a block.
+ * most that the wallet may add for a block, which the coins beside the channel pay.
  */
 function forced(now, channel, rate) {
 	const { limits, live, rec } = now;
 	const { step, asset, payments } = channel;
-	const { heldSats, inside, count } = whole(now, channel);
+	const { heldSats, inside, owedSats, count } = whole(now, channel);
 	const claims = claimFee(limits, rate) + sendFee(count, rate);
 	const units = step === 'switching' || step === 'held' ? null : !!asset && String(asset.units) !== '0';
-	const raise = mostRaise(limits, { asset: live.auxiliary || units === null, payments, sats: inside });
+	const raise = Math.min(heldSats - inside - owedSats, mostRaise(limits, { asset: live.auxiliary || units === null, payments, sats: inside }));
 	if (units !== false) return { units, ...arrives(heldSats - inside, claims, raise) };
 	const perKw = (limits && live.feeratePerKw) || openingRates(limits, rec.opening?.feeratePerKw ?? 250 * rate).commitmentFeeratePerkw;
 	const fixed = Math.floor((COMMITMENT_WEIGHT * perKw) / 1000) + 2 * ANCHOR_SATS;
