@@ -160,6 +160,39 @@ test('when the channel opens', async (t) => {
 		}
 	});
 
+	await t.test("under mainnet's rules it fits a first switch, at two rates that the engine takes", async () => {
+		const limits = { leastSats: 100000, mostSats: 200000 };
+		for (const [sats, rate, amountSats, feeSats, fundingFeeratePerkw, commitmentFeeratePerkw] of [
+			[153000, 0.3, 127822, 178, 253, 253],
+			[153000, 1, 127822, 178, 253, 253],
+			[153000, 5, 127125, 875, 1250, 1250],
+			[153000, 20, 124500, 3500, 5000, 2500],
+			[234000, 1, 208822, 178, 253, 253],
+			[234000, 50, 200250, 8750, 12500, 2500],
+			[234501, 1, 209323, 178, 253, 253],
+			[300000, 1, 209496, 178, 253, 253],
+			[300000, 50, 209496, 8750, 12500, 2500]
+		]) {
+			const own = await funded({ rate, limits }, sats);
+			await own.step();
+			const [{ given: { name, ...body } }] = own.calls(OPEN);
+			assert.deepEqual(body, { pubkey: PEER, amountSats, finalTaproot: true, fundingFeeratePerkw, commitmentFeeratePerkw }, `${sats} at ${rate}`);
+			assert.equal(own.chain.feeOf(own.disk().openings[0].txid), feeSats);
+		}
+		for (const [sats, rate, waits, more] of [
+			[152999, 1, undefined],
+			[153000, 50, 'FEE_HIGH', { feeSats: 8750, mostSats: 7650 }],
+			[234000, 100, 'FEE_HIGH', { feeSats: 17500, mostSats: 11700 }]
+		]) {
+			const own = await funded({ rate, limits }, sats);
+			await own.step();
+			const { opening, minSats, maxSats, keptSats } = await own.page();
+			assert.deepEqual([minSats, maxSats, keptSats], [153000, 234000, 25000]);
+			assert.deepEqual(opening, waits ? { waits, tries: 0, ...more } : null, `${sats} at ${rate}`);
+			assert.equal(own.calls(OPEN).length, 0);
+		}
+	});
+
 	await t.test('the page says beforehand what will happen', async () => {
 		const own = await started();
 		own.chain.deposit(DEPOSIT);

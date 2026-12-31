@@ -10,10 +10,8 @@
  */
 const crypto = require('node:crypto');
 const { httpError } = require('./asset-maker');
+const { KEPT_SATS, deposit } = require('./asset-rules');
 
-// The least that a channel is worth its fees for, the most that one can hold with the coin that stays beside it,
-// and that coin, which is for later fees.
-const DEPOSIT = { minSats: 100000, maxSats: 1025000, keptSats: 25000 };
 // A fee is not judged by an estimate that is older than this.
 const REVIEW_MS = 600000;
 // Without an estimate the engine answers the last one it had, or one that it was built with, half an hour old.
@@ -33,7 +31,7 @@ const pointOf = ({ txid, vout }) => `${txid}:${vout}`;
  * of its own stays anyway, and counts for that.
  */
 function free(coins, beside) {
-	let mayGoSats = beside ? sum(coins) - DEPOSIT.keptSats : Infinity;
+	let mayGoSats = beside ? sum(coins) - KEPT_SATS : Infinity;
 	return [...coins].sort((a, b) => b.valueSats - a.valueSats).filter(({ frozen, valueSats }) => {
 		const goes = !frozen && valueSats <= mayGoSats;
 		if (goes) mayGoSats -= valueSats;
@@ -260,13 +258,16 @@ class AssetCoins {
 		const by = this.assets.channel.holder(now, told.channel);
 		// What an opening takes is held for it, whatever would stay beside the channel.
 		const heldSats = held(confirmed, now.beside && by !== 'OPENING');
+		const { minSats, maxSats } = deposit(now.limits);
 		return {
 			confirmedSats: sum(confirmed),
 			arrivingSats: sum(there.coins) - sum(confirmed),
 			freeSats: sum(free(confirmed, now.beside)),
 			// A sending holds its own, and says so itself.
 			held: heldSats && !active(there.sweep) ? { sats: heldSats, by } : null,
-			...DEPOSIT,
+			minSats,
+			maxSats,
+			keptSats: KEPT_SATS,
 			sending: shown(there.sweep),
 			...told
 		};
@@ -284,4 +285,4 @@ function shown(sweep) {
 	return { requestId, address, amountSats, feeSats, txid, status: status === 'waiting' && broadcastAccepted ? 'sent' : status };
 }
 
-module.exports = { AssetCoins, DEPOSIT, REVIEW_MS, active, pointOf, sum };
+module.exports = { AssetCoins, REVIEW_MS, active, pointOf, sum };

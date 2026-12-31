@@ -19,6 +19,8 @@ const OFFERS_MS = 60000;
 
 export type Server = { host: string; port: number; tls?: boolean };
 export type Offer = { assetId: string; shortId: string; name: string | null; ticker: string | null };
+/** What the network limits of one switch to an asset. On mainnet there are such limits, and a primary sells only to wallets that are named. */
+export type Limits = { leastSats: number; mostSats: number };
 export type AssetWalletState = {
   id: string;
   name: string;
@@ -30,7 +32,7 @@ export type AssetWalletState = {
   ready: boolean;
   /** Why it is not ready. */
   reason: { code: string; message: string; retrying: boolean } | null;
-  module: { primary: { peer: string; connected: boolean; converts: boolean | null } | null } | null;
+  module: { primary: { peer: string; connected: boolean; converts: boolean | null } | null; limits?: Limits | null } | null;
 };
 export type Overview = { networks: string[]; making: string[]; wallets: AssetWalletState[] };
 export type Sending = {
@@ -82,6 +84,8 @@ export type Seen = {
   addressFor: number | null;
   offers: Offer[] | null;
   offersAt: number;
+  /** The ID of this wallet, once somebody has to be given it. */
+  nodeId: string | null;
   /** The bitcoin wallet from whose Settings this page was opened. */
   other: { name: string; electrum: Server; primary: string | null } | null;
 };
@@ -142,12 +146,16 @@ export const words = {
     nothing: 'It offers nothing now.',
     unknown: 'What it offers is not known yet.',
     proof: 'A name proves nothing. Compare the ID with the one that the issuer gives.',
+    names: 'This node sells an asset only to wallets that its operator has named. Give the operator the ID of this wallet before you deposit.',
   },
+  id: { label: 'ID of this wallet', copy: 'Copy the ID', copied: 'ID copied.', manual: 'Select the ID and copy it.' },
   deposit: {
     title: 'Deposit',
     send: (min: number, max: number) =>
       `Send at least ${sats(min)} to this address. More than ${sats(max)} is of no use here.`,
     most: (max: number) => `More than ${sats(max)} in all is of no use here.`,
+    fits: ({ leastSats, mostSats }: Limits) =>
+      `That fits a first switch of ${leastSats.toLocaleString('en-US')} to ${sats(mostSats)}, the least and the most that one takes for now.`,
     code: 'QR code of the deposit address',
     copy: 'Copy the address',
     copied: 'Address copied.',
@@ -349,10 +357,12 @@ export function walletOf({ overview, network }: Seen): AssetWalletState | undefi
 const sameServer = (a?: Server, b?: Server) =>
   !!a && !!b && a.host === b.host && a.port === b.port && !!a.tls === !!b.tls;
 
-const unread = { coins: null, coinsKnown: false, coinsCode: null, address: null, addressFor: null, offers: null, offersAt: 0 };
+const unread = { coins: null, coinsKnown: false, coinsCode: null, address: null, addressFor: null, offers: null, offersAt: 0, nodeId: null };
 
 /** Coins that arrive beside a channel, or while the money is taken out, are of no use here. */
 const takesDeposits = ({ channel, leaving }: Coins) => !channel && leaving?.status !== 'agreed';
+/** Whether the primary node said that its operator has not named this wallet. */
+const notNamed = ({ coins }: Seen) => coins?.switching?.status === 'refused' && coins.switching.code === 'WALLET_NOT_NAMED';
 
 export const nothingSeen = (network: string): Seen =>
   ({ network, online: true, unreadable: false, overview: null, other: null, ...unread });
@@ -385,6 +395,10 @@ export async function look(last: Seen, otherId: string): Promise<Seen> {
   if ('result' in coins) Object.assign(next, { coins: coins.result, coinsCode: null });
   else if (coins.code !== null) Object.assign(next, { coins: null, coinsCode: coins.code });
   if (offers && 'result' in offers) next.offers = offers.result;
+  if (!next.nodeId && wallet.primary && (wallet.module?.limits || notNamed(next))) {
+    const own = await ask<{ nodeId: string }>('GET', `/wallets/${wallet.id}/api/info`);
+    if ('result' in own) next.nodeId = own.result.nodeId;
+  }
   const sum = next.coins && next.coins.confirmedSats + next.coins.arrivingSats;
   if (wallet.primary && next.coins && takesDeposits(next.coins) && sum !== next.addressFor) {
     const given = await ask<{ address: string }>('POST', own + '/deposit-address', {});
@@ -526,7 +540,11 @@ export type WalletFace = {
     uri: string | null; says: string; wrong: boolean; offers: Offer[] | null; converts: boolean;
     /** Whether another one can be named. */
     free: boolean;
+    /** Whether its operator has to name this wallet before there is a use for a deposit. */
+    names: boolean;
   } | null;
+  /** The ID of this wallet, for such an operator. Null while it is not known, or of no use. */
+  nodeId: string | null;
   channel: ChannelFace | null;
   deposit: {
     title: string; says: string | null; address: string | null; seeks: boolean;
@@ -557,7 +575,8 @@ export function warningOf(face: Face, network: string): string | null {
 function primaryFace({ module, primary: uri }: AssetWalletState, { offers, coins }: Seen): WalletFace['primary'] {
   const node = module?.primary;
   const { primary } = words;
-  const face = { uri, wrong: false, offers: null, converts: false, free: !coins?.channel };
+  const free = !coins?.channel;
+  const face = { uri, wrong: false, offers: null, converts: false, free, names: free && !!uri && !!module?.limits };
   if (!uri) return { ...face, says: primary.none };
   if (!node?.connected) return { ...face, says: primary.away, wrong: true };
   if (node.converts === false) return { ...face, says: face.free ? `${primary.cannot} ${primary.other}` : primary.cannot, wrong: true };
@@ -565,7 +584,7 @@ function primaryFace({ module, primary: uri }: AssetWalletState, { offers, coins
   return { ...face, says: primary.converts, offers, converts: true };
 }
 
-function depositFace({ coins, address }: Seen): WalletFace['deposit'] {
+function depositFace(limits: Limits | null, { coins, address }: Seen): WalletFace['deposit'] {
   const { deposit } = words;
   const { title } = deposit;
   if (!coins) return { title, says: null, address: null, seeks: false, confirmed: null, arriving: null, note: deposit.unknown };
@@ -576,7 +595,7 @@ function depositFace({ coins, address }: Seen): WalletFace['deposit'] {
     return { title: deposit.beside, says: null, address: null, seeks: false, ...amounts, note: channel && STANDS.has(channel.step) ? deposit.enough : null };
   return {
     title,
-    says: address && (sum ? deposit.most(maxSats) : deposit.send(minSats, maxSats)),
+    says: address && (sum ? deposit.most(maxSats) : deposit.send(minSats, maxSats) + (limits ? ' ' + deposit.fits(limits) : '')),
     address,
     seeks: !address,
     ...amounts,
@@ -625,6 +644,7 @@ export function faceOf(seen: Seen): Face {
   const usable = ready && !phrasePending;
   const lost = ready && seen.coinsCode === 'SERVER_AWAY';
   const coins = usable ? seen.coins : null;
+  const limits = wallet.module?.limits ?? null;
   return {
     kind: 'wallet',
     wallet: { id, name, network, primary },
@@ -634,8 +654,9 @@ export function faceOf(seen: Seen): Face {
       : (lost || code === 'ELECTRUM_UNREACHABLE') && other && !sameServer(electrum, other.electrum) ? 'server' : null,
     phrase: phrasePending ? 'first' : 'again',
     primary: usable ? primaryFace(wallet, seen) : null,
+    nodeId: usable ? seen.nodeId : null,
     channel: coins && primary ? channelFace(coins) : null,
-    deposit: usable && primary ? depositFace(seen) : null,
+    deposit: usable && primary ? depositFace(limits, seen) : null,
     switching: coins && switchFace(coins),
     onChain: coins && chainFace(coins),
     leaving: coins && leavingFace(coins),

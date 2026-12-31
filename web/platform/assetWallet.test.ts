@@ -7,15 +7,18 @@ import type { ReactTestRenderer } from 'react-test-renderer';
 import { faceOf, hasPassed, look, nothingSeen, problemText, rowShown, warningOf, words } from './assetWallet.ts';
 import type { ActName, AssetWalletState, Coins, Face, Seen, Value } from './assetWallet.ts';
 import {
-  agreed, beside, channel, coins, depositAddress, dollars, electrum, failing, Host, node, offer, offered, opening, PHRASE, PRIMARY, review, sending, TO,
-  wallet,
+  agreed, beside, channel, coins, depositAddress, dollars, electrum, failing, fits, Host, limits, node, offer, offered, opening, OWN_ID, PHRASE, PRIMARY,
+  review, sending, TO, wallet,
 } from './assetWallet.fixture.ts';
 import { useAssetWallet, useAssetWalletRow } from './useAssetWallet.ts';
 
 const seen = (one: AssetWalletState | null, over: Partial<Seen> = {}): Seen => ({
   network: 'regtest', online: true, unreadable: false, overview: { networks: ['regtest'], making: [], wallets: one ? [one] : [] },
-  coins: coins(), coinsKnown: true, coinsCode: null, address: 'bcrt1qdeposit', addressFor: 150000, offers: [offer], offersAt: 0, other: { name: 'Spending', electrum, primary: PRIMARY }, ...over,
+  coins: coins(), coinsKnown: true, coinsCode: null, address: 'bcrt1qdeposit', addressFor: 150000, offers: [offer], offersAt: 0, nodeId: null,
+  other: { name: 'Spending', electrum, primary: PRIMARY }, ...over,
 });
+/** Where the network has rules for such a wallet. */
+const ruled = (over: Partial<AssetWalletState> = {}) => wallet({ module: { primary: node, limits }, ...over });
 
 /** The parts of the page that a face draws. */
 function parts(face: Face) {
@@ -115,6 +118,33 @@ test('what has arrived, and what it is good for', () => {
   assert.deepEqual(deposit({ confirmedSats: 60000, arrivingSats: 40000 }), [more, '60,000 sats', '40,000 sats', null]);
   assert.deepEqual(deposit({ confirmedSats: 99999 }), [more, '99,999 sats', null, small]);
   assert.deepEqual(deposit(null), [null, null, null, words.deposit.unknown]);
+});
+
+test('where a switch has limits, the deposit says which one fits', () => {
+  const says = (state: AssetWalletState, over: Partial<Coins>) => {
+    const face = faceOf(seen(state, { coins: coins({ ...fits, ...over }) }));
+    return face.kind === 'wallet' && face.deposit!.says;
+  };
+  const first = 'Send at least 153,000 sats to this address. More than 234,000 sats is of no use here.';
+  assert.equal(says(ruled(), { confirmedSats: 0 }), first + ' That fits a first switch of 100,000 to 200,000 sats, the least and the most that one takes for now.');
+  assert.equal(says(ruled(), { confirmedSats: 60000 }), 'More than 234,000 sats in all is of no use here.');
+  for (const none of [undefined, null]) assert.equal(says(wallet({ module: { primary: node, limits: none } }), { confirmedSats: 0 }), first);
+});
+
+test('the operator of the primary node has to name this wallet, and the page says its ID before a deposit', () => {
+  const shown = (state: AssetWalletState, over: Partial<Seen> = {}) => {
+    const face = faceOf(seen(state, { nodeId: OWN_ID, ...over }));
+    return face.kind === 'wallet' && [face.primary?.names, face.nodeId];
+  };
+  assert.deepEqual(shown(ruled()), [true, OWN_ID]);
+  assert.deepEqual(shown(ruled({ module: { primary: { ...node, connected: false }, limits } })), [true, OWN_ID], 'also while that node is away');
+  assert.deepEqual(shown(ruled(), { nodeId: null }), [true, null], 'and what is not known yet is not said');
+  assert.deepEqual(shown(ruled(), { coins: beside() }), [false, OWN_ID], 'with a channel it is too late for that');
+  assert.deepEqual(shown(ruled({ primary: null })), [false, OWN_ID]);
+  assert.deepEqual(shown(ruled({ phrasePending: true })), [undefined, null]);
+  assert.deepEqual(shown(wallet()), [false, OWN_ID]);
+  assert.equal(words.primary.names, 'This node sells an asset only to wallets that its operator has named. Give the operator the ID of this wallet before you deposit.');
+  assert.deepEqual(words.id, { label: 'ID of this wallet', copy: 'Copy the ID', copied: 'ID copied.', manual: 'Select the ID and copy it.' });
 });
 
 test('the primary is what the wallet says of it, and never what it is called', () => {
@@ -315,6 +345,28 @@ test('making it on mainnet: the request says that it is understood what can be l
   await one.settled();
   assert.deepEqual(host.bodies.filter(({ route }: any) => route === 'POST list').map(({ body }: any) => body),
     [{ network: 'mainnet', electrum }, { network: 'mainnet', electrum, understood: true }]);
+});
+
+test('its own ID is asked for once, and only where somebody has to be given it', async () => {
+  const INFO = 'GET /wallets/w1/api/info';
+  const id = ({ page: { face } }: Awaited<ReturnType<typeof open>>) => face.kind === 'wallet' ? face.nodeId : undefined;
+  ready();
+  const plain = await open();
+  await until(() => plain.address(), 'the address');
+  await wait(30);
+  assert.deepEqual([id(plain), host.of(INFO).length], [null, 0]);
+  host.coins = beside({ switching: { status: 'refused', id: null, to: offer.assetId, unit: offer, code: 'WALLET_NOT_NAMED', shortSats: null, retryMs: null } });
+  await until(() => id(plain), 'the ID');
+  await plain.close();
+
+  host.asked = [];
+  host.overview.wallets = [wallet({ module: { primary: node, limits } })];
+  host.coins = coins();
+  host.next.set(INFO, 'lost answer');
+  const ruled = await open();
+  await until(() => id(ruled), 'the ID');
+  await wait(30);
+  assert.deepEqual([id(ruled), host.of(INFO).length], [OWN_ID, 2], 'again only where no answer came');
 });
 
 test('making it, and the answer is lost: another window and a reload show the same wallet', async () => {

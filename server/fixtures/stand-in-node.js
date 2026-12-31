@@ -324,12 +324,13 @@ function node({ disk, memory, chain, says, peer }) {
 			capacitySats: memory.talking.sats, localBalanceSats: memory.talking.sats, remoteBalanceSats: 0, htlcCount: 0 }] : [])],
 		'POST /channel/funding-quote'({ peerPubkey, satsPerVbyte }) {
 			if (!primary || peerPubkey !== peer) return refuse('PEER_NOT_CONNECTED');
-			const feeratePerKw = Math.max(253, Math.ceil(satsPerVbyte * 250));
+			const feeratePerKw = Math.max(limits ? 250 : 253, Math.ceil(satsPerVbyte * 250));
 			return { method: 'v2', feeratePerKw, feeSats: openFee(free().length, feeratePerKw), spendableSats: sum(free(), ({ valueSats }) => valueSats), inputCount: free().length };
 		},
 		'POST /channel/open-v2'({ pubkey, amountSats: sats, finalTaproot, fundingFeeratePerkw: feerate, commitmentFeeratePerkw }) {
 			if (!primary || pubkey !== peer || opens === 'refused') return refuse('CHANNEL_OPEN_FAILED');
-			if (finalTaproot !== true || !(feerate >= 253) || commitmentFeeratePerkw !== feerate || !(sats > 0)) return refuse('INVALID_PARAMS');
+			const rates = limits ? feerate <= 250000 && commitmentFeeratePerkw >= 253 && commitmentFeeratePerkw <= 2500 : commitmentFeeratePerkw === feerate;
+			if (finalTaproot !== true || !(feerate >= 253) || !rates || !(sats > 0)) return refuse('INVALID_PARAMS');
 			// Only here the engine lets go what was held for too long.
 			release([...holds].filter(([input, at]) => Date.now() - at > HOLD_MS && !pledged.includes(input)).map(([input]) => input));
 			// As the engine picks them: the confirmed ones first, and of these the largest.
@@ -349,7 +350,7 @@ function node({ disk, memory, chain, says, peer }) {
 			if (opens === 'talks') memory.talking = { id, sats, inputs: taken };
 			else if (opens !== 'fails' && opens !== 'leaks') {
 				const tx = transaction(inputs, [[locked('channel' + id), sats], [ours('change' + id), left]]);
-				now.openings.push({ id, peer, sats, feerate, hex: tx.toHex(), txid: tx.getId(), inputs: taken, signed: false });
+				now.openings.push({ id, peer, sats, feerate: commitmentFeeratePerkw, hex: tx.toHex(), txid: tx.getId(), inputs: taken, signed: false });
 			}
 			save();
 			return { channelId: id, state: 'DUAL_FUNDING_V2' };

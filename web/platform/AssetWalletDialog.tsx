@@ -131,8 +131,30 @@ function PrimaryForm({ page, suggested, onDone, children }: {
   </form>;
 }
 
-function Primary({ page, network, primary, editing, onEdit }: {
-  page: Page; network: string; primary: NonNullable<WalletFace['primary']>;
+/** Copies this, and says what came of it. */
+function Copy({ text, says }: { text: string; says: { copy: string; copied: string; manual: string } }) {
+  const [came, setCame] = useState('');
+  useEffect(() => setCame(''), [text]);
+  async function onCopy(button: HTMLButtonElement) {
+    const container = button.closest('dialog');
+    if (container) setCame(await copyText(text, container) ? says.copied : says.manual);
+  }
+  return <>
+    <button type="button" className="host-dialog-link" onClick={event => void onCopy(event.currentTarget)}>{says.copy}</button>
+    <p role="status">{came}</p>
+  </>;
+}
+
+/** What the operator of a primary node is given, where that sells only to wallets that are named. */
+function OwnId({ id }: { id: string | null }) {
+  return id && <>
+    <p>{words.id.label}<br /><code>{id}</code></p>
+    <Copy text={id} says={words.id} />
+  </>;
+}
+
+function Primary({ page, network, primary, nodeId, editing, onEdit }: {
+  page: Page; network: string; primary: NonNullable<WalletFace['primary']>; nodeId: string | null;
   editing: boolean; onEdit: (editing: boolean) => void;
 }) {
   const { offers, uri, free } = primary;
@@ -149,6 +171,10 @@ function Primary({ page, network, primary, editing, onEdit }: {
         <p>{text.proof}</p>
       </> : <p>{offers ? text.nothing : text.unknown}</p>}
     </>}
+    {primary.names && <>
+      <p>{text.names}</p>
+      <OwnId id={nodeId} />
+    </>}
     {uri && !editing
       ? free && <button type="button" className="host-dialog-link" onClick={() => onEdit(true)}>{text.change}</button>
       : <PrimaryForm page={page} suggested={uri ? '' : page.other?.primary ?? ''} onDone={() => onEdit(false)}>
@@ -160,24 +186,17 @@ function Primary({ page, network, primary, editing, onEdit }: {
 
 function Address({ address }: { address: string }) {
   const [code, setCode] = useState<{ address: string; image: string } | null>(null);
-  const [copied, setCopied] = useState('');
   useEffect(() => {
     let stale = false;
-    setCopied('');
     void QRCode.toDataURL('bitcoin:' + address, {
       scale: 6, margin: 4, errorCorrectionLevel: 'M', color: { dark: palette.ink, light: palette.cream },
     }).then(image => { if (!stale) setCode({ address, image }); });
     return () => { stale = true; };
   }, [address]);
-  async function onCopy(button: HTMLButtonElement) {
-    const container = button.closest('dialog');
-    if (container) setCopied(await copyText(address, container) ? words.deposit.copied : words.deposit.manual);
-  }
   return <>
     {code?.address === address && <div className="paired-phone-qr"><img width={250} height={250} src={code.image} alt={words.deposit.code} /></div>}
     <p className="asset-wallet-address"><code>{address}</code></p>
-    <button type="button" className="host-dialog-link" onClick={event => void onCopy(event.currentTarget)}>{words.deposit.copy}</button>
-    <p role="status">{copied}</p>
+    <Copy text={address} says={words.deposit} />
   </>;
 }
 
@@ -387,7 +406,8 @@ function AssetWalletPage({ id, network, onClose }: { id: string; network: string
     {face.kind === 'before' && !offered && <p>{problemText('make', 'ASSETS_UNAVAILABLE', network)}</p>}
     {face.kind === 'wallet' && <React.Fragment key={face.wallet.id}>
       {face.phrase === 'first' && phrase}
-      {face.primary && <Primary page={page} network={network} primary={face.primary} editing={form === 'primary'} onEdit={editing => openForm(editing ? 'primary' : null)} />}
+      {face.primary && <Primary page={page} network={network} primary={face.primary} nodeId={face.nodeId}
+        editing={form === 'primary'} onEdit={editing => openForm(editing ? 'primary' : null)} />}
       {(face.channel || stays(['channel'])) && <Channel page={page} network={network} channel={face.channel} />}
       {(face.switching || stays(TURNS)) && <Switch page={page} network={network} face={face.switching} />}
       {face.onChain && <OnChain face={face.onChain} />}

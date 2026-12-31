@@ -12,8 +12,9 @@
  */
 const crypto = require('node:crypto');
 const { ANCHOR_SATS, LEFTOVER_SATS, askChain, closersOf, endOf } = require('./asset-close');
-const { DEPOSIT, REVIEW_MS, active, pointOf, sum } = require('./asset-coins');
+const { REVIEW_MS, active, pointOf, sum } = require('./asset-coins');
 const { httpError } = require('./asset-maker');
+const { FEE_PART, KEPT_SATS, RESERVE_MARGIN_SATS, deposit, openingRates, quotedRate, reserveOf } = require('./asset-rules');
 const { BITCOIN, brings, goesOn, holds, unitOf } = require('./asset-switch');
 const { config } = require('./config');
 
@@ -21,13 +22,7 @@ const OVER = new Set(['CLOSED', 'FORCE_CLOSED']);
 const CLOSING = new Set(['SHUTTING_DOWN', 'NEGOTIATING_CLOSING']);
 // With bitcoin in it, and with an asset.
 const READY = new Set(['NORMAL', 'CHANNEL_READY']);
-const MAX_CHANNEL_SATS = DEPOSIT.maxSats - DEPOSIT.keptSats;
-// The primary's part of a channel that can hold an asset, and what is sent beyond it.
-const MIN_RESERVE_SATS = 546;
-const RESERVE_MARGIN_SATS = 50;
 const RESERVE_OF = 'chicory_reserve_of';
-// An opening may cost a twentieth of the coins.
-const FEE_PART = 20;
 const OPEN_BLOCKS = 3;
 const SETTLED_BLOCKS = 6;
 // A payment that was on its way when the channel ended can come back this late.
@@ -93,7 +88,6 @@ const heldInVain = ({ opening }, { rows, ends, coins, sweep }) => {
 	if (!opening?.takes || rows.length !== opening.after || active(sweep) || ends.some(({ row }) => row.htlcCount)) return [];
 	return coins.filter((coin) => coin.frozen && opening.takes.includes(pointOf(coin)));
 };
-const reserveOf = (sizeSats) => Math.max(Math.ceil(sizeSats / 100), MIN_RESERVE_SATS);
 const closeFee = (rate) => Math.ceil(CLOSE_VBYTES * rate);
 const claimFee = (rate) => Math.ceil(CLAIM_VBYTES * Math.max(MIN_CLAIM_RATE, CLAIM_RATE * rate));
 /** An upper bound, for an address of any kind. */
@@ -369,8 +363,9 @@ class AssetChannel {
 
 	/** The channel that comes next, with what stands in its way. */
 	async _opening(now) {
-		const { rec, rt, rows, ends, coins, sweep, tip, away } = now;
+		const { rec, rt, rows, ends, coins, sweep, tip, away, limits } = now;
 		const { asset } = rt;
+		const { minSats, channelSats } = deposit(limits);
 		const { after = 0, tries = 0, at = 0, key } = rec.opening ?? {};
 		const waits = (code, more) => ({ opening: { waits: code, tries, ...more } });
 		if (rec.phrasePending || !rec.primary || !ends.every(home)) return {};
@@ -379,7 +374,7 @@ class AssetChannel {
 		const { called } = asset;
 		const unheard = !!called && called.key === key && called.proc === rt.proc && !called.answered;
 		if (tries >= OPENINGS && !unheard) return waits('FAILED');
-		if (sum(coins) < DEPOSIT.minSats) return {};
+		if (sum(coins) < minSats) return {};
 		if (sweep?.status === 'submitted') return waits('SENDING');
 		if (active(sweep)) {
 			const read = sweep.status === 'prepared' && Date.now() - sweep.createdAt <= REVIEW_MS;
@@ -395,14 +390,14 @@ class AssetChannel {
 
 		if (heldInVain(rec, now).length) return waits('AGAIN');
 		const free = coins.filter(({ frozen }) => !frozen);
-		if (sum(free) < DEPOSIT.minSats) return {};
-		const { ok, result: quote } = await this._call(rec, 'POST', '/channel/funding-quote', { peerPubkey: pubkey, satsPerVbyte: rate });
+		if (sum(free) < minSats) return {};
+		const { ok, result: quote } = await this._call(rec, 'POST', '/channel/funding-quote', { peerPubkey: pubkey, satsPerVbyte: quotedRate(limits, rate) });
 		if (!ok || quote.method !== 'v2') return waits('PRIMARY_SILENT');
 		const { feeSats, feeratePerKw } = quote;
 		const sure = free.filter(({ height }) => height > 0);
-		const most = (some) => Math.min(MAX_CHANNEL_SATS, sum(some) - feeSats - DEPOSIT.keptSats);
+		const most = (some) => Math.min(channelSats, sum(some) - feeSats - KEPT_SATS);
 		// The engine takes the confirmed coins first, and so none that may still go away.
-		const ready = sum(sure) >= DEPOSIT.minSats;
+		const ready = sum(sure) >= minSats;
 		const blocks = ready && most(sure) < most(free) ? Math.min(...sure.map(({ height }) => height)) + ARRIVING_BLOCKS - tip : 0;
 		const from = ready && blocks <= 0 ? sure : free;
 		const amountSats = most(from);
@@ -417,17 +412,17 @@ class AssetChannel {
 			if (!unheard) this.assets._save(rec, { opening: {
 				key: crypto.randomUUID(), amountSats, feeratePerKw, feeSats, takes: free.map(pointOf), after, tries: tries + 1, at: Date.now()
 			} });
-			return this._open(rec, rt, pubkey);
+			return this._open(rec, rt, pubkey, limits);
 		} };
 	}
 
-	async _open(rec, rt, pubkey) {
+	async _open(rec, rt, pubkey, limits) {
 		const { key, amountSats, feeratePerKw } = rec.opening;
 		const called = { key, proc: rt.proc, answered: false };
 		rt.asset.called = called;
 		this._log(rec, 'opening a channel');
 		const { ok, error } = await this._call(rec, 'POST', '/channel/open-v2', {
-			pubkey, amountSats, finalTaproot: true, fundingFeeratePerkw: feeratePerKw, commitmentFeeratePerkw: feeratePerKw
+			pubkey, amountSats, finalTaproot: true, ...openingRates(limits, feeratePerKw)
 		}, key);
 		called.answered = true;
 		if (!ok) this._log(rec, 'the channel did not open: ' + error?.message);

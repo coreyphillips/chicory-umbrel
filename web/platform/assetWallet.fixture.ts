@@ -15,6 +15,8 @@ export const PHRASE = 'legal winner thank year wave sausage worth useful legal w
 export const electrum = { host: '127.0.0.1', port: 50001, tls: false };
 export const node = { peer: KEY, connected: true, converts: true };
 export const offer = { assetId: 'a5'.repeat(32), shortId: 'a5a5a5\u{2026}a5a5a5', name: 'Regtest dollars', ticker: 'TUSD', decimals: 2 };
+/** The wallet's own. */
+export const OWN_ID = '02' + 'ab'.repeat(32);
 
 /** What a switch of 264,053 sats brings into the channel. */
 export const dollars = { ...offer, units: '25695', receivableUnits: '12847' };
@@ -24,6 +26,9 @@ export const wallet = (over: Partial<AssetWalletState> = {}): AssetWalletState =
   id: 'w1', name: 'Asset wallet', network: 'regtest', electrum, primary: PRIMARY, phrasePending: false,
   running: true, ready: true, reason: null, module: { primary: node }, ...over,
 });
+/** What mainnet's rules allow of one switch into an asset, and the deposits that fit. */
+export const limits = { leastSats: 100000, mostSats: 200000 };
+export const fits = { minSats: 153000, maxSats: 234000 };
 export const failing = (code: string, over: Partial<AssetWalletState> = {}): AssetWalletState =>
   wallet({ ready: false, running: false, module: null, reason: { code, message: 'The server says ' + code, retrying: true }, ...over });
 export const coins = (over: Partial<Coins> = {}): Coins =>
@@ -104,6 +109,7 @@ export class Host {
     if (route === 'GET /api/wallets/other') return { id: 'other', name: 'Spending', electrum, lfbw: { primaryUri: PRIMARY } };
     if (route.startsWith('DELETE ')) { this.overview = { ...this.overview, wallets: [] }; return null; }
     if (route.endsWith('/x/assets/assets')) return [offer];
+    if (route.endsWith('/api/info')) return { nodeId: OWN_ID, network: one?.network };
     assert.equal(id, one?.id, route + ' for a wallet that is not there');
     if (route === 'POST recovery-phrase') return { mnemonic: PHRASE };
     if (route === 'POST phrase-saved') return change({ phrasePending: false });
