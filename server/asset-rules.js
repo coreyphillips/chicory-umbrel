@@ -13,7 +13,8 @@
 
 // The coin that stays beside a channel, for later fees.
 const KEPT_SATS = 25000;
-// The least that a channel is worth its fees for, and the most that one can hold with that coin beside it.
+// The least that a channel is worth its fees for, and the most that one can hold with that coin beside it. Under the rules
+// the engine opens none that holds more either.
 const DEPOSIT = { minSats: 100000, maxSats: 1025000, channelSats: 1000000 };
 // An opening may cost a twentieth of the coins.
 const FEE_PART = 20;
@@ -71,6 +72,7 @@ function deposit(limits) {
 	const most = limits.mostSats + ROOM_SATS + OWN_FEE.lowest + SWITCH_SATS;
 	let channelSats = limits.mostSats;
 	while (ours(channelSats + 1) - Math.floor((channelSats + 1) / 100) <= most) channelSats++;
+	channelSats = Math.min(channelSats, DEPOSIT.channelSats);
 	return {
 		minSats: Math.ceil(((leastSats + KEPT_SATS) * FEE_PART) / (FEE_PART - 1) / 1000) * 1000,
 		maxSats: Math.floor((channelSats + KEPT_SATS + OPEN_SATS) / 1000) * 1000,

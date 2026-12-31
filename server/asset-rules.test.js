@@ -47,10 +47,10 @@ test('under the rules each deposit that fits gives a first switch that fits, als
 	assert.equal(gives(channelSats + 1, 253, 253), LIMITS.mostSats + 1);
 });
 
-test('other limits have deposits of their own', () => {
-	const { minSats, maxSats, channelSats } = deposit({ leastSats: 100000, mostSats: 1000000 });
-	assert.equal(minSats, 153000);
-	assert.ok(channelSats > 1000000 && maxSats > channelSats);
+test('other limits have deposits of their own, for a channel that the engine opens', () => {
+	const { minSats, maxSats, channelSats } = deposit({ leastSats: 100000, mostSats: 900000 });
+	assert.deepEqual([minSats, maxSats, gives(channelSats, 253, 253), gives(channelSats + 1, 253, 253)], [153000, 948000, 900000, 900001]);
+	assert.deepEqual(deposit({ leastSats: 100000, mostSats: 1000000 }), { minSats: 153000, maxSats: 1025000, channelSats: 1000000 });
 });
 
 test('an end costs what the engine pays for it, and under the rules what it may add for a block', () => {
