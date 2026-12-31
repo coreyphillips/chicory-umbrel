@@ -176,11 +176,12 @@ class AssetSwitch {
 		if (going) {
 			const known = turn && (!going.id || going.id === switching.id) ? switching : {};
 			const { to, unit, feeSats } = { ...known, ...(going.to && { to: going.to }) };
-			const { phase, confirmations = null, needed = 3 } = going;
+			const { phase, confirmations = null, needed = 3, reason, since, now } = going;
 			return { status: 'agreed', phase, confirmations, needed, to: to ?? null,
 				unit: unit ?? unitIn(going, [state?.unit, ...rt.asset.offers.list]), feeSats: feeSats ?? going.feeSats ?? null,
 				ownFeeSats: known.ownFeeSats ?? going.feeFromBalanceSats ?? 0,
-				gives: going.gives ?? known.gives ?? null, gets: going.gets ?? known.gets ?? null };
+				gives: going.gives ?? known.gives ?? null, gets: going.gets ?? known.gets ?? null,
+				...(reason && since && { waits: { code: reason, sinceMs: now - since } }) };
 		}
 		if (!switching || leaving || turn || (switching.status === 'offer' && channel?.step !== 'open')) return null;
 		const { status, id, to, unit, gives, gets, feeSats, ownFeeSats, keepsSats, receiveUnits, unpaid, until, code, shortSats, retryAt, facts } = switching;

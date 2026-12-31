@@ -6,9 +6,10 @@ import { act, create } from 'react-test-renderer';
 import type { ReactTestRenderer } from 'react-test-renderer';
 import { faceOf, hasPassed, look, nothingSeen, problemText, rowShown, warningOf, words } from './assetWallet.ts';
 import type { ActName, AssetWalletState, Coins, Face, Seen, Value } from './assetWallet.ts';
+import type { Channel } from './assetChannel.ts';
 import {
   agreed, beside, channel, coins, depositAddress, dollars, electrum, failing, fits, Host, limits, node, offer, offered, opening, OWN_ID, PHRASE, PRIMARY,
-  review, sending, TO, wallet,
+  review, sending, TO, turning, wallet,
 } from './assetWallet.fixture.ts';
 import { useAssetWallet, useAssetWalletRow } from './useAssetWallet.ts';
 
@@ -83,6 +84,48 @@ test('every state of the server has one face', () => {
   for (const [face, label] of warned) assert.deepEqual([warningOf(face, 'regtest'), warningOf(face, 'mainnet')], [words.warning, real], label);
   const none = faceOf(seen(null, { overview: { networks: [], making: [], wallets: [] } }));
   assert.deepEqual([none.kind, warningOf(none, 'mainnet')], ['before', null], 'nothing can be lost where none can be made');
+});
+
+test('while the Bitcoin server does not give what the wallet goes by, the page says so at the top and what helps', () => {
+  const NO_ANSWER = 'Its Bitcoin server does not give this wallet what it needs to check blocks. What waits for a block goes on when the server does.';
+  const SILENT = 'The newest block that this wallet knows is more than a day old. What waits for a block goes on when its Bitcoin server gives new ones.';
+  const CHOOSE = 'If this stays so, choose another Bitcoin server for your other wallet in Settings, under Network & servers. This page then offers to use it here too.';
+  const blind = (code: string) => ruled({ module: { primary: node, limits, failing: [{ step: 'offers', code: 'PEER_UNREACHABLE' }, { step: 'blocks', code }] } });
+  const top = (state: AssetWalletState, over: Partial<Seen> = {}) => {
+    const face = faceOf(seen(state, over));
+    return face.kind === 'wallet' && [face.status, face.wrong, face.help, face.advice];
+  };
+  assert.deepEqual(top(blind('CHAIN_NO_ANSWER')), [NO_ANSWER, true, null, CHOOSE]);
+  assert.deepEqual(top(blind('CHAIN_SILENT')), [SILENT, true, null, CHOOSE]);
+  // One that the other wallet has already is a press away, and without that wallet nobody knows where to choose.
+  const other = { name: 'Spending', electrum: { ...electrum, port: 50002 }, primary: null };
+  assert.deepEqual(top(blind('CHAIN_SILENT'), { other }), [SILENT, true, 'server', null]);
+  assert.deepEqual(top(blind('CHAIN_SILENT'), { other: null }), [SILENT, true, null, null]);
+  // The channel and the switch can know it before the wallet does.
+  const waits = { code: 'CHAIN_NO_ANSWER', sinceMs: 0 };
+  assert.deepEqual(top(ruled(), { coins: beside({ channel: channel('closing', { waits }) }) }), [NO_ANSWER, true, null, CHOOSE]);
+  assert.deepEqual(top(ruled(), { coins: beside({ channel: channel('switching'), switching: turning({ waits }) }) }), [NO_ANSWER, true, null, CHOOSE]);
+  // Any other word is no fault of the server, and what is worse than it goes first.
+  assert.deepEqual(top(blind('PEER_UNREACHABLE')), [words.running, false, null, null]);
+  assert.deepEqual(top(ruled(), { coins: beside({ channel: channel('forced', { waits: { code: 'EXIT_FEES_HIGH', sinceMs: 0 } }) }) }), [words.running, false, null, null]);
+  assert.deepEqual(top(blind('CHAIN_SILENT'), { coins: null, coinsCode: 'SERVER_AWAY' }), [words.reasons.ELECTRUM_UNREACHABLE, true, null, null]);
+  assert.deepEqual(top(blind('CHAIN_SILENT'), { online: false }), [words.awayNow, true, null, null]);
+  assert.deepEqual(top(failing('NOT_ANSWERING', { module: blind('CHAIN_SILENT').module })), [words.reasons.NOT_ANSWERING, true, null, null]);
+});
+
+test('for an end that lacks a coin there is an address again, with how much it takes', () => {
+  const deposit = (over: Partial<Channel> = {}, more: Partial<Seen> = {}) => {
+    const short = channel('forced', { waits: { code: 'EXIT_COIN_SHORT', sinceMs: 0, helpSats: 5000 }, ...over });
+    const face = faceOf(seen(ruled(), { coins: beside({ ...fits, channel: short }), ...more }));
+    return face.kind === 'wallet' ? face.deposit : null;
+  };
+  const shown = { title: 'Deposit', address: 'bcrt1qdeposit', seeks: false, confirmed: '25,000 sats', arriving: null, note: null,
+    says: 'Send about 5,000 sats to this address. The wallet goes on by itself once a block has them. What the fee does not take is still yours.' };
+  assert.deepEqual(deposit(), shown);
+  assert.deepEqual(deposit({}, { address: null }), { ...shown, says: null, address: null, seeks: true });
+  // How much it takes is not known while there is no fee. The address stays all the same, and the channel says what for.
+  assert.deepEqual(deposit({ waits: { code: 'EXIT_COIN_SHORT', sinceMs: 0 } }), { ...shown, says: null });
+  assert.equal(deposit({ waits: { code: 'EXIT_FEES_HIGH', sinceMs: 0 } })?.address, null);
 });
 
 test('the row is there only where this network has such a wallet, or can', () => {
@@ -654,13 +697,17 @@ test('the address is asked for once, again after coins came, and belongs to the 
   host.coins = beside({ confirmedSats: 40000 });
   await wait(30);
   assert.equal(host.of('POST deposit-address').length, asked, 'and not beside a channel');
+  host.coins = beside({ confirmedSats: 40000, channel: channel('forced', { waits: { code: 'EXIT_COIN_SHORT', sinceMs: 0, helpSats: 5000 } }) });
+  await until(() => one.address() === depositAddress(2), 'an address for the coin that the end lacks');
+  await wait(30);
+  assert.equal(host.of('POST deposit-address').length, asked + 1);
   host.coins = coins({ confirmedSats: 0, arrivingSats: 100000 });
   host.overview.wallets = [wallet({ id: 'w2', phrasePending: true })];
   await until(() => one.parts()[0] === 'phrase first', 'the other wallet');
   assert.equal(one.address(), undefined);
   host.overview.wallets = [wallet({ id: 'w2' })];
   await until(() => one.address(), 'the address of the other wallet');
-  assert.equal(one.address(), depositAddress(2));
+  assert.equal(one.address(), depositAddress(3));
 });
 
 test('while Chicory is away the last state stays, is said to be old, and settles nothing', async () => {

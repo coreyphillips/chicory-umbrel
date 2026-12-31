@@ -6,8 +6,9 @@
  * What a wallet does otherwise where its network has rules for one, in numbers.
  */
 const test = require('node:test');
+const { mock } = test;
 const assert = require('node:assert/strict');
-const { KEPT_SATS, deposit, openingRates, quotedRate, reserveOf } = require('./asset-rules');
+const { KEPT_SATS, claimFee, deposit, helpSats, mostRaise, openingRates, quotedRate, reserveOf, waitOf, wantsCoin } = require('./asset-rules');
 
 const LIMITS = { leastSats: 100000, mostSats: 200000 };
 
@@ -50,6 +51,53 @@ test('other limits have deposits of their own', () => {
 	const { minSats, maxSats, channelSats } = deposit({ leastSats: 100000, mostSats: 1000000 });
 	assert.equal(minSats, 153000);
 	assert.ok(channelSats > 1000000 && maxSats > channelSats);
+});
+
+test('an end costs what the engine pays for it, and under the rules what it may add for a block', () => {
+	assert.deepEqual([1, 20, 100].map((rate) => claimFee(null, rate)), [1300, 3900, 19500]);
+	assert.deepEqual([1, 20, 100].map((rate) => claimFee(LIMITS, rate)), [130, 2600, 13000]);
+	for (const [limits, asset, payments, sats, raise] of [
+		[null, false, 2, 1e6, 0], [undefined, true, 2, 1e6, 0],
+		[LIMITS, false, 0, 150000, 15000], [LIMITS, false, 3, 150001, 15001],
+		[LIMITS, true, 0, 150000, 25000], [LIMITS, true, 2, 150000, 55000]
+	]) assert.equal(mostRaise(limits, { asset, payments, sats }), raise, JSON.stringify([asset, payments, sats]));
+	for (const [rate, htlcCount, sats] of [[null, 0, 5000], [1, undefined, 5000], [7, 0, 5000], [8, 0, 6000], [20, 0, 14000], [7, 2, 6000], [20, 5, 20000]])
+		assert.equal(helpSats({ htlcCount }, rate), sats, `${htlcCount} payments at ${rate}`);
+});
+
+test('what an end waits for is what the module says of it, and else what the engine does', (t) => {
+	mock.timers.enable({ apis: ['Date'], now: 1e12 });
+	t.after(() => mock.timers.reset());
+	const LONG = 600000;
+	const none = () => assert.fail('it is said since when');
+	const exit = (waitsFor, ms = 5) => ({ channelId: 'c1', exit: { waitsFor, since: Date.now() - ms } });
+	const outputs = (...words) => ({ channelId: 'c1', closeStatus: { over: false, outputs: words.map((waitsFor) => ({ kind: 'balance', waitsFor })) } });
+
+	for (const [word, code] of [['coin', 'EXIT_COIN_SHORT'], ['fee', 'EXIT_FEES_HIGH'], ['package', 'EXIT_FEES_HIGH']])
+		assert.deepEqual(waitOf(exit(word), null, none), { code, sinceMs: 5 }, word);
+	// Each end begins with this word, before the server has shown its transaction.
+	assert.equal(waitOf(exit('server', LONG - 1), null, none), null);
+	assert.deepEqual(waitOf(exit('server', LONG), null, none), { code: 'CHAIN_NO_ANSWER', sinceMs: LONG });
+	for (const word of ['block', 'peer', 'a-new-one', undefined]) assert.equal(waitOf(exit(word, LONG), null, none), null, String(word));
+
+	// Of what claims our part it says no time, and what somebody can do something for goes first.
+	const seen = [];
+	const since = (ms) => (what) => { seen.push(what); return ms; };
+	assert.deepEqual(waitOf(outputs('time', 'fee', 'server', 'coin'), null, since(7)), { code: 'EXIT_COIN_SHORT', sinceMs: 7 });
+	assert.deepEqual(waitOf(outputs('depth', 'fee'), null, since(7)), { code: 'EXIT_FEES_HIGH', sinceMs: 7 });
+	assert.equal(waitOf(outputs('server'), null, since(LONG - 1)), null);
+	assert.deepEqual(waitOf(outputs('server'), null, since(LONG)), { code: 'CHAIN_NO_ANSWER', sinceMs: LONG });
+	assert.deepEqual(seen, ['c1coin', 'c1fee', 'c1server', 'c1server']);
+	for (const row of [outputs('time', 'block', 'depth', 'preimage', 'host', undefined), outputs(), { channelId: 'c1' }, { channelId: 'c1', closeStatus: { over: true } }])
+		assert.equal(waitOf(row, null, none), null, JSON.stringify(row));
+	assert.deepEqual([outputs('time', 'coin'), outputs('fee'), exit('coin'), {}].map(wantsCoin), [true, false, false, false]);
+
+	// The module knows more of a channel that held an asset, and nothing of any other.
+	const close = { channelId: 'c1', reason: 'PEER_UNREACHABLE', since: 1000, now: 9000 };
+	assert.deepEqual(waitOf(exit('fee'), close, none), { code: 'PEER_UNREACHABLE', sinceMs: 8000 });
+	assert.deepEqual(waitOf({ channelId: 'c1' }, close, none), { code: 'PEER_UNREACHABLE', sinceMs: 8000 });
+	for (const other of [{ ...close, reason: null, since: null }, { ...close, channelId: 'c2' }])
+		assert.equal(waitOf(exit('fee'), other, none).code, 'EXIT_FEES_HIGH', JSON.stringify(other));
 });
 
 test('the rates of an opening are ones that the engine takes', () => {

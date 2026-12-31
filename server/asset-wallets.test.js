@@ -338,7 +338,8 @@ test('asset wallets', { concurrency: 8 }, async (t) => {
 		await reaches(id, 'MODULE_FAILED');
 		assert.deepEqual(code(await remove(id)), [409, 'CHANNELS_UNKNOWN']);
 		// The module may go on waiting for a channel of which the chain says that it is over.
-		says({ 'GET /channels': [over], 'GET /balance': { onchain: 999 }, 'GET /x/assets/state': { ...held, othersClosing: 1 } });
+		// How many channels the engine does not know is no figure in sats.
+		says({ 'GET /channels': [over], 'GET /balance': { onchain: 999, unknownBalanceChannels: 1 }, 'GET /x/assets/state': { ...held, othersClosing: 1 } });
 		await reaches(id, 'ready');
 		assert.equal((await remove(id)).status, 200);
 		const last = standIn.asked(id).filter((line) => line !== MODULE).slice(-5);

@@ -371,6 +371,29 @@ test('the wallet as a phone reads it', async (t) => {
 	assert.deepEqual(own.record(), stored);
 });
 
+test('a channel of which nobody knows what is in it is no 0 on the phone', async (t) => {
+	clock(t);
+	for (const holds of [opened, dollars]) {
+		const { own, phone } = await paired(t, { holds });
+		const before = own.disk().openings[0];
+		const refused = async (why) => {
+			const { error, message } = await phone.ask('snapshot');
+			assert.deepEqual([error, message], ['CHANNEL_TROUBLE',
+				'The data of this wallet is older than its channel, so what is in the channel is not known now. Open this wallet in Chicory on Umbrel to see what to do.'], why);
+		};
+		own.says.lost = true;
+		await own.step();
+		await refused('while it stands');
+		own.says.ends = 'force';
+		await own.step();
+		await refused('and while what comes back of it is not here');
+		await own.until(({ channel }) => { own.chain.mine(); return !channel; }, { steps: 10 });
+		// Nothing comes back of one that held an asset. The coins beside it are there.
+		const { balance } = await phone.ask('snapshot');
+		assert.ok(holds === opened ? balance.totalSats > before.sats : balance.totalSats === 25000, JSON.stringify(balance));
+	}
+});
+
 test('an older phone', async (t) => {
 	clock(t);
 	const { parseControllerInvitation } = await import('./fixtures/released-phone/controllerInvitation.ts');

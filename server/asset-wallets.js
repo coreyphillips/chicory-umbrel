@@ -346,9 +346,9 @@ class AssetWallets {
 		const units = state?.onChain?.assets;
 		if (!answers.every((answer) => answer?.ok) || !Number.isFinite(balance?.onchain) || !Array.isArray(units))
 			throw httpError(409, 'COINS_UNKNOWN', 'This wallet cannot be removed: what it holds cannot be read. Try again when it is synced.');
-		// Every figure of the balance but the sum of two of them, and that of channels with an asset that close:
-		// it stays after their end, and the state says which do.
-		const { total, assetChannelClosingSats, ...figures } = balance;
+		// Every figure of the balance but the sum of two of them, how many channels it does not know, and that of channels
+		// with an asset that close: it stays after their end, and the state says which do.
+		const { total, assetChannelClosingSats, unknownBalanceChannels, ...figures } = balance;
 		const sats = Object.values(figures).filter(Number.isFinite).reduce((sum, figure) => sum + figure, 0);
 		// `othersClosing` leaves out the channel that the state shows. Of several that closed in a switch it shows and counts none.
 		const closing = state.channel !== null || state.othersClosing > 0 || state.send?.reason === 'SEVERAL_CHANNELS';
@@ -576,6 +576,8 @@ function nothingKnown() {
 		ends: new Map(),
 		closings: new Map(),
 		called: null,
+		closeBusy: null,
+		seen: null,
 		heldSince: null,
 		freed: null,
 		paid: {},

@@ -222,12 +222,16 @@ const NAMED = ['POST /channel/open-v2', 'POST /keysend'];
  * signed and has not reached the network), `ends` is what the
  * primary does by itself, and `sees: false` is a Bitcoin server that is gone.
  * `trouble` is a channel that has gone further than this disk: the daemon
- * neither knows what is in it nor ends it, nor fetches our part of its end.
+ * neither knows what is in it nor ends it, nor fetches our part of its end. A
+ * later one says of such a channel that it is `lost`, and fetches our part of
+ * its end where that is bitcoin alone. With units in it, it finds nothing.
  * With `limits` it is a wallet under mainnet's rules. One that `tells` says
- * of a close where our part of it is.
+ * of a close where our part of it is. `failing` is what its module cannot do,
+ * and `row` what its engine says more of each channel.
  */
 function node({ disk, memory, chain, says, peer }) {
-	const { primary = false, converts = true, opens, pays, closes, forces, ends, sweeps = true, sees = true, runs = true, rate = 2, trouble = false, limits, tells = false } = says;
+	const { primary = false, converts = true, opens, pays, closes, forces, ends, sweeps = true, sees = true, runs = true, rate = 2, trouble = false, lost = false,
+		limits, tells = false, failing = [], row: more } = says;
 	const now = disk.read('node') ?? { openings: [], payments: [], frozen: {} };
 	const save = () => disk.write('node', now);
 	const paymentsOf = ({ id }, status) => sum(now.payments.filter((one) => one.channel === id && one.status === status), ({ sats }) => sats);
@@ -253,10 +257,10 @@ function node({ disk, memory, chain, says, peer }) {
 		const { txid, sats, units } = turns.sideOf(opening);
 		end(opening, 'FORCE_CLOSED',
 			[[locked('a'), 330], [locked('b'), 330], [locked('part' + opening.id), sats - fee - 660], [locked('primary'), opening.sats - sats]], txid);
-		Object.assign(opening, { delay: byThem ? 0 : DELAY, back: { units } });
+		Object.assign(opening, { delay: byThem ? 0 : DELAY, back: { units: lost ? 0 : units }, untold: lost && units > 0 });
 	};
 	const claim = (opening) => {
-		if (!sweeps || trouble || opening.state !== 'FORCE_CLOSED' || chain.depth(opening.end) <= opening.delay) return;
+		if (!sweeps || trouble || opening.untold || opening.state !== 'FORCE_CLOSED' || chain.depth(opening.end) <= opening.delay) return;
 		const vout = chain.get(opening.end).tx.outs.findIndex(({ script }) => script.equals(locked('part' + opening.id)));
 		if (vout < 0) return;
 		// Units come home to a place that the wallet lists nowhere.
@@ -266,13 +270,15 @@ function node({ disk, memory, chain, says, peer }) {
 		opening.home = tx.getId();
 	};
 	const row = (opening) => {
-		const state = trouble ? 'ERRORED' : opening.state ?? (turns.held(opening) ? 'ERRORED' : !opening.signed ? 'AWAITING_TX_SIGNATURES' : opening.closing ? 'SHUTTING_DOWN'
+		const state = trouble ? 'ERRORED' : opening.state ?? (lost || turns.held(opening) ? 'ERRORED' : !opening.signed ? 'AWAITING_TX_SIGNATURES' : opening.closing ? 'SHUTTING_DOWN'
 			: !isOpen(opening) ? 'AWAITING_FUNDING_CONFIRMED' : !primary ? 'AWAITING_REESTABLISH' : opening.units ? 'CHANNEL_READY' : 'NORMAL');
-		return { channelId: opening.id, peerPubkey: opening.peer, state, isOpener: true, capacitySats: opening.sats, localBalanceSats: trouble ? 0 : here(opening),
-			remoteBalanceSats: trouble ? 0 : theirs(opening), fundingTxid: opening.txid, fundingOutputIndex: 0,
-			htlcCount: inFlight(opening), htlcUsable: state === 'NORMAL', ...turns.row(opening), ...(tells && opening.state && { closeStatus: closeOf(opening) }) };
+		const unknown = trouble || lost;
+		return { channelId: opening.id, peerPubkey: opening.peer, state, isOpener: true, capacitySats: opening.sats, localBalanceSats: unknown ? 0 : here(opening),
+			remoteBalanceSats: unknown ? 0 : theirs(opening), fundingTxid: opening.txid, fundingOutputIndex: 0,
+			htlcCount: inFlight(opening), htlcUsable: state === 'NORMAL', ...turns.row(opening), ...((tells || lost) && opening.state && { closeStatus: closeOf(opening) }),
+			...(lost && { localDataLoss: true }), ...more };
 	};
-	const closeOf = ({ end: closingTxid, home, state }) => ({ closingTxid, over: chain.depth(home ?? '') >= 6,
+	const closeOf = ({ end: closingTxid, home, state, untold }) => (untold ? { closingTxid, over: false } : { closingTxid, over: chain.depth(home ?? '') >= 6,
 		outputs: [{ kind: 'balance', txid: closingTxid, ...(state === 'FORCE_CLOSED' && home && { spendingTxid: home, spendingHeight: chain.get(home)?.height ?? 0 }) }] });
 	const find = ({ channelId }) => now.openings.find(({ id }) => id === channelId);
 
@@ -310,7 +316,7 @@ function node({ disk, memory, chain, says, peer }) {
 		...own,
 		'GET /health': () => ({ status: 'ready', blockHeight: chain.height(), electrumConnected: sees }),
 		'GET /x/assets/info': () => ({ role: 'wallet', ready: runs, reason: runs ? null : 'ASSETS_STARTING', primary: { peer, connected: primary, converts: primary ? converts : null },
-			...(limits && { limits }) }),
+			failing, ...(limits && { limits }) }),
 		...turns.routes,
 		...payments.routes,
 		'GET /x/assets/history': () => ({ rows: [...turns.rows(), ...payments.rows()].sort((a, b) => b.at - a.at), next: null, now: Date.now() }),
@@ -318,7 +324,8 @@ function node({ disk, memory, chain, says, peer }) {
 		'GET /peers': () => (peer ? [{ pubkey: peer, state: primary ? 'connected' : 'disconnected' }] : []),
 		'GET /liquidity': () => ({ maxSendableSats: live() && !turns.isAsset(live()) && row(live()).state === 'NORMAL' ? here(live()) : 0 }),
 		'POST /wallet/refresh': () => ({}),
-		'GET /balance': () => ({ onchain: sum(own['GET /utxos'](), ({ valueSats }) => valueSats), lightning: live() ? here(live()) : 0 }),
+		'GET /balance': () => ({ onchain: sum(own['GET /utxos'](), ({ valueSats }) => valueSats), lightning: live() && !lost ? here(live()) : 0,
+			...(lost && (live() || now.openings.some(({ untold }) => untold)) && { unknownBalanceChannels: 1 }) }),
 		'GET /transactions': () => transactionsOn(chain),
 		'GET /channels': () => [...now.openings.map(row), ...(memory.talking ? [{ channelId: memory.talking.id, peerPubkey: peer, state: 'DUAL_FUNDING_V2', isOpener: true,
 			capacitySats: memory.talking.sats, localBalanceSats: memory.talking.sats, remoteBalanceSats: 0, htlcCount: 0 }] : [])],
@@ -379,6 +386,7 @@ function node({ disk, memory, chain, says, peer }) {
 			.concat(metadataKey ? [] : payments.listed()),
 		'POST /channel/close'(body) {
 			const opening = find(body);
+			if (closes === 'busy') return refuse('CLOSE_BUSY', 503);
 			// Neither an asset nor a switch that is under way lets both sides close it together.
 			if (!opening || row(opening).state !== 'NORMAL' || row(opening).htlcCount || closes === 'refused' || turns.busy()) return refuse('CLOSE_FAILED');
 			if (closes === 'hangs') opening.closing = true;

@@ -115,6 +115,7 @@ const ENGINE = {
 /** The words for what wallet-core has none for, or has them under another code. */
 const WORDS = new Map(Object.entries({
 	ALREADY_LEAVING: 'The money of this wallet is being taken out on Umbrel. Until that ends, it cannot pay, be paid or switch from here.',
+	CHANNEL_TROUBLE: 'The data of this wallet is older than its channel, so what is in the channel is not known now. Open this wallet in Chicory on Umbrel to see what to do.',
 	NOT_READY: 'This wallet did not start. Open it in Chicory on Umbrel to see why.',
 	NOT_IN_BITCOIN: 'This wallet cannot pay in bitcoin now. Nothing was sent.',
 	OFFER_RUNS: 'Your primary node gives one price at a time, and the last one has not run out yet. Ask again in two minutes.',
@@ -285,6 +286,12 @@ function createAssetPhones(assets) {
 		/** What is not simply the daemon's answer. */
 		const answers = {
 			'GET /payments': async () => nameDebits(await asked('GET', '/payments'), manager.engineVersion),
+			/** A phone adds up what these rows say, and would show the 0 of a channel that nobody knows. */
+			'GET /channels': async () => {
+				const rows = await asked('GET', '/channels');
+				if (channel.unsaid(registry.asset(walletId), rows)) throw refusal('CHANNEL_TROUBLE');
+				return rows;
+			},
 			/** What comes home from the wallet's own channel is no payment that came. */
 			'GET /transactions': async () => {
 				const [rows, channels] = await Promise.all([asked('GET', '/transactions'), asked('GET', '/channels')]);

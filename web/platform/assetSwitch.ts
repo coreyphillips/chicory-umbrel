@@ -3,7 +3,7 @@
  * data: what Chicory's server says of it, and what the page says of each state.
  * Every amount is the one that the wallet itself names.
  */
-import { nameOf, sats, unitsText, waitText } from './assetAmounts.ts';
+import { lastedText, nameOf, sats, unitsText, waitText } from './assetAmounts.ts';
 import type { Unit } from './assetAmounts.ts';
 import type { Coins } from './assetWallet.ts';
 
@@ -39,9 +39,41 @@ export type Switching = {
   ownFeeSats: number;
   gives: Amount | null;
   gets: Amount | null;
+  waits?: Waits;
 } | ({ status: 'refused' | 'over' } & Asked);
 
+/** What the wallet says that a switch or the end of a channel waits for beside its blocks, and for how long by now. */
+export type Waits = {
+  code: string;
+  sinceMs: number;
+  /** About how much a coin for it has to have. */
+  helpSats?: number;
+};
+
 const BITCOIN = 'bitcoin';
+
+const waiting: Record<string, string> = {
+  EXIT_COIN_SHORT:
+    'The transaction that ends the channel needs a confirmed coin of this wallet that pays more for it, and there is none. Send some bitcoin to this wallet, as this page says under Deposit.',
+  EXIT_FEES_HIGH: 'Blocks cost much now. This goes on by itself once they cost less.',
+  CHAIN_NO_ANSWER: 'This waits for the Bitcoin server, as this page says at the top.',
+  CHAIN_SILENT: 'This waits for the Bitcoin server, as this page says at the top.',
+  PEER_UNREACHABLE: 'This waits for the primary node, which does not answer.',
+  CLOSE_FEE_SHORT: 'What the channel holds in bitcoin does not pay for closing it together with the primary node now.',
+  CLOSE_NOT_OFFERED: 'The primary node cannot close this channel together with the wallet.',
+  RECORDS_UNREADABLE: 'The wallet cannot read what it knows of this channel.',
+  PAYMENTS_UNDER_WAY: 'A payment is on its way through the channel.',
+};
+const SAID_AFTER_MS = 600000;
+/** What a person is told of that. Nothing where this version has no words for it. */
+export function waitNotes(waits: Waits | undefined): string[] {
+  const says = waits && waiting[waits.code];
+  if (!says) return [];
+  return waits.sinceMs >= SAID_AFTER_MS ? [says, `It has been so for about ${lastedText(waits.sinceMs)}.`] : [says];
+}
+/** Whether it waits for the Bitcoin server. The line at the top says what to do about that. */
+export const blindBy = (waits: { code: string } | undefined) =>
+  waits?.code === 'CHAIN_NO_ANSWER' || waits?.code === 'CHAIN_SILENT' ? waits.code : null;
 
 const amountText = (amount: Amount, unit: Unit | null) =>
   'sats' in amount ? sats(amount.sats) : unit ? unitsText(amount.units, unit) : amount.units;
@@ -207,14 +239,17 @@ export function switchFace({ channel, switching, offers, leaving }: Coins): Swit
   if (!switching) return choices.length ? { ...plain, says: !asset ? text.to : spent ? text.spent : text.back(asset), choices } : null;
   const { status, to, unit } = switching;
   if (status === 'agreed') {
-    const { phase, confirmations, needed, gives, gets, feeSats, ownFeeSats } = switching;
+    const { phase, confirmations, needed, gives, gets, feeSats, ownFeeSats, waits } = switching;
     const known = phase === 'confirming' && confirmations !== null;
     return {
       ...plain,
       says: known ? text.blocks(confirmations, needed) : text.phases[phase ?? ''] ?? text.unknown,
       wrong: channel?.step === 'held',
       figures: [...amounts(gives, gets, unit), ...fees(feeSats, ownFeeSats)],
-      notes: channel?.step === 'held' || phase === 'closed' || phase === 'done' ? [] : [text.goesOn],
+      notes: [
+        ...(blindBy(waits) ? waitNotes(waits) : []),
+        ...(channel?.step === 'held' || phase === 'closed' || phase === 'done' ? [] : [text.goesOn]),
+      ],
     };
   }
   if (status === 'offer') {

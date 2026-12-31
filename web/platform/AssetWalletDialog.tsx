@@ -399,6 +399,7 @@ function AssetWalletPage({ id, network, onClose }: { id: string; network: string
     <p className="host-wallet-caption">{network}</p>
     <p role="status" data-wrong={face.kind === 'wallet' && face.wrong}>{face.status || (had && words.removed)}</p>
     <p role="status" className="asset-wallet-busy">{page.pending && !page.pending.lost && words.busy[page.pending.name]}</p>
+    {face.kind === 'wallet' && face.advice && <p>{face.advice}</p>}
     {face.kind === 'wallet' && face.help && <Press page={page} act={face.help}>{words[face.help]}</Press>}
     <Outcome page={page} network={network} acts={acts} />
     {offered && <p>{words.about}</p>}

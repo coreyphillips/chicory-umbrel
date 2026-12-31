@@ -16,7 +16,8 @@
  * closes without units. With `between`, units come in after an answer has read
  * the balances, and before it reads the channels. With `limits` a switch to an
  * asset gives no less and no more than that, and a `fee` above a tenth of what
- * a switch moves is refused until its rate is named.
+ * a switch moves is refused until its rate is named. `stalls` is the `reason`
+ * for which a switch or a close waits, and `since` when.
  */
 const crypto = require('node:crypto');
 
@@ -40,7 +41,7 @@ const refuse = (code, details, status = 409) =>
 /** `node` is the stand-in's daemon, with what this needs of its channel. */
 function switches({ now, chain, says, node: { live, here, inFlight, save, transaction, locked } }) {
 	const { primary = false, quotes, againMs, lacks, price = 1, starts, turns, knows = true, decides = true, older = false, between = false, estimated = 0,
-		limits, fee = FEE_SATS, rate = 2 } = says;
+		limits, fee = FEE_SATS, rate = 2, stalls } = says;
 	now.turns ??= [];
 	now.onChain ??= 0;
 	const goesOn = ({ phase }) => ['agreeing', 'confirming', 'stuck'].includes(phase);
@@ -101,7 +102,7 @@ function switches({ now, chain, says, node: { live, here, inFlight, save, transa
 	const answer = ({ id, phase, to, gives, gets, feeSats, feeFromBalanceSats, receiveUnits, txid = null, held = false, reason = null, at }) => ({
 		id, phase, to, gives, gets, receiveUnits, feeSats, feeFromBalanceSats, txid,
 		confirmations: phase === 'confirming' ? Math.min(NEEDED, chain.depth(txid)) : phase === 'done' ? NEEDED : null, needed: NEEDED,
-		held, reason, at, now: Date.now()
+		held, reason, at, now: Date.now(), ...(phase === 'confirming' && stalls)
 	});
 
 	/** The offer, or its fee where that is much and nobody has named its rate yet. The primary holds to it either way. */
@@ -199,7 +200,7 @@ function switches({ now, chain, says, node: { live, here, inFlight, save, transa
 			send: { maxUnits: '0', reason: null }, receive: { maxUnits: '0', reason: null },
 			othersClosing: live() ? closing.length : 0,
 			conversion: shows ? { ...answer(turn), ...(!knows && { phase: 'uncertain', confirmations: null }) } : null,
-			...(!older && { close: over && !undecided ? { channelId: opening.id, units: String(units) } : null })
+			...(!older && { close: over && !undecided ? { channelId: opening.id, units: String(units), reason: null, ...stalls, now: Date.now() } : null })
 		};
 	}
 

@@ -2,8 +2,9 @@
 
 /**
  * How a channel ended, as the wallet's own Bitcoin server shows it. The engine
- * lists such a channel for ever and never says that it is settled, so the app
- * looks for the transaction that spent it, and for our part of it in the wallet.
+ * lists such a channel for ever and an older one never says that it is settled,
+ * so the app looks for the transaction that spent it, and for our part of it in
+ * the wallet.
  *
  * Only what the server shows now counts: a spend that it takes back is none.
  */
@@ -37,6 +38,13 @@ function parse(hex, txid) {
 /** One side's own ending carries its number in these two fields. What both sign at a closing never does. */
 const byOneSide = ({ locktime, ins: [{ sequence }] }) => locktime >>> 24 === 0x20 && sequence >>> 24 === 0x80;
 
+/**
+ * Whether the engine sees that a channel ended which went further than this disk, and cannot tell what of it is ours. With
+ * units on our side their proof is in the script of our part, so without newer data it finds neither them nor the bitcoin
+ * that lies under them.
+ */
+const untold = ({ localDataLoss, closeStatus }) => !!localDataLoss && !!closeStatus && !closeStatus.outputs;
+
 const scriptHash = (script) => crypto.createHash('sha256').update(script).digest().reverse().toString('hex');
 const spends = (tx, txid, index) =>
 	tx.ins.some((input) => input.index === index && Buffer.from(input.hash).reverse().toString('hex') === txid);
@@ -67,8 +75,17 @@ async function closersOf(ask, txids, channels) {
  * other one. A module that says so of it makes `auxiliary` false. Once it does
  * not name the channel any more, and an older one never does, it waits for
  * nothing, and no units are on the chain.
+ *
+ * Where a channel went further than this disk, which `localDataLoss` says, the
+ * engine's figures are 0 and mean that nobody knows them. So what comes back is
+ * known only once it is here, and it is one output: without newer data the
+ * wallet can claim no payment that came since. An end that is `untold` brings
+ * nothing by itself, and nobody waits for it.
  */
-async function endOf(ask, { fundingTxid, fundingOutputIndex, localBalanceSats, auxiliary = false, conversion }, own, { settled = true, lies = false } = {}) {
+async function endOf(ask, row, own, { settled = true, lies = false } = {}) {
+	const { fundingTxid, fundingOutputIndex, localBalanceSats, conversion, localDataLoss = false, closeStatus } = row;
+	const auxiliary = !!row.auxiliary && !localDataLoss;
+	const lost = localDataLoss && closeStatus?.over !== true;
 	const [{ height: tip }, hex] = await ask([['blockchain.headers.subscribe'], ['blockchain.transaction.get', fundingTxid, false]]);
 	const depthOf = ({ height }) => (height > 0 && height <= tip ? tip - height + 1 : 0);
 
@@ -96,20 +113,21 @@ async function endOf(ask, { fundingTxid, fundingOutputIndex, localBalanceSats, a
 		end = ends.find((one) => one && byOneSide(one.tx));
 	}
 	if (!end) {
-		const owedSats = turned || auxiliary ? null : localBalanceSats;
-		return { alone: null, depth: 0, owedSats, txids: [], units: candidate ? null : auxiliary, turned, unsure: false };
+		const owedSats = turned || auxiliary || lost ? null : localBalanceSats;
+		return { alone: null, depth: 0, owedSats, txids: [], units: candidate && !localDataLoss ? null : auxiliary, turned, unsure: false };
 	}
 	const alone = byOneSide(end.tx);
-	const told = { alone, units: turned ? conversion.direction === 'to-asset' : auxiliary, turned };
+	const told = { alone, units: turned && !localDataLoss ? conversion.direction === 'to-asset' : auxiliary, turned };
 	/** What only others can say is waited for, but not for ever. */
 	const unless = (sure, owedSats, came) => {
 		const depth = Math.min(...came.map(depthOf));
-		const unsure = !sure && depth >= GIVE_UP_BLOCKS;
+		const unsure = !sure && (untold(row) || depth >= GIVE_UP_BLOCKS);
 		return { ...told, depth: sure || unsure ? depth : 0, owedSats: sure || unsure ? 0 : owedSats, txids: came.map(({ txid }) => txid), unsure };
 	};
 	if (!alone && settled && lies === false) told.units = false;
 	if (told.units && !(alone && settled)) return unless(settled, null, [end]);
 	if (!alone) {
+		if (lost) return unless(own.has(end.txid), null, [end]);
 		const here = own.has(end.txid) || localBalanceSats < LEFTOVER_SATS;
 		return { ...told, depth: here ? depthOf(end) : 0, owedSats: here ? 0 : localBalanceSats, txids: [end.txid], unsure: false };
 	}
@@ -117,7 +135,7 @@ async function endOf(ask, { fundingTxid, fundingOutputIndex, localBalanceSats, a
 	// beside it, and comes in a transaction of its own, a day later or more.
 	const values = end.tx.outs.map(({ value }) => value);
 	const fee = funding.outs[fundingOutputIndex].value - values.reduce((sum, value) => sum + value, 0);
-	const partSats = turned ? Infinity : localBalanceSats - fee - ANCHOR_SATS * values.filter((value) => value === ANCHOR_SATS).length;
+	const partSats = turned || lost ? Infinity : localBalanceSats - fee - ANCHOR_SATS * values.filter((value) => value === ANCHOR_SATS).length;
 	const off = ({ value }) => Math.abs(value - partSats);
 	const fits = (part) => partSats >= LEFTOVER_SATS && off(part) < LEFTOVER_SATS;
 	const parts = [];
@@ -139,10 +157,10 @@ async function endOf(ask, { fundingTxid, fundingOutputIndex, localBalanceSats, a
 		came.push(by);
 	}
 	// Nothing says how much a switch had brought to our side, but no payment was on its way then, and so our part is one output.
-	if (turned) return unless(came.length > 1, null, came);
+	if (turned || lost) return unless(came.length > 1, null, came);
 	const all = owedSats < LEFTOVER_SATS;
 	if (candidate) return unless(all, owedSats, came);
 	return { ...told, depth: all ? Math.min(...came.map(depthOf)) : 0, owedSats: all ? 0 : owedSats, txids: came.map(({ txid }) => txid), unsure: false };
 }
 
-module.exports = { ANCHOR_SATS, LEFTOVER_SATS, askChain, closersOf, endOf };
+module.exports = { ANCHOR_SATS, LEFTOVER_SATS, askChain, closersOf, endOf, untold };

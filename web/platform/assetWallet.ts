@@ -8,7 +8,7 @@ import { sats } from './assetAmounts.ts';
 import type { Unit, Units } from './assetAmounts.ts';
 import { channelFace, channelWords, leavingFace, leavingWords } from './assetChannel.ts';
 import type { Agreed, Channel, ChannelFace, Leaving, LeavingFace, Opening } from './assetChannel.ts';
-import { chainFace, switchFace, switchWords } from './assetSwitch.ts';
+import { blindBy, chainFace, switchFace, switchWords } from './assetSwitch.ts';
 import type { Asks, ChainFace, SwitchFace, Switching } from './assetSwitch.ts';
 
 const PATH = '/api/asset-wallets';
@@ -32,7 +32,12 @@ export type AssetWalletState = {
   ready: boolean;
   /** Why it is not ready. */
   reason: { code: string; message: string; retrying: boolean } | null;
-  module: { primary: { peer: string; connected: boolean; converts: boolean | null } | null; limits?: Limits | null } | null;
+  module: {
+    primary: { peer: string; connected: boolean; converts: boolean | null } | null;
+    limits?: Limits | null;
+    /** What it cannot do now, and why. */
+    failing?: { step: string; code: string }[];
+  } | null;
 };
 export type Overview = { networks: string[]; making: string[]; wallets: AssetWalletState[] };
 export type Sending = {
@@ -126,8 +131,15 @@ export const words = {
     CANNOT_START_HERE:
       'This wallet can never start here again. Its files were copied, moved, restored or damaged. Write its words down before you remove it: another bitcoin wallet app that takes these words shows the bitcoin on the chain. An asset, and what was in a channel, do not come back that way.',
   } as Record<string, string>,
+  /** It runs, and its Bitcoin server does not give what it goes by. */
+  blind: {
+    CHAIN_NO_ANSWER: 'Its Bitcoin server does not give this wallet what it needs to check blocks. What waits for a block goes on when the server does.',
+    CHAIN_SILENT: 'The newest block that this wallet knows is more than a day old. What waits for a block goes on when its Bitcoin server gives new ones.',
+  },
   start: 'Start the wallet',
   server: 'Use the server of your other wallet',
+  otherServer:
+    'If this stays so, choose another Bitcoin server for your other wallet in Settings, under Network & servers. This page then offers to use it here too.',
   phrase: { only: 'These words bring back only bitcoin on the chain. They bring back no asset, and nothing of what is in a channel.' },
   primary: {
     title: 'Primary node',
@@ -156,6 +168,8 @@ export const words = {
     most: (max: number) => `More than ${sats(max)} in all is of no use here.`,
     fits: ({ leastSats, mostSats }: Limits) =>
       `That fits a first switch of ${leastSats.toLocaleString('en-US')} to ${sats(mostSats)}, the least and the most that one takes for now.`,
+    help: (about: number) =>
+      `Send about ${sats(about)} to this address. The wallet goes on by itself once a block has them. What the fee does not take is still yours.`,
     code: 'QR code of the deposit address',
     copy: 'Copy the address',
     copied: 'Address copied.',
@@ -276,7 +290,7 @@ export const words = {
     RESERVE_FIRST: 'The wallet has to pay its primary node first, as this page says under Channel. Try again after that.',
     NOT_OFFERED: 'The primary node does not offer this now.',
     OFFER_OVER: 'This offer has run out, and nothing was switched. Ask for another one.',
-    CHANNEL_TROUBLE: channelWords.steps.trouble,
+    CHANNEL_TROUBLE: 'The data of this wallet is older than its channel, so its money cannot be taken out from here now. This page says more under Channel.',
     CHANNEL_OPENING: 'A channel is opening with these coins. Try again in some minutes.',
     CHANNEL_CLOSING:
       'The end of its channel is not settled on the chain yet. That takes about an hour, or a day and longer when one side ended it alone. Try again after that.',
@@ -361,6 +375,8 @@ const unread = { coins: null, coinsKnown: false, coinsCode: null, address: null,
 
 /** Coins that arrive beside a channel, or while the money is taken out, are of no use here. */
 const takesDeposits = ({ channel, leaving }: Coins) => !channel && leaving?.status !== 'agreed';
+/** But for one that pays more for the end of the channel, where the wallet has none for that. */
+const wantsCoin = ({ channel }: Coins) => channel?.waits?.code === 'EXIT_COIN_SHORT';
 /** Whether the primary node said that its operator has not named this wallet. */
 const notNamed = ({ coins }: Seen) => coins?.switching?.status === 'refused' && coins.switching.code === 'WALLET_NOT_NAMED';
 
@@ -400,7 +416,7 @@ export async function look(last: Seen, otherId: string): Promise<Seen> {
     if ('result' in own) next.nodeId = own.result.nodeId;
   }
   const sum = next.coins && next.coins.confirmedSats + next.coins.arrivingSats;
-  if (wallet.primary && next.coins && takesDeposits(next.coins) && sum !== next.addressFor) {
+  if (wallet.primary && next.coins && (takesDeposits(next.coins) || wantsCoin(next.coins)) && sum !== next.addressFor) {
     const given = await ask<{ address: string }>('POST', own + '/deposit-address', {});
     if ('result' in given) Object.assign(next, { address: given.result.address, addressFor: sum });
   }
@@ -539,8 +555,9 @@ export type WalletFace = {
   status: string;
   /** Whether the status needs somebody to look at it. */
   wrong: boolean;
-  /** What a press can do about it. */
+  /** What a press can do about it, and what somebody can do elsewhere. */
   help: 'start' | 'server' | null;
+  advice: string | null;
   /** The words are still to be written down, or can be read again. */
   phrase: 'first' | 'again';
   primary: {
@@ -598,6 +615,10 @@ function depositFace(limits: Limits | null, { coins, address }: Seen): WalletFac
   const { confirmedSats, arrivingSats, minSats, maxSats, channel } = coins;
   const sum = confirmedSats + arrivingSats;
   const amounts = { confirmed: sats(confirmedSats), arriving: arrivingSats ? sats(arrivingSats) : null };
+  if (wantsCoin(coins)) {
+    const helpSats = channel?.waits?.helpSats;
+    return { title, says: address && helpSats ? deposit.help(helpSats) : null, address, seeks: !address, ...amounts, note: null };
+  }
   if (!takesDeposits(coins))
     return { title: deposit.beside, says: null, address: null, seeks: false, ...amounts, note: channel && STANDS.has(channel.step) ? deposit.enough : null };
   return {
@@ -634,6 +655,13 @@ function sendingFace({ coins }: Seen): WalletFace['sending'] {
   };
 }
 
+/** Why nothing that waits for a block goes on: what the module could not do last, or what a channel or a switch waits for. */
+function blindness({ module }: AssetWalletState, coins: Coins | null) {
+  const { channel, switching } = coins ?? {};
+  const found = [...(module?.failing ?? []), channel?.waits, switching?.status === 'agreed' ? switching.waits : undefined];
+  return found.map(blindBy).find(Boolean) ?? null;
+}
+
 /** What the page shows for what the server said, and never more than that. */
 export function faceOf(seen: Seen): Face {
   const { overview, online, other, network } = seen;
@@ -652,21 +680,24 @@ export function faceOf(seen: Seen): Face {
   const lost = ready && seen.coinsCode === 'SERVER_AWAY';
   const coins = usable ? seen.coins : null;
   const limits = wallet.module?.limits ?? null;
+  const blind = online && ready && !lost ? blindness(wallet, coins) : null;
+  const elsewhere = !!other && !sameServer(electrum, other.electrum);
   return {
     kind: 'wallet',
     wallet: { id, name, network, primary },
-    status: !online ? away : lost ? words.reasons.ELECTRUM_UNREACHABLE : ready ? words.running : words.reasons[code] ?? words.notReady,
-    wrong: !online || lost || (!ready && code !== 'STARTING'),
-    help: code === 'STOPPED' ? 'start'
-      : (lost || code === 'ELECTRUM_UNREACHABLE') && other && !sameServer(electrum, other.electrum) ? 'server' : null,
+    status: !online ? away : lost ? words.reasons.ELECTRUM_UNREACHABLE : blind ? words.blind[blind] : ready ? words.running
+      : words.reasons[code] ?? words.notReady,
+    wrong: !online || lost || !!blind || (!ready && code !== 'STARTING'),
+    help: code === 'STOPPED' ? 'start' : (lost || blind || code === 'ELECTRUM_UNREACHABLE') && elsewhere ? 'server' : null,
+    advice: blind && other && !elsewhere ? words.otherServer : null,
     phrase: phrasePending ? 'first' : 'again',
     primary: usable ? primaryFace(wallet, seen) : null,
     nodeId: usable ? seen.nodeId : null,
-    channel: coins && primary ? channelFace(coins) : null,
+    channel: coins && primary ? channelFace(coins, limits) : null,
     deposit: usable && primary ? depositFace(limits, seen) : null,
     switching: coins && switchFace(coins),
     onChain: coins && chainFace(coins),
-    leaving: coins && leavingFace(coins),
+    leaving: coins && leavingFace(coins, limits),
     sending: usable ? sendingFace(seen) : null,
     kept: !ready && code !== 'CANNOT_START_HERE' ? words.remove.notNow
       : coins?.channel?.step === 'trouble' ? words.remove.trouble

@@ -99,6 +99,14 @@ test('a switch under way tells its step, and what is not known is no failure', (
   assert.deepEqual(at({ to: null, unit: null, feeSats: null, gives: null, gets: null }).figures, []);
 });
 
+test('a switch says that it waits for the Bitcoin server, and nothing of what its own steps say already', () => {
+  const notes = (code: string, sinceMs = 0) => face({ channel: channel('switching'), switching: turning({ waits: { code, sinceMs } }) })!.notes;
+  const server = 'This waits for the Bitcoin server, as this page says at the top.';
+  for (const code of ['CHAIN_NO_ANSWER', 'CHAIN_SILENT']) assert.deepEqual(notes(code), [server, text.goesOn], code);
+  assert.deepEqual(notes('CHAIN_SILENT', 26 * 3600000), [server, 'It has been so for about 26 hours.', text.goesOn]);
+  for (const code of ['PEER_UNREACHABLE', 'EXIT_FEES_HIGH', 'A_NEW_ONE']) assert.deepEqual(notes(code), [text.goesOn], code);
+});
+
 test('where nothing was switched the page says why, and when it can be asked again', () => {
   const none = { status: 'refused', id: null, to: offer.assetId, unit: offer, code: 'PRIMARY_DAILY_LIMIT', shortSats: null, retryMs: 7000000 } as const;
   const refused = face({ switching: none })!;
