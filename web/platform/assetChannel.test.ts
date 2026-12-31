@@ -303,8 +303,10 @@ test('without an offer nobody can say what arrives, and somebody can begin all t
     assert.deepEqual(face.agree, { label: 'Begin without an amount', value: { requestId: 'l1', leastSats: null } });
   }
   const none = { aboutSats: 270000, leastSats: 255000 };
-  const asks = leavingFace(beside({ leaving: agreed('LESS', { leastSats: null, why: 'FIRST', now: none }) }))!;
-  assert.deepEqual([asks.says, asks.figures], ['About 270,000 sats would arrive now. The wallet goes on when you agree to it.', []]);
+  const asks = (over = {}) => leavingFace(beside({ leaving: agreed('LESS', { leastSats: null, why: 'FIRST', now: none, ...over }) }))!;
+  assert.deepEqual([asks().says, asks().figures, asks().notes], ['About 270,000 sats would arrive now. The wallet goes on when you agree to it.', [], []]);
+  // Whoever began that way has seen no fee, so here is the first place to say that waiting would bring more.
+  assert.deepEqual(asks({ highFee: true }).notes, ['The fee of the switch is more than a tenth of what it moves now. If you wait until fees are lower, more arrives.']);
 });
 
 test('where the fees can take all of it, the page says so before any press', () => {

@@ -468,6 +468,21 @@ test('the way out from an asset', async (t) => {
 		assert.equal('highFee' in (await plain.review()).leaving, false);
 	});
 
+	await t.test('begun without an amount it says the same of the offer that it then asks about', async () => {
+		for (const [fee, highFee] of [[30000, true], [4500, undefined]]) {
+			const own = await dollars(RULES, FITS);
+			own.says.fee = fee;
+			own.says.primary = false;
+			const { leaving } = await own.review();
+			assert.equal(leaving.leastSats, null);
+			await own.agree(leaving);
+			own.says.primary = true;
+			const page = await own.until(({ leaving: now }) => now.waits === 'LESS', { ms: MINUTE });
+			assert.deepEqual([page.leaving.why, page.leaving.highFee], ['FIRST', highFee], String(fee));
+			assert.equal(own.disk().turns.length, 1, 'nothing moves before somebody agrees');
+		}
+	});
+
 	await t.test('more fee than was agreed to is asked for, however it was named', async () => {
 		const own = await dollars(RULES, FITS);
 		const { leaving } = await own.review();

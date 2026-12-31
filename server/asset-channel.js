@@ -576,14 +576,16 @@ class AssetChannel {
 			act: this._due(rt.asset, 'close', CLOSE_AGAIN_MS, () => this._close(now)) };
 	}
 
-	/** Out of an asset: back to bitcoin, by the next offer with which enough arrives. */
+	/** Out of an asset: back to bitcoin, by the next offer with which enough arrives. Where less does, `highFee` is that waiting can bring more. */
 	_back(now, channel, rate) {
 		const { rec } = now;
 		const { offer, lasts, code, shortSats, nextMs, act } = this.assets.switches.back(now, channel.asset);
 		if (!offer) return { waits: 'OFFER', code, shortSats, nextMs, act, primary: OURS.has(code) ? 'ours' : 'offers' };
 		const { heldSats, count } = whole(now, channel);
 		const result = arrives(heldSats + brings(offer), closeFee(rate) + sendFee(count, rate), risks(offer));
-		if (!agreedTo(rec, result)) return { waits: 'LESS', why: rec.leaving.leastSats === null ? 'FIRST' : whyBack(rec, heldSats, offer), now: result, act, primary: 'offers' };
+		if (!agreedTo(rec, result))
+			return { waits: 'LESS', why: rec.leaving.leastSats === null ? 'FIRST' : whyBack(rec, heldSats, offer), now: result, act, primary: 'offers',
+				...(offer.highFee && { highFee: true }) };
 		return { waits: 'SWITCHING', act: lasts ? () => this.assets._save(rec, { switching: { ...offer, status: 'agreed' } }) : act };
 	}
 

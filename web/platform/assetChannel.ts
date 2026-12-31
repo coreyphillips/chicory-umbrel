@@ -88,8 +88,9 @@ export type Leaving = { requestId: string; address: string } & (
     shortSats?: number | null;
     nextMs?: number | null;
     why?: 'FIRST' | 'FEE' | 'SPENT' | 'PRICE' | 'CHANGED' | 'UNITS' | 'FORCED';
-    /** What would arrive now, where that is less than was agreed to. */
+    /** What would arrive now, where that is less than was agreed to, and whether the fee of a switch for it is more than a tenth of what that moves. */
     now?: Arrives;
+    highFee?: boolean;
     /** What the wallet still keeps for fees, or for the end of the channel. */
     keptSats?: number;
     by?: NonNullable<Coins['held']>['by'];
@@ -475,7 +476,7 @@ export function leavingFace({ channel, leaving, sending }: Coins, limits: Limits
       agree: { label: stays ? text.confirmBitcoin : text.confirm, value: { requestId, leastSats } },
     };
   }
-  const { waits, why, now, force } = leaving;
+  const { waits, why, now, highFee, force } = leaving;
   if (waits === 'SENT') {
     const left = sending && sending.status !== 'review' ? sending : null;
     return {
@@ -490,6 +491,7 @@ export function leavingFace({ channel, leaving, sending }: Coins, limits: Limits
     says: less || says,
     figures: waits === 'NOT_WORTH' || !leastSats ? [] : [[text.least, sats(leastSats)]],
     notes: [
+      ...(highFee ? [text.highFee] : []),
       ...(waits === 'FORCED' ? (channel?.lost ? [] : feeNotes('forced', limits, channel?.waits))
         : waits === 'CLOSED' || waits === 'EARLIER' || (waits === 'BLOCKS' && !leaving.blocks) ? [channelWords.slow] : []),
       ...(waits === 'LESS' || waits === 'REFUSED' || waits === 'UNSURE' ? [] : [text.goesOn]),
