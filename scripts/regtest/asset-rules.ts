@@ -14,7 +14,7 @@ await until('the manager on regtest', () => result('GET', '/api/config'), ({ def
 assert.deepEqual(await result('GET', '/api/wallets'), [], 'Use a manager without wallets.');
 
 const LEAST = 153000;
-const MOST = 234000;
+const MOST = 1025000;
 const DEAR = 20;
 /** The engine asks for the fees once a minute at most. */
 async function feesAre(rate: number) {
@@ -43,7 +43,7 @@ try {
   await result('PATCH', own, { primary: uri });
   await until('the primary to be connected', () => result('GET', own), state => state.module?.primary?.converts);
   const { minSats, maxSats } = await until('its first look at the chain', coins, page => page.minSats);
-  assert.deepEqual([leastSats, mostSats, minSats, maxSats], [100000, 200000, LEAST, MOST]);
+  assert.deepEqual([leastSats, mostSats, minSats, maxSats], [100000, 1000000, LEAST, MOST]);
   pass('The wallet finds the rules out by itself, and its deposit goes by them', { leastSats, mostSats, minSats, maxSats });
 
   const { address } = await press('/deposit-address');
@@ -117,11 +117,11 @@ try {
   assert.ok(sent.amountSats >= review.leastSats, 'less arrived than was agreed to');
   pass('With high fees the switch back had to be asked for by its rate, and everything arrived', { ...dear.facts, expected: review.aboutSats, arrived: sent.amountSats });
 
-  // More than fits goes in as far as one switch can take it. The rest stays beside the channel, and comes with the way out.
+  // More than fits goes in as far as the app fills a channel. The rest stays beside it, and comes with the way out.
   await feesAre(1);
-  const ABOVE = 300000;
-  const { confirmedSats: beside } = await deposits(ABOVE, 209496);
-  assert.equal(beside, ABOVE - 178 - 209496);
+  const ABOVE = 1100000;
+  const { confirmedSats: beside } = await deposits(ABOVE, 1000000);
+  assert.equal(beside, ABOVE - 178 - 1000000);
   const most = await offered(assetId);
   fits(most);
   const home = rpc('getnewaddress');
@@ -129,10 +129,10 @@ try {
   await press('/leaving/confirm', { requestId: all.requestId, leastSats: all.leastSats });
   const { sending: whole } = await until('the way out', mined, over, 600000);
   assert.ok(whole.amountSats >= all.leastSats, 'less arrived than was agreed to');
-  pass('More than the most goes in as far as a switch can take it, and all of it came back', { deposited: ABOVE, beside, gives: most.gives.sats, arrived: whole.amountSats });
+  pass('More than the most goes in as far as a channel is filled, and all of it came back', { deposited: ABOVE, beside, gives: most.gives.sats, arrived: whole.amountSats });
 
-  // The most that fits. Then the primary is gone, fees are high, and the coin beside the channel is spent.
-  await deposits(MOST, 208822);
+  // The most that fits, which is switched. Then the primary is gone, fees are high, and the coin beside the channel is spent.
+  await deposits(MOST, 999822);
   const last = await offered(assetId);
   fits(last);
   await begins(last);
@@ -148,14 +148,15 @@ try {
   const { leaving: { force } } = await until('the last way out', coins, ({ leaving }) => leaving.force, 240000);
   assert.deepEqual([force.why, force.units, force.leastSats], ['HOLDS', true, 0]);
   await press('/leaving/force', { requestId: blind.requestId, leastSats: 0 });
-  const { channel: { waits: lacks } } = await until('the word for a coin', coins, ({ channel }) => channel?.waits?.code === 'EXIT_COIN_SHORT', 240000);
-  assert.equal(lacks.helpSats, 14000);
   // A miner who wants more than the end pays leaves it. Here the check says so, and lets it go once the wallet has raised it.
-  const [{ spendingtxid: end }] = rpc('gettxspendingprevout', JSON.stringify([{ txid: fundingTxid, vout: fundingOutputIndex }]));
+  const spends = async () => rpc('gettxspendingprevout', JSON.stringify([{ txid: fundingTxid, vout: fundingOutputIndex }]))[0].spendingtxid;
+  const end = await until('the end', spends, Boolean);
   rpc('prioritisetransaction', end, 0, -1000000);
+  const { channel: { waits: lacks } } = await until('the word for a coin', mined, ({ channel }) => channel?.waits?.code === 'EXIT_COIN_SHORT', 240000);
+  assert.deepEqual([lacks.helpSats, lacks.comes], [14000, undefined]);
   rpc('sendtoaddress', address, lacks.helpSats / 1e8);
-  mine();
-  await until('the wallet to raise the fee', async () => rpc('getmempoolentry', end), ({ descendantcount }) => descendantcount > 1, 240000);
+  await until('the word that a coin is on its way', coins, ({ channel }) => channel?.waits?.comes);
+  await until('the wallet to raise the fee', async () => { mine(); return rpc('getmempoolentry', end); }, ({ descendantcount }) => descendantcount > 1, 240000);
   await until('no word for a coin any more', coins, ({ channel }) => channel?.waits?.code !== 'EXIT_COIN_SHORT');
   rpc('prioritisetransaction', end, 0, 1000000);
   const { onChain, confirmedSats: rest } = await until('the asset on the chain', mined, ({ leaving, onChain }) => !leaving && onChain.length, 900000);
