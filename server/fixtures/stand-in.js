@@ -352,7 +352,12 @@ function layOut(data) {
 /** The app over such a folder, with an engine and an Electrum server beside it. */
 async function box(t, { ordinary = true, server = {}, env = {}, ...engineOptions } = {}) {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chicory-asset-'));
-	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+	let own;
+	t.after(async () => {
+		// The app and its daemons write there until they have ended.
+		await own?.app?.stop();
+		fs.rmSync(root, { recursive: true, force: true });
+	});
 	const data = path.join(root, 'data');
 	fs.mkdirSync(data);
 	if (ordinary) layOut(data);
@@ -360,7 +365,7 @@ async function box(t, { ordinary = true, server = {}, env = {}, ...engineOptions
 	const chain = chainOf(onDisk(path.join(standIn.root, 'notes', 'chain')));
 	const { close, open, ...endpoint } = await electrum(t, { blocks: chain, ...server });
 	const port = await freePorts(t);
-	const own = {
+	own = {
 		root, data, standIn, chain, endpoint, close, open,
 		records: () => json(path.join(data, 'registry.json'), []),
 		folder: (id) => path.join(data, 'wallets', id),
