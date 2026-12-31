@@ -1072,6 +1072,22 @@ test('the way out', async (t) => {
 		emptied(own, HELD - 1500);
 	});
 
+	await t.test('while the engine only waits for the primary before an end that a payment may need, nothing new is said', async () => {
+		const own = await started({ limits: LIMITS });
+		own.chain.deposit(DEPOSIT);
+		await own.block();
+		await own.block(3);
+		for (const [primary, step] of [[true, 'open'], [false, 'waiting']]) {
+			own.says.primary = primary;
+			await own.step();
+			const plain = await own.page();
+			assert.deepEqual([plain.channel.step, plain.channel.waits], [step, undefined]);
+			own.says.row = { exit: { waitsFor: 'peer', since: Date.now() - 20 * MINUTE, untilHeight: 999 } };
+			assert.deepEqual(await own.page(), plain);
+			delete own.says.row;
+		}
+	});
+
 	await t.test('a new daemon has an hour of its own to find the primary', async () => {
 		const own = await opened();
 		own.says.primary = false;
