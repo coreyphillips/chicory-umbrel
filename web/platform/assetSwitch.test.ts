@@ -184,6 +184,6 @@ test('what came back as an asset is told apart from the coins, with what it mean
   const lies = chainFace(coins({ onChain: [dollars, { ...euros, units: null }] }))!;
   assert.deepEqual([lies.says, lies.notes], [text.chain.holds, [text.chain.stays]]);
   assert.deepEqual(lies.figures, [[NAME + ' ' + offer.shortId, DOLLARS], ['\u{2068}TEUR\u{2069} ' + euros.shortId, 'not known now']]);
-  assert.match(text.chain.stays, /words do not bring it back/);
+  assert.match(text.chain.stays, /words do not bring it back.* If one side alone ended the channel, the bitcoin of yours that was in it lies there too\.$/);
   assert.match(text.chain.holds, /cannot send it/);
 });

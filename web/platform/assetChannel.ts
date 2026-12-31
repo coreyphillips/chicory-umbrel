@@ -173,6 +173,9 @@ export const channelWords = {
   receive: 'You can be paid now, about',
   bitcoin: 'Bitcoin in the channel',
   lies: 'Then the asset lies on the chain. It is still yours, and this version of Chicory cannot send it from there.',
+  /** After an end by one side alone one output holds both. */
+  liesWith:
+    'Then the asset lies on the chain, with the bitcoin of yours that was in the channel. Both are still yours, and this version of Chicory can send neither from there.',
   payment: 'A payment is on its way through the channel.',
   reserve: {
     due: (due: number) => `Next the wallet pays ${sats(due)} to its primary node.`,
@@ -295,8 +298,8 @@ export const leavingWords = {
     /** With all of the asset spent it does not: the way back takes a fee of its own. */
     costs: ({ aboutSats, leastSats }: Arrives, spent: boolean) =>
       `That ${spent ? '' : 'costs more and '}cannot be undone. About ${sats(aboutSats)} would arrive${leastSats ? `, and at least ${sats(leastSats)}.` : ` now. ${dear}`}`,
-    asset: 'That cannot be undone. The asset comes back to this wallet and then lies on the chain. This version of Chicory cannot send it from there, and you cannot remove the wallet while it holds the asset.',
-    either: 'That cannot be undone. The chain decides whether bitcoin comes back or the asset. If it is the asset, it then lies on the chain, and this version of Chicory cannot send it from there.',
+    asset: 'That cannot be undone. The asset comes back to this wallet and then lies on the chain, and the bitcoin of yours in the channel lies there with it. This version of Chicory can send neither from there, and you cannot remove the wallet while it holds the asset.',
+    either: 'That cannot be undone. The chain decides whether bitcoin comes back or the asset. If it is the asset, it then lies on the chain with the bitcoin of yours in the channel, and this version of Chicory can send neither from there.',
     beside: ({ aboutSats, leastSats }: Arrives) =>
       aboutSats
         ? `After that the bitcoin beside the channel goes to your address, about ${sats(aboutSats)}${leastSats ? ` and at least ${sats(leastSats)}` : ''}. Sending the asset later will need some bitcoin for the fee.`
@@ -385,7 +388,7 @@ export function channelFace({ channel, opening, leaving, minSats, keptSats }: Co
         ...waitNotes(waits),
         // Of one that went further than this disk nobody here says who raises its fee.
         ...((over && !lost) || (step === 'confirming' && !blocks) ? feeNotes(step, limits, waits) : []),
-        ...(units ? [text.lies] : []),
+        ...(units ? [step === 'forced' ? text.liesWith : text.lies] : []),
         ...(payments ? [text.payment] : []),
         ...(reserve ? [say(text.reserve[reserve.status], reserve.sats), text.part] : []),
       ])],

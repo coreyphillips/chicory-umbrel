@@ -188,7 +188,7 @@ export const switchWords = {
     title: 'On the chain',
     unknown: 'Whether an asset of this wallet lies on the chain cannot be read now. The wallet keeps trying.',
     holds: 'This came back from a channel. It is still yours, and this version of Chicory cannot send it.',
-    stays: 'The recovery words do not bring it back. Keep this wallet and the disk of this Umbrel. Sending it will need some bitcoin for the fee.',
+    stays: 'The recovery words do not bring it back. Keep this wallet and the disk of this Umbrel. Sending it will need some bitcoin for the fee. If one side alone ended the channel, the bitcoin of yours that was in it lies there too.',
   },
 };
 

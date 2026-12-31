@@ -210,8 +210,9 @@ less nothing is switched, closed or sent before the owner agrees again. The
 page offers to end the channel alone once the node has stood in the way for an
 hour. While there is an asset in the channel, it does so too once there has
 been no offer for two days that the owner agreed to. An asset that comes back
-by such an end lies on the chain. This version cannot send it from there, and
-removes no wallet that holds one.
+by such an end lies on the chain, and the owner's bitcoin in the channel lies
+there with it. This version can send neither from there, and removes no wallet
+that holds one.
 
 #### Mainnet's rules
 
