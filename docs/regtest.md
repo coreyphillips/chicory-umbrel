@@ -227,9 +227,10 @@ network. Where its `/info` has `limits`, the least and the most of one switch,
 the numbers of `server/asset-rules.js` hold:
 
 - **The deposit** is one whose first switch fits between the two at any fee: 153,000
-  to 234,000 sats for switches of 100,000 to 200,000. What is above the most stays
-  beside the channel. It can be sent back before the channel ends only where it is
-  a coin of its own.
+  to 1,025,000 sats for switches of 100,000 to 1,000,000. This app puts no more than
+  1,000,000 into a channel on any network. What is above the most stays beside the
+  channel. It can be sent back before the channel ends only where it is a coin of
+  its own.
 - **The ID of the wallet** stands beside its primary node, whose operator has to
   name it there before the node sells it an asset.
 - **A fee above a tenth** of what a switch moves is refused until somebody names

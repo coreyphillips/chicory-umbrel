@@ -27,8 +27,8 @@ export const wallet = (over: Partial<AssetWalletState> = {}): AssetWalletState =
   running: true, ready: true, reason: null, module: { primary: node }, ...over,
 });
 /** What mainnet's rules allow of one switch into an asset, and the deposits that fit. */
-export const limits = { leastSats: 100000, mostSats: 200000 };
-export const fits = { minSats: 153000, maxSats: 234000 };
+export const limits = { leastSats: 100000, mostSats: 1000000 };
+export const fits = { minSats: 153000, maxSats: 1025000 };
 export const failing = (code: string, over: Partial<AssetWalletState> = {}): AssetWalletState =>
   wallet({ ready: false, running: false, module: null, reason: { code, message: 'The server says ' + code, retrying: true }, ...over });
 export const coins = (over: Partial<Coins> = {}): Coins =>

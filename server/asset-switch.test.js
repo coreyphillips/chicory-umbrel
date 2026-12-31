@@ -21,7 +21,7 @@ const START = 'POST /x/assets/switch/start';
 const STATUS = 'GET /x/assets/switch/status';
 const CHECK = 'GET /x/assets/switch';
 /** Mainnet's bounds, and a deposit from which a first switch fits them. */
-const RULES = { limits: { leastSats: 100000, mostSats: 200000 } };
+const RULES = { limits: { leastSats: 100000, mostSats: 1000000 } };
 const FITS = 200000;
 
 const clock = (t) => {

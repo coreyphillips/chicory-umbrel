@@ -21,8 +21,9 @@ const { ASSET } = require('./fixtures/stand-in-switch');
 const MINUTE = 60000;
 const OPEN = 'POST /channel/open-v2';
 const DEPOSIT = 300000;
-/** Mainnet's. */
-const LIMITS = { leastSats: 100000, mostSats: 200000 };
+/** Mainnet's, and others whose most a channel of this app can reach. */
+const LIMITS = { leastSats: 100000, mostSats: 1000000 };
+const SMALLER = { leastSats: 100000, mostSats: 200000 };
 
 const reserved = ({ channel }) => channel?.step === 'open' && channel.theirsSats > 0;
 
@@ -174,17 +175,19 @@ test('when the channel opens', async (t) => {
 	});
 
 	await t.test("under mainnet's rules it fits a first switch, at two rates that the engine takes", async () => {
-		const limits = LIMITS;
-		for (const [sats, rate, amountSats, feeSats, fundingFeeratePerkw, commitmentFeeratePerkw] of [
-			[153000, 0.3, 127822, 178, 253, 253],
-			[153000, 1, 127822, 178, 253, 253],
-			[153000, 5, 127125, 875, 1250, 1250],
-			[153000, 20, 124500, 3500, 5000, 2500],
-			[234000, 1, 208822, 178, 253, 253],
-			[234000, 50, 200250, 8750, 12500, 2500],
-			[234501, 1, 209323, 178, 253, 253],
-			[300000, 1, 209496, 178, 253, 253],
-			[300000, 50, 209496, 8750, 12500, 2500]
+		for (const [limits, sats, rate, amountSats, feeSats, fundingFeeratePerkw, commitmentFeeratePerkw] of [
+			[LIMITS, 153000, 0.3, 127822, 178, 253, 253],
+			[LIMITS, 153000, 1, 127822, 178, 253, 253],
+			[LIMITS, 153000, 5, 127125, 875, 1250, 1250],
+			[LIMITS, 153000, 20, 124500, 3500, 5000, 2500],
+			[LIMITS, 1025000, 1, 999822, 178, 253, 253],
+			[LIMITS, 1025000, 50, 991250, 8750, 12500, 2500],
+			[LIMITS, 1100000, 1, 1000000, 178, 253, 253],
+			[LIMITS, 1100000, 50, 1000000, 8750, 12500, 2500],
+			[SMALLER, 234000, 1, 208822, 178, 253, 253],
+			[SMALLER, 234501, 1, 209323, 178, 253, 253],
+			[SMALLER, 300000, 1, 209496, 178, 253, 253],
+			[SMALLER, 300000, 50, 209496, 8750, 12500, 2500]
 		]) {
 			const own = await funded({ rate, limits }, sats);
 			await own.step();
@@ -195,12 +198,12 @@ test('when the channel opens', async (t) => {
 		for (const [sats, rate, waits, more] of [
 			[152999, 1, undefined],
 			[153000, 50, 'FEE_HIGH', { feeSats: 8750, mostSats: 7650 }],
-			[234000, 100, 'FEE_HIGH', { feeSats: 17500, mostSats: 11700 }]
+			[1025000, 300, 'FEE_HIGH', { feeSats: 52500, mostSats: 51250 }]
 		]) {
-			const own = await funded({ rate, limits }, sats);
+			const own = await funded({ rate, limits: LIMITS }, sats);
 			await own.step();
 			const { opening, minSats, maxSats, keptSats } = await own.page();
-			assert.deepEqual([minSats, maxSats, keptSats], [153000, 234000, 25000]);
+			assert.deepEqual([minSats, maxSats, keptSats], [153000, 1025000, 25000]);
 			assert.deepEqual(opening, waits ? { waits, tries: 0, ...more } : null, `${sats} at ${rate}`);
 			assert.equal(own.calls(OPEN).length, 0);
 		}
@@ -1044,7 +1047,7 @@ test('the way out', async (t) => {
 	});
 
 	await t.test('no figure is told by other rules while the module, which says them, has just stopped to answer', async () => {
-		const own = await opened({ limits: LIMITS });
+		const own = await opened({ limits: SMALLER });
 		const { minSats, maxSats } = await own.page();
 		assert.deepEqual([minSats, maxSats], [153000, 234000]);
 		for (const asks of [own.page, own.review]) {

@@ -739,7 +739,7 @@ test('a switch from the phone', async (t) => {
 	});
 
 	await t.test('under mainnet\'s rules says how much one may move, and the fee where somebody has to name it', async () => {
-		const limits = { leastSats: 100000, mostSats: 200000 };
+		const limits = { leastSats: 100000, mostSats: 1000000 };
 		const { own, phone } = await paired(t, { says: { primary: true, limits }, holds: (one) => opened(one, 200000) });
 		const asks = (more) => phone.ask('quoteConversion', { to: ASSET, ...more });
 		const { gives, limits: said } = await asks();

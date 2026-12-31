@@ -797,7 +797,7 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     // Why there is no offer, with the figures that help, and an offer whose fee is much.
     for (const [name, over] of [
       ['below', { code: 'SWITCH_BELOW_LIMIT', shortSats: 1700, facts: { ...limits, givesSats: 98300 } }],
-      ['above', { code: 'SWITCH_ABOVE_LIMIT', facts: { ...limits, givesSats: 212000 } }],
+      ['above', { code: 'SWITCH_ABOVE_LIMIT', facts: { ...limits, givesSats: 1012000 } }],
       ['not-named', { code: 'WALLET_NOT_NAMED' }],
       ['full', { code: 'PRIMARY_FULL' }],
       ['fee-high', { code: 'SWITCH_FEE_HIGH', retryMs: 110000, facts: { feeSats: 22500, satPerVbyte: 30.5 } }],

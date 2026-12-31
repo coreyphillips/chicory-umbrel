@@ -10,7 +10,9 @@ const { mock } = test;
 const assert = require('node:assert/strict');
 const { KEPT_SATS, claimFee, deposit, helpSats, mostRaise, openingRates, quotedRate, reserveOf, waitOf, wantsCoin } = require('./asset-rules');
 
+// The second are mainnet's, for which this app opens too small a channel to reach the most.
 const LIMITS = { leastSats: 100000, mostSats: 200000 };
+const MAINNET = { leastSats: 100000, mostSats: 1000000 };
 
 /**
  * What a first switch gives, its fee included, as the asset module works it out (`mostGiven` in its
@@ -33,24 +35,28 @@ test('without rules a deposit is what it always was', () => {
 
 test('under the rules each deposit that fits gives a first switch that fits, also when fees double', () => {
 	assert.deepEqual(deposit(LIMITS), { minSats: 153000, maxSats: 234000, channelSats: 209496 });
-	const { minSats, maxSats, channelSats } = deposit(LIMITS);
-	for (let sats = minSats; sats <= maxSats + 50000; sats += 500) for (const rate of [253, 500, 1250, 2500, 5000, 12500, 25000]) {
-		const fee = Math.ceil((700 * rate) / 1000);
-		if (fee > sats / 20) continue;
-		const opened = Math.min(channelSats, sats - fee - KEPT_SATS);
-		for (const later of [253, rate, 2 * rate]) {
-			const given = gives(opened, openingRates(LIMITS, rate).commitmentFeeratePerkw, later);
-			assert.ok(given >= LIMITS.leastSats && given <= LIMITS.mostSats, `${sats} at ${rate} and ${later} gives ${given}`);
+	assert.deepEqual(deposit(MAINNET), { minSats: 153000, maxSats: 1025000, channelSats: 1000000 });
+	for (const limits of [LIMITS, MAINNET]) {
+		const { minSats, maxSats, channelSats } = deposit(limits);
+		for (let sats = minSats; sats <= maxSats + 50000; sats += 500) for (const rate of [253, 500, 1250, 2500, 5000, 12500, 25000]) {
+			const fee = Math.ceil((700 * rate) / 1000);
+			if (fee > sats / 20) continue;
+			const opened = Math.min(channelSats, sats - fee - KEPT_SATS);
+			for (const later of [253, rate, 2 * rate]) {
+				const given = gives(opened, openingRates(limits, rate).commitmentFeeratePerkw, later);
+				assert.ok(given >= limits.leastSats && given <= limits.mostSats, `${sats} at ${rate} and ${later} gives ${given}`);
+			}
 		}
 	}
+	const { channelSats } = deposit(LIMITS);
 	assert.equal(gives(channelSats, 253, 253), LIMITS.mostSats);
 	assert.equal(gives(channelSats + 1, 253, 253), LIMITS.mostSats + 1);
 });
 
-test('other limits have deposits of their own, for a channel that the engine opens', () => {
+test('other limits have deposits of their own, and no channel holds more than one without rules', () => {
 	const { minSats, maxSats, channelSats } = deposit({ leastSats: 100000, mostSats: 900000 });
 	assert.deepEqual([minSats, maxSats, gives(channelSats, 253, 253), gives(channelSats + 1, 253, 253)], [153000, 948000, 900000, 900001]);
-	assert.deepEqual(deposit({ leastSats: 100000, mostSats: 1000000 }), { minSats: 153000, maxSats: 1025000, channelSats: 1000000 });
+	assert.deepEqual(deposit({ leastSats: 100000, mostSats: 5000000 }), deposit(MAINNET));
 });
 
 test('an end costs what the engine pays for it, and under the rules what it may add for a block', () => {

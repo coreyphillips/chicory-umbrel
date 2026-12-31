@@ -13,8 +13,8 @@
 
 // The coin that stays beside a channel, for later fees.
 const KEPT_SATS = 25000;
-// The least that a channel is worth its fees for, and the most that one can hold with that coin beside it. Under the rules
-// the engine opens none that holds more either.
+// The least that a channel is worth its fees for, and the most that this app puts into one, with that coin beside it. The
+// engine opens larger ones, also under the rules.
 const DEPOSIT = { minSats: 100000, maxSats: 1025000, channelSats: 1000000 };
 // An opening may cost a twentieth of the coins.
 const FEE_PART = 20;

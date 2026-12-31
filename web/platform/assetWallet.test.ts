@@ -183,9 +183,9 @@ test('where a switch has limits, the deposit says which one fits', () => {
     const face = faceOf(seen(state, { coins: coins({ ...fits, ...over }) }));
     return face.kind === 'wallet' && face.deposit!.says;
   };
-  const first = 'Send at least 153,000 sats to this address. More than 234,000 sats is of no use here.';
-  assert.equal(says(ruled(), { confirmedSats: 0 }), first + ' That fits a first switch of 100,000 to 200,000 sats, the least and the most that one takes for now.');
-  assert.equal(says(ruled(), { confirmedSats: 60000 }), 'More than 234,000 sats in all is of no use here.');
+  const first = 'Send at least 153,000 sats to this address. More than 1,025,000 sats is of no use here.';
+  assert.equal(says(ruled(), { confirmedSats: 0 }), first + ' That fits a first switch of 100,000 to 1,000,000 sats, the least and the most that one takes for now.');
+  assert.equal(says(ruled(), { confirmedSats: 60000 }), 'More than 1,025,000 sats in all is of no use here.');
   for (const none of [undefined, null]) assert.equal(says(wallet({ module: { primary: node, limits: none } }), { confirmedSats: 0 }), first);
 });
 
