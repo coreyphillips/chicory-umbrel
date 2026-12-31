@@ -237,7 +237,8 @@ the numbers of `server/asset-rules.js` hold:
   as long as what the owner agreed to arrives.
 - **An end by one side** can cost more than its fee was fixed at. The wallet raises
   it with the coins beside the channel, which are held until the end has six
-  blocks. If it has none, the page asks for one, with an address and an amount.
+  blocks. If it has none, the page asks for one, with an address and an amount,
+  until enough is on its way.
 - **A Bitcoin server** has to give the headers by which the engine proves blocks.
   While it does not, a switch waits, and no channel is opened.
 

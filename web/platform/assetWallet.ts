@@ -8,7 +8,7 @@ import { sats } from './assetAmounts.ts';
 import type { Unit, Units } from './assetAmounts.ts';
 import { channelFace, channelWords, leavingFace, leavingWords } from './assetChannel.ts';
 import type { Agreed, Channel, ChannelFace, Leaving, LeavingFace, Opening } from './assetChannel.ts';
-import { blindBy, chainFace, switchFace, switchWords } from './assetSwitch.ts';
+import { asksCoin, blindBy, chainFace, switchFace, switchWords } from './assetSwitch.ts';
 import type { Asks, ChainFace, SwitchFace, Switching } from './assetSwitch.ts';
 
 const PATH = '/api/asset-wallets';
@@ -171,6 +171,7 @@ export const words = {
       `That fits a first switch of ${leastSats.toLocaleString('en-US')} to ${sats(mostSats)}, the least and the most that one takes for now.`,
     help: (about: number) =>
       `Send about ${sats(about)} to this address. The wallet goes on by itself once a block has them. What the fee does not take is still yours.`,
+    comes: 'What you sent is on its way. The wallet goes on by itself once a block has it.',
     code: 'QR code of the deposit address',
     copy: 'Copy the address',
     copied: 'Address copied.',
@@ -374,10 +375,8 @@ const sameServer = (a?: Server, b?: Server) =>
 
 const unread = { coins: null, coinsKnown: false, coinsCode: null, address: null, addressFor: null, offers: null, offersAt: 0, nodeId: null };
 
-/** Coins that arrive beside a channel, or while the money is taken out, are of no use here. */
+/** Coins that arrive beside a channel, or while the money is taken out, are of no use here, but for one that its end asks for. */
 const takesDeposits = ({ channel, leaving }: Coins) => !channel && leaving?.status !== 'agreed';
-/** But for one that pays more for the end of the channel, where the wallet has none for that. */
-const wantsCoin = ({ channel }: Coins) => channel?.waits?.code === 'EXIT_COIN_SHORT';
 /** Whether the primary node said that its operator has not named this wallet. */
 const notNamed = ({ coins }: Seen) => coins?.switching?.status === 'refused' && coins.switching.code === 'WALLET_NOT_NAMED';
 
@@ -417,7 +416,7 @@ export async function look(last: Seen, otherId: string): Promise<Seen> {
     if ('result' in own) next.nodeId = own.result.nodeId;
   }
   const sum = next.coins && next.coins.confirmedSats + next.coins.arrivingSats;
-  if (wallet.primary && next.coins && (takesDeposits(next.coins) || wantsCoin(next.coins)) && sum !== next.addressFor) {
+  if (wallet.primary && next.coins && (takesDeposits(next.coins) || asksCoin(next.coins.channel?.waits)) && sum !== next.addressFor) {
     const given = await ask<{ address: string }>('POST', own + '/deposit-address', {});
     if ('result' in given) Object.assign(next, { address: given.result.address, addressFor: sum });
   }
@@ -616,10 +615,10 @@ function depositFace(limits: Limits | null, { coins, address }: Seen): WalletFac
   const { confirmedSats, arrivingSats, minSats, maxSats, channel } = coins;
   const sum = confirmedSats + arrivingSats;
   const amounts = { confirmed: sats(confirmedSats), arriving: arrivingSats ? sats(arrivingSats) : null };
-  if (wantsCoin(coins)) {
-    const helpSats = channel?.waits?.helpSats;
-    return { title, says: address && helpSats ? deposit.help(helpSats) : null, address, seeks: !address, ...amounts, note: null };
-  }
+  const waits = channel?.waits;
+  if (waits?.comes) return { title, says: deposit.comes, address: null, seeks: false, ...amounts, note: null };
+  if (asksCoin(waits))
+    return { title, says: address && waits?.helpSats ? deposit.help(waits.helpSats) : null, address, seeks: !address, ...amounts, note: null };
   if (!takesDeposits(coins))
     return { title: deposit.beside, says: null, address: null, seeks: false, ...amounts, note: channel && STANDS.has(channel.step) ? deposit.enough : null };
   return {

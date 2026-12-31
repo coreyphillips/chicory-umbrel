@@ -1226,6 +1226,29 @@ test('a channel that is over', async (t) => {
 		assert.equal(await waits(output('server')), undefined, 'and it counts anew');
 	});
 
+	await t.test('needs no second coin once one that is enough for its end is on its way', async () => {
+		const own = await ended('force', { limits: LIMITS, sweeps: false });
+		await own.block();
+		own.says.row = { closeStatus: { over: false, outputs: [{ kind: 'balance', waitsFor: 'coin' }] } };
+		const comes = async () => {
+			const { code, helpSats, ...waits } = (await own.page()).channel.waits;
+			assert.deepEqual([code, helpSats], ['EXIT_COIN_SHORT', 5000]);
+			return waits.comes;
+		};
+		assert.equal(await comes(), undefined, 'what lies beside the channel is confirmed, and the engine did not take it');
+		const first = own.chain.deposit(3000);
+		own.chain.deposit(1999);
+		assert.equal(await comes(), undefined, 'a sat too little');
+		own.chain.deposit(1000);
+		assert.equal(await comes(), true, 'together they are enough');
+		own.holds(first);
+		assert.equal(await comes(), undefined, 'the engine keeps that one for something else');
+		own.lets(first);
+		assert.equal(await comes(), true);
+		await own.block();
+		assert.equal(await comes(), undefined, 'a block has it, and still the engine says that none pays');
+	});
+
 	await t.test('is not over while something of it still needs a coin of the wallet, and its coins do not go away', async () => {
 		const own = await started();
 		own.chain.deposit(DEPOSIT);

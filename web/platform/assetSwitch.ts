@@ -46,15 +46,16 @@ export type Switching = {
 export type Waits = {
   code: string;
   sinceMs: number;
-  /** About how much a coin for it has to have. */
+  /** About how much a coin for it has to have, and whether coins that are on their way have that much. */
   helpSats?: number;
+  comes?: boolean;
 };
 
 const BITCOIN = 'bitcoin';
 
-const waiting: Record<string, string> = {
-  EXIT_COIN_SHORT:
-    'What brings the money of the channel back to this wallet needs a confirmed coin that pays its fee, and there is none. Send some bitcoin to this wallet, as this page says under Deposit.',
+const waiting: Record<string, string | ((waits: Waits) => string)> = {
+  EXIT_COIN_SHORT: waits =>
+    `What brings the money of the channel back to this wallet needs a confirmed coin that pays its fee, and there is none.${asksCoin(waits) ? ' Send some bitcoin to this wallet, as this page says under Deposit.' : ''}`,
   EXIT_FEES_HIGH: 'Blocks cost much now. This goes on by itself once they cost less.',
   CHAIN_NO_ANSWER: 'This waits for the Bitcoin server, as this page says at the top.',
   CHAIN_SILENT: 'This waits for the Bitcoin server, as this page says at the top.',
@@ -67,10 +68,13 @@ const waiting: Record<string, string> = {
 const SAID_AFTER_MS = 600000;
 /** What a person is told of that. Nothing where this version has no words for it. */
 export function waitNotes(waits: Waits | undefined): string[] {
-  const says = waits && waiting[waits.code];
-  if (!says) return [];
+  const found = waits && waiting[waits.code];
+  if (!found) return [];
+  const says = typeof found === 'function' ? found(waits) : found;
   return waits.sinceMs >= SAID_AFTER_MS ? [says, `It has been so for about ${lastedText(waits.sinceMs)}.`] : [says];
 }
+/** Whether somebody has to send a coin for it: there is none, and none is on its way. */
+export const asksCoin = (waits: Waits | undefined) => waits?.code === 'EXIT_COIN_SHORT' && !waits.comes;
 /** Whether it waits for the Bitcoin server. The line at the top says what to do about that. */
 export const blindBy = (waits: { code: string } | undefined) =>
   waits?.code === 'CHAIN_NO_ANSWER' || waits?.code === 'CHAIN_SILENT' ? waits.code : null;

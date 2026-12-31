@@ -4,7 +4,7 @@
  */
 import { nameOf, sats, unitsText, waitText } from './assetAmounts.ts';
 import type { Units } from './assetAmounts.ts';
-import { refusalText, switchWords, waitNotes } from './assetSwitch.ts';
+import { asksCoin, refusalText, switchWords, waitNotes } from './assetSwitch.ts';
 import type { Waits } from './assetSwitch.ts';
 import type { Coins, Limits } from './assetWallet.ts';
 
@@ -382,7 +382,7 @@ export function channelFace({ channel, opening, leaving, minSats, keptSats }: Co
     return {
       ...plain,
       says: untold ? text.untold.forced : say(text.steps[step], channel),
-      wrong: step === 'trouble' || step === 'held' || asks || !!untold || waits?.code === 'EXIT_COIN_SHORT',
+      wrong: step === 'trouble' || step === 'held' || asks || !!untold || asksCoin(waits),
       figures: untold ? [] : over ? owed(channel) : inside(channel),
       notes: [...new Set([
         ...waitNotes(waits),

@@ -319,8 +319,11 @@ class AssetChannel {
 		return this.look(rec, rt, await this.assets.coins.held(rec, rt));
 	}
 
-	/** What the channel waits for beside its blocks, how long it has, and about how much a coin for that has to have. */
-	async _waits({ rec, rt, state }, row) {
+	/**
+	 * What the channel waits for beside its blocks, how long it has, and about how much a coin for that has to have. `comes`
+	 * is that coins on their way have that much, so nobody has to send another.
+	 */
+	async _waits({ rec, rt, state, coins }, row) {
 		const { asset } = rt;
 		const { seen } = asset;
 		asset.seen = null;
@@ -329,7 +332,9 @@ class AssetChannel {
 			return Date.now() - asset.seen.at;
 		});
 		if (waits?.code !== 'EXIT_COIN_SHORT') return waits;
-		return { ...waits, helpSats: helpSats(row, await this.assets.coins.feerate(rec, rt)) };
+		const needs = helpSats(row, await this.assets.coins.feerate(rec, rt));
+		const comes = sum(coins.filter(({ height, frozen }) => !(height > 0) && !frozen)) >= needs;
+		return { ...waits, helpSats: needs, ...(comes && { comes }) };
 	}
 
 	async _standing({ rec, live, away, tip, state, turn }) {

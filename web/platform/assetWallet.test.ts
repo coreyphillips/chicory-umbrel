@@ -136,6 +136,10 @@ test('for an end that lacks a coin there is an address again, with how much it t
   assert.deepEqual(deposit({}, { address: null }), { ...shown, says: null, address: null, seeks: true });
   // How much it takes is not known while there is no fee. The address stays all the same, and the channel says what for.
   assert.deepEqual(deposit({ waits: { code: 'EXIT_COIN_SHORT', sinceMs: 0 } }), { ...shown, says: null });
+  // Once it is on its way nobody is asked for a second one.
+  const sent = { waits: { code: 'EXIT_COIN_SHORT', sinceMs: 0, helpSats: 5000, comes: true } };
+  assert.deepEqual(deposit(sent, { coins: beside({ ...fits, arrivingSats: 5000, channel: channel('forced', sent) }) }),
+    { ...shown, says: 'What you sent is on its way. The wallet goes on by itself once a block has it.', address: null, arriving: '5,000 sats' });
   assert.equal(deposit({ waits: { code: 'EXIT_FEES_HIGH', sinceMs: 0 } })?.address, null);
 });
 
@@ -712,6 +716,11 @@ test('the address is asked for once, again after coins came, and belongs to the 
   await until(() => one.address() === depositAddress(2), 'an address for the coin that the end lacks');
   await wait(30);
   assert.equal(host.of('POST deposit-address').length, asked + 1);
+  host.coins = beside({ confirmedSats: 40000, arrivingSats: 5000,
+    channel: channel('forced', { waits: { code: 'EXIT_COIN_SHORT', sinceMs: 0, helpSats: 5000, comes: true } }) });
+  await until(() => !one.address(), 'the coin on its way');
+  await wait(30);
+  assert.equal(host.of('POST deposit-address').length, asked + 1, 'which needs no other address');
   host.coins = coins({ confirmedSats: 0, arrivingSats: 100000 });
   host.overview.wallets = [wallet({ id: 'w2', phrasePending: true })];
   await until(() => one.parts()[0] === 'phrase first', 'the other wallet');

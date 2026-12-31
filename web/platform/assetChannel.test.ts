@@ -96,8 +96,8 @@ test('a channel is what the wallet and the chain say of it', () => {
 
 const HOUR = 3600000;
 const SERVER = 'This waits for the Bitcoin server, as this page says at the top.';
-const COIN = 'What brings the money of the channel back to this wallet needs a confirmed coin that pays its fee, and there is none. ' +
-  'Send some bitcoin to this wallet, as this page says under Deposit.';
+const LACKS = 'What brings the money of the channel back to this wallet needs a confirmed coin that pays its fee, and there is none.';
+const COIN = LACKS + ' Send some bitcoin to this wallet, as this page says under Deposit.';
 const COSTS = 'Blocks cost much now. This goes on by itself once they cost less.';
 const RAISED = 'If the fee turns out too low, the wallet raises it by itself with the bitcoin beside the channel.';
 
@@ -132,6 +132,13 @@ test('what claims the money of an end can lack a coin too, once that end is in a
   const { says, wrong, notes } = channelFace(beside({ channel: channel('forced', { owedSats: 150000, waits: { ...lacks!, helpSats: 5000 } }) }), limits)!;
   // Neither is it the transaction that ended the channel that waits, nor does the money come without somebody.
   assert.deepEqual([says, wrong, notes], [FORCED, true, [COIN]]);
+});
+
+test('nobody is asked for a coin for the end while one that is enough is on its way', () => {
+  const comes = (sinceMs: number) => channelFace(beside({ arrivingSats: 5000,
+    channel: channel('forced', { waits: { code: 'EXIT_COIN_SHORT', sinceMs, helpSats: 5000, comes: true } }) }), limits)!;
+  assert.deepEqual([comes(0).notes, comes(0).wrong], [[LACKS], false]);
+  assert.deepEqual(comes(3 * HOUR).notes, [LACKS, 'It has been so for about 3 hours.']);
 });
 
 test('where the network has rules for this wallet, a fee that turns out too low is raised, and only at an end by one side', () => {
