@@ -1054,6 +1054,28 @@ test('what comes home from the wallet\'s own channel is told as no payment that 
 	}
 });
 
+test('nor what comes home after an end by one side alone, which the newer engine names', async (t) => {
+	clock(t);
+	for (const tells of [true, false]) {
+		const { own, phone } = await paired(t, { spend: false });
+		const observer = new ReceiptObserver();
+		const seen = async () => {
+			const { activity, ...said } = await phone.ask('snapshot');
+			return { news: observer.observe({ activity, ...said }), came: activity.filter(({ kind }) => kind === 'received').map(({ amountSats }) => amountSats) };
+		};
+		await seen();
+		Object.assign(own.says, { tells, ends: 'force' });
+		await own.step();
+		assert.deepEqual(await seen(), { news: [], came: [DEPOSIT] });
+		for (let i = 0; i < 2; i++) await own.block();
+		const [{ txid }] = (await own.other('GET /transactions')).filter(({ type, valueSats }) => type === 'received' && valueSats !== DEPOSIT);
+		const { news, came } = await seen();
+		assert.deepEqual([news, came.length], tells ? [[], 1] : [['bitcoin:' + txid], 2]);
+		own.chain.deposit(8000);
+		assert.equal((await seen()).came.length, tells ? 2 : 3, 'a payment is one');
+	}
+});
+
 /** The way out until the wallet's own closing is sent, and the one that the primary signed for itself. */
 async function closing(own) {
 	assert.equal((await own.leave()).error, undefined);

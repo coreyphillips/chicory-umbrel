@@ -635,6 +635,7 @@ class AssetChannel {
 	/**
 	 * The wallet's transactions, with a closing as a transfer. The engine does not name it (coreyphillips/beignet#2426), and each
 	 * side signs one of its own. What a transaction spends stays the same, so the chain is asked once for each that brought something.
+	 * After an end by one side alone our part comes in transactions of its own, and an engine that names those is believed.
 	 */
 	async told(rec, rows, channels) {
 		const { closings } = this.assets._live(rec.id).asset;
@@ -643,7 +644,8 @@ class AssetChannel {
 			const closers = await closersOf((questions) => this._askChain(rec, questions), fresh, channels).catch(() => null);
 			if (closers) for (const txid of fresh) closings.set(txid, closers.includes(txid));
 		}
-		return rows.map((row) => (closings.get(row.txid) ? { ...row, type: 'transfer' } : row));
+		const claims = channels.flatMap(({ closeStatus }) => closeStatus?.outputs ?? []).map(({ spendingTxid }) => spendingTxid);
+		return rows.map((row) => (closings.get(row.txid) || (row.type === 'received' && claims.includes(row.txid)) ? { ...row, type: 'transfer' } : row));
 	}
 
 	_askChain({ electrum }, questions) {

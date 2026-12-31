@@ -223,10 +223,11 @@ const NAMED = ['POST /channel/open-v2', 'POST /keysend'];
  * primary does by itself, and `sees: false` is a Bitcoin server that is gone.
  * `trouble` is a channel that has gone further than this disk: the daemon
  * neither knows what is in it nor ends it, nor fetches our part of its end.
- * With `limits` it is a wallet under mainnet's rules.
+ * With `limits` it is a wallet under mainnet's rules. One that `tells` says
+ * of a close where our part of it is.
  */
 function node({ disk, memory, chain, says, peer }) {
-	const { primary = false, converts = true, opens, pays, closes, forces, ends, sweeps = true, sees = true, runs = true, rate = 2, trouble = false, limits } = says;
+	const { primary = false, converts = true, opens, pays, closes, forces, ends, sweeps = true, sees = true, runs = true, rate = 2, trouble = false, limits, tells = false } = says;
 	const now = disk.read('node') ?? { openings: [], payments: [], frozen: {} };
 	const save = () => disk.write('node', now);
 	const paymentsOf = ({ id }, status) => sum(now.payments.filter((one) => one.channel === id && one.status === status), ({ sats }) => sats);
@@ -269,8 +270,10 @@ function node({ disk, memory, chain, says, peer }) {
 			: !isOpen(opening) ? 'AWAITING_FUNDING_CONFIRMED' : !primary ? 'AWAITING_REESTABLISH' : opening.units ? 'CHANNEL_READY' : 'NORMAL');
 		return { channelId: opening.id, peerPubkey: opening.peer, state, isOpener: true, capacitySats: opening.sats, localBalanceSats: trouble ? 0 : here(opening),
 			remoteBalanceSats: trouble ? 0 : theirs(opening), fundingTxid: opening.txid, fundingOutputIndex: 0,
-			htlcCount: inFlight(opening), htlcUsable: state === 'NORMAL', ...turns.row(opening) };
+			htlcCount: inFlight(opening), htlcUsable: state === 'NORMAL', ...turns.row(opening), ...(tells && opening.state && { closeStatus: closeOf(opening) }) };
 	};
+	const closeOf = ({ end: closingTxid, home, state }) => ({ closingTxid, over: chain.depth(home ?? '') >= 6,
+		outputs: [{ kind: 'balance', txid: closingTxid, ...(state === 'FORCE_CLOSED' && home && { spendingTxid: home, spendingHeight: chain.get(home)?.height ?? 0 }) }] });
 	const find = ({ channelId }) => now.openings.find(({ id }) => id === channelId);
 
 	// What went on by itself since the last request.
