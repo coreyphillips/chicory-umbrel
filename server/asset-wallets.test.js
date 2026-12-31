@@ -487,6 +487,7 @@ test('what lasts is told from what passes', async (t) => {
 
 	await t.test('a wallet of a later version is not tried again, on whichever network it is', async () => {
 		for (const said of ['Final wallet requires regtest, encrypted local SQLite and full database backup',
+			'Final wallet requires regtest, or mainnet with assetConversion, encrypted local SQLite and full database backup',
 			'Expected the enrolled signet final wallet identity', 'This final wallet generation requires mainnet', 'Final wallet binding does not match'])
 			assert.deepEqual(await make().fails(said), ['UPDATE_NEEDED', null], said);
 	});

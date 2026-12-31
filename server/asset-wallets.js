@@ -52,7 +52,7 @@ const FOR_GOOD = new Set(['CANNOT_START_HERE']);
 
 // What the engine says when the wallet's own files are not what they were, and of a wallet that only a later one runs.
 const OTHER_FILES = /original wallet device|Original opening signer files have changed/;
-const LATER_ENGINE = /Final wallet requires \w+, encrypted local SQLite|the enrolled \w+ final wallet identity|This final wallet generation requires|Final wallet binding does not match/;
+const LATER_ENGINE = /Final wallet requires .*encrypted local SQLite|the enrolled \w+ final wallet identity|This final wallet generation requires|Final wallet binding does not match/;
 
 class AssetWallets {
 	constructor(manager) {
