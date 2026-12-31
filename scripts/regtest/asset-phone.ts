@@ -191,11 +191,16 @@ try {
   await press('/leaving/confirm', { requestId: leaving.requestId, leastSats: leaving.leastSats });
   const words = [['quoteConversion', { to: assetId }], ['quoteReceive', { amountSats: 1000 }], ['prepareSend', { request: ofPayer('POST', '/invoice/create', { amountSats: 1000, description: 'for a phone' }).bolt11 }]].map(([action, input]) => asks(action as string, input).error);
   assert.deepEqual(new Set(words.map(error => error?.code)), new Set(['ALREADY_LEAVING']));
-  // The new start fell between a payment in units and its next block: the engine keeps the coin beside the channel for ten minutes.
-  const { leaving: { keptSats } } = await until('the wait for the last coin', mined, ({ leaving }) => leaving?.waits === 'KEPT', 300000);
-  const { confirmedSats: stays } = await until('the money to arrive', mined, ({ leaving, sending }) => !leaving && sending?.status === 'confirmed', 900000);
+  // The new start fell between a payment in units and its next block. Beignet 0.47.14 keeps the coin beside the channel for ten minutes then, and a later one does not.
+  let keptSats = 0;
+  const { confirmedSats: stays } = await until('the money to arrive', async () => {
+    const page = await mined();
+    if (page.leaving?.waits === 'KEPT') ({ keptSats } = page.leaving);
+    return page;
+  }, ({ leaving, sending }) => !leaving && sending?.status === 'confirmed', 1200000);
   const last = does('snapshot');
-  assert.deepEqual([keptSats, stays, last.balance.totalSats], [25000, 0, 0]);
+  assert.ok([0, 25000].includes(keptSats), `it kept ${keptSats} sats`);
+  assert.deepEqual([stays, last.balance.totalSats], [0, 0]);
   assert.deepEqual(last.activity.filter((row: any) => row.kind === 'received' && !row.asset).map((row: any) => row.amountSats), [300000], 'the deposit alone was a payment that came');
   await result('DELETE', `${own}/phones/${deviceId}`, {});
   assert.equal(asks('snapshot').error?.code, 'DEVICE_NOT_PAIRED');
