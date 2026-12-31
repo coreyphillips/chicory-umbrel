@@ -14,15 +14,18 @@ export const ORIGINAL_METHOD = `    async getNewAddress() {
         return result.value.addressIndex.address;
     }`;
 export const FRESH_METHOD = `
-    // chicory-host-fresh-address-v1: persist the advance before watching it.
+    // chicory-host-fresh-address-v2: persist the advance before watching it.
     async getFreshReceiveAddress() {
-        const current = await this.wallet.fetchNextAvailableAddress();
-        if (current.isErr()) throw new errors_1.BeignetError('ADDRESS_FAILED', current.error.message);
-        const generated = await this.wallet.generateNewReceiveAddress();
-        if (generated.isErr()) throw new errors_1.BeignetError('ADDRESS_FAILED', generated.error.message);
-        const address = generated.value.address;
-        if (address === current.value.addressIndex.address)
-            throw new errors_1.BeignetError('RECEIVE_ADDRESS_LIMIT', 'The unused receive address limit has been reached.');
+        // While a payment arrives, the new address can be the one the wallet has just named. At its limit it always is.
+        let address;
+        for (let tries = 0; address === undefined; tries++) {
+            if (tries === 3) throw new errors_1.BeignetError('RECEIVE_ADDRESS_LIMIT', 'The unused receive address limit has been reached.');
+            const current = await this.wallet.fetchNextAvailableAddress();
+            if (current.isErr()) throw new errors_1.BeignetError('ADDRESS_FAILED', current.error.message);
+            const generated = await this.wallet.generateNewReceiveAddress();
+            if (generated.isErr()) throw new errors_1.BeignetError('ADDRESS_FAILED', generated.error.message);
+            if (generated.value.address !== current.value.addressIndex.address) address = generated.value.address;
+        }
         const bitcoin = require('bitcoinjs-lib');
         const script = bitcoin.address.toOutputScript(address, this.getBitcoinNetwork());
         const scriptHash = require('crypto').createHash('sha256').update(script).digest().reverse().toString('hex');
@@ -82,6 +85,9 @@ export function patchEngine(directory) {
   if (node.includes('chicory-host-zero-reserve-v1') &&
       (!once(node, WALLET_ZERO_RESERVE) || node.includes(ORIGINAL_ZERO_RESERVE)))
     throw new Error('Unexpected zero-reserve patch. No files were changed.');
+  // Two methods of one name in a class are no error: the older one would stay in use.
+  if (node.includes('chicory-host-fresh-address-v1'))
+    throw new Error('This engine has the host patch of an earlier release. Install it again first. No files were changed.');
   const startup = patchStartup(node, backend);
   const replacements = [
     [nodePath, node, [
