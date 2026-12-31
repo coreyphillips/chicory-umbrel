@@ -138,7 +138,7 @@ test('where the network has rules for this wallet, a fee that turns out too low 
     leavingFace(beside({ channel: channel(step), leaving: agreed(waits, over) }), limits)!;
   assert.deepEqual([face('forced', 'FORCED').notes[0], face('closed', 'CLOSED').notes[0]], [RAISED, text.slow]);
   const force = { aboutSats: 294029, leastSats: 292349, why: 'HOLDS', units: false };
-  assert.equal(face('waiting', 'PRIMARY', { force }).force!.notes.at(-1), RAISED);
+  assert.deepEqual(face('waiting', 'PRIMARY', { force }).force!.notes.slice(-2), [RAISED, out.alone.restored]);
 });
 
 test('of a channel of which this disk has only older data the page says what comes back, and no figure', () => {
@@ -366,7 +366,7 @@ test('to end the channel alone is offered only when the server offers it, with w
   const face = at({ force: { ...arrives, why: 'HOLDS', units: false } });
   assert.deepEqual(face.force, {
     value: { requestId: 'l1', leastSats: 292349 },
-    notes: [out.alone.why.HOLDS, 'That costs more and cannot be undone. About 294,029 sats would arrive, and at least 292,349 sats.', out.alone.late, text.slow],
+    notes: [out.alone.why.HOLDS, 'That costs more and cannot be undone. About 294,029 sats would arrive, and at least 292,349 sats.', out.alone.late, text.slow, out.alone.restored],
   });
   assert.deepEqual([face.says, face.stop!.says, face.wrong], [out.waits.PRIMARY, out.stops.channel, true]);
   assert.match(out.alone.late, /away for about a day/);
@@ -377,12 +377,19 @@ test('to end the channel alone is offered only when the server offers it, with w
     ['SHORT', false, ['For two days in all the channel could not be switched back to bitcoin, and now what is in it does not pay the fee of that. You can end the channel ' +
       'without the primary node.', 'That costs more and cannot be undone. About 294,029 sats would arrive, and at least 292,349 sats.']],
   ] as ['HOLDS' | 'OFFERS' | 'SHORT', boolean | null, string[]][])
-    assert.deepEqual(at({ force: { ...arrives, why, units } }).force!.notes, [...notes, out.alone.late, text.slow]);
+    assert.deepEqual(at({ force: { ...arrives, why, units } }).force!.notes, [...notes, out.alone.late, text.slow, out.alone.restored]);
   assert.match(at({ force: { aboutSats: 0, leastSats: 0, why: 'OFFERS', units: true } }).force!.notes[2], /not worth the fee/);
   assert.equal(out.alone.why.OFFERS, 'For two days in all the primary node has made no offer that you agreed to. You can end the channel without the primary node.');
   // Where all of the asset is spent it costs less than the way back and the closing together.
   const spent = leavingFace(beside({ channel: channel('open', { asset: noDollars }), leaving: agreed('OFFER', { code: 'SWITCH_FEE_SHORT', force: { ...arrives, why: 'SHORT', units: false } }) }))!;
   assert.equal(spent.force!.notes[1], 'That cannot be undone. About 294,029 sats would arrive, and at least 292,349 sats.');
+});
+
+test('right above the button that ends the channel alone it says what that can lose after a backup was restored, on every network', () => {
+  const now = beside({ channel: channel('waiting'), leaving: agreed('PRIMARY', { force: { aboutSats: 294029, leastSats: 292349, why: 'HOLDS', units: false } }) });
+  for (const its of [null, limits])
+    assert.equal(leavingFace(now, its)!.force!.notes.at(-1), 'If this app was restored from a backup and the primary node has not been connected since, do not end the channel ' +
+      'alone: you can lose everything in it. Wait until it connects, or ask its operator to end the channel.');
 });
 
 test('the page has a sentence for each state that the server names', () => {

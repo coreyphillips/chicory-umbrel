@@ -302,6 +302,9 @@ export const leavingWords = {
         ? `After that the bitcoin beside the channel goes to your address, about ${sats(aboutSats)}${leastSats ? ` and at least ${sats(leastSats)}` : ''}. Sending the asset later will need some bitcoin for the fee.`
         : 'What lies beside the channel is not worth the fee of sending it.',
     late: 'The money is away for about a day, sometimes longer. A payment that is on its way can come back later still. Chicory has to run all that time.',
+    // The engine sends the end that this disk knows, also when the primary has a newer state, and then the primary can take all of it.
+    restored:
+      'If this app was restored from a backup and the primary node has not been connected since, do not end the channel alone: you can lose everything in it. Wait until it connects, or ask its operator to end the channel.',
     press: 'End the channel alone',
   },
 };
@@ -490,7 +493,9 @@ export function leavingFace({ channel, leaving, sending }: Coins, limits: Limits
     ],
     agree: now ? { label: text.accept(now.leastSats), value: { requestId, leastSats: now.leastSats } } : null,
     stop: { says: stopped(step, waits), label: text.stop, requestId },
-    force: force ? { notes: [...ending(force, !!channel?.asset), ...feeNotes('forced', limits)], value: { requestId, leastSats: force.leastSats } } : null,
+    force: force
+      ? { notes: [...ending(force, !!channel?.asset), ...feeNotes('forced', limits), text.alone.restored], value: { requestId, leastSats: force.leastSats } }
+      : null,
   };
 }
 
