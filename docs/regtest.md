@@ -180,10 +180,11 @@ docker rm "$app_container"
 ### Asset wallets
 
 An asset wallet is a second kind of wallet, whose one channel can hold an
-asset. The manager makes one on regtest only, beside a bitcoin wallet. Its page
-is **Settings > Asset wallet**, which is there only on a network where the
-manager has such a wallet or can make one. The page makes the wallet, shows its
-recovery phrase, names the node it works with, takes a deposit, switches the
+asset. The manager makes one beside a bitcoin wallet: on regtest, and on mainnet
+once the engine in the image names `mainnetFinalWallets:v1` among its surfaces.
+Its page is **Settings > Asset wallet**, which is there only on a network where
+the manager has such a wallet or can make one. The page makes the wallet, shows
+its recovery phrase, names the node it works with, takes a deposit, switches the
 channel between bitcoin and an asset, takes the money out again and removes the
 wallet. Its coins lie where BIP 84 puts them, in account 0: deposits at
 `m/84'/1'/0'/0/n` and change at `m/84'/1'/0'/1/n`, with coin type 0 in place of
@@ -212,6 +213,38 @@ been no offer for two days that the owner agreed to. An asset that comes back
 by such an end lies on the chain. This version cannot send it from there, and
 removes no wallet that holds one.
 
+#### Mainnet's rules
+
+On mainnet the server makes such a wallet only for a request with
+`understood: true`, which the page sends once the box under its warning is
+ticked. The warning stands there for as long as the wallet does. An older version
+of the app cannot run the wallet, and nobody watches its channel then, so its
+money is taken out before anybody goes back to one.
+
+All else that differs goes by what the module says, and not by the name of the
+network. Where its `/info` has `limits`, the least and the most of one switch,
+the numbers of `server/asset-rules.js` hold:
+
+- **The deposit** is one whose first switch fits between the two at any fee: 153,000
+  to 234,000 sats for switches of 100,000 to 200,000. What is above the most stays
+  beside the channel. It can be sent back before the channel ends only where it is
+  a coin of its own.
+- **The ID of the wallet** stands beside its primary node, whose operator has to
+  name it there before the node sells it an asset.
+- **A fee above a tenth** of what a switch moves is refused until somebody names
+  its rate. The page asks for that. On the way out the server names it by itself,
+  as long as what the owner agreed to arrives.
+- **An end by one side** can cost more than its fee was fixed at. The wallet raises
+  it with the coins beside the channel, which are held until the end has six
+  blocks. If it has none, the page asks for one, with an address and an amount.
+- **A Bitcoin server** has to give the headers by which the engine proves blocks.
+  While it does not, a switch waits, and no channel is opened.
+
+Where the engine says that a channel went further than the data on this disk
+(`localDataLoss`), its figures are 0 because nobody knows them, and are not shown.
+Only the primary can end such a channel. What it held in bitcoin then comes back.
+Of a channel with an asset in it nothing does in this version.
+
 `server/asset-channel.js` does one step at a time. It writes down what the owner
 agreed to and the name of the next call. Everything else it reads from the
 engine and the chain before each step, so the app can stop anywhere. The engine
@@ -223,8 +256,9 @@ The wallet runs with a module of two packages, `doberge` and
 `@doberge/beignet`. This app is built with their two tarballs, as `npm run
 pack:release` of [doberge](https://github.com/coreyphillips/doberge) makes them
 from one commit. Put both into `vendor/` before the build, which then starts the
-packaged engine with the module once and fails if it does not run. An image
-built without them offers no asset wallet.
+packaged engine with the module once and fails if it does not run. It fails too if
+the engine makes such wallets on mainnet and the module is from before that. An
+image built without them offers no asset wallet.
 
 ```sh
 docker build -f docker/Dockerfile -t "$COMPOSE_PROJECT_NAME:assets" .
@@ -269,6 +303,18 @@ is refused while the money is taken out and once it is off the list. The code an
 the requests of the released app are held against the same wallet, which refuses
 both, and against the bitcoin wallet beside it, which takes them. This takes about
 two minutes.
+
+A third check runs such a wallet by mainnet's rules. The engine holds to them on
+regtest when its own file says `mainnetRulesOnRegtest`, and the check writes that
+there, for the wallet and for the node that it works with. The app has no setting
+for it. Start another app from the same image, with a volume of its own and
+`--env REGTEST_FORCE_MS=20000`, and run `npm run test:regtest:asset-rules` with the
+same three settings. The check starts a Bitcoin server of its own before `electrs`,
+which says what a block costs and can keep back the headers. It deposits the least
+that fits, more than fits and the most. The node refuses the wallet until its
+operator has named it. The headers stay away in the middle of a switch, the switch
+back is asked for by its rate while fees are high, and an end without the node
+waits for a coin until it gets one.
 
 `REGTEST_FORCE_MS` is how long the node has to stand in the way before the page
 offers to end the channel alone. The manager reads it for wallets on regtest

@@ -18,7 +18,8 @@
     "test:regtest": "node scripts/regtest/payments.ts",
     "test:regtest:browser": "node scripts/regtest/browser-payment.ts",
     "test:regtest:asset-wallet": "node scripts/regtest/asset-wallet.ts",
-    "test:regtest:asset-phone": "node scripts/regtest/asset-phone.ts"
+    "test:regtest:asset-phone": "node scripts/regtest/asset-phone.ts",
+    "test:regtest:asset-rules": "node scripts/regtest/asset-rules.ts"
   },
   "dependencies": {
     "@beignet/wallet-core": "github:coreyphillips/beignet-wallet-core#118a45676b4fe28187ee281fc6da911183447572",

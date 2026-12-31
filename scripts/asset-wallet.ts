@@ -6,17 +6,18 @@ import { answers, config, wallet as bitcoinWallet } from './held-channel.ts';
 import { channelFace, leavingFace } from '../web/platform/assetChannel.ts';
 import { switchFace } from '../web/platform/assetSwitch.ts';
 import {
-  agreed, beside, channel, coins, depositAddress, dollars, noDollars, electrum, failing, Host, node, offer, offered, opening, PHRASE, plan, review, sending, TO,
-  turning, wallet,
+  agreed, beside, channel, coins, depositAddress, dollars, noDollars, electrum, failing, fits, Host, limits, node, offer, offered, opening, OWN_ID, PHRASE, plan, review,
+  sending, TO, turning, wallet,
 } from '../web/platform/assetWallet.fixture.ts';
-import { words, type Coins } from '../web/platform/assetWallet.ts';
+import { words, type AssetWalletState, type Coins } from '../web/platform/assetWallet.ts';
 import { decodeQrPixels } from '../web/platform/decodeQrImage.ts';
 import { phoneWords } from '../web/platform/phoneAdmin.ts';
 
 /*
  * The asset wallet's dialog in a browser, over a stand-in for Chicory's server
  * that can lose an answer. The demo has no such wallet. CHICORY_SHOTS names a
- * folder for a picture of every state, as wide as a desktop and as a phone.
+ * folder for a picture of every state, as wide as a desktop, a phone and a
+ * narrow phone.
  */
 const shots = process.env.CHICORY_SHOTS;
 const DESKTOP = { width: 1360, height: 900 };
@@ -108,7 +109,7 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     return page;
   };
   try {
-    // On mainnet nothing is new, whatever this Chicory can do on another network.
+    // On mainnet nothing is new where this Chicory has no parts for it, whatever it can do on another network.
     const drawn: string[][] = [];
     for (const host of [null, new Host()]) {
       const page = await newTab();
@@ -123,7 +124,7 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     }
     assert.deepEqual(drawn.slice(4), drawn.slice(0, 4));
 
-    const host = new Host();
+    let host = new Host();
     const page = await newTab();
     await openWallet(page, origin, 'regtest', host);
     const dialog = page.getByRole('dialog', { name: words.title });
@@ -146,7 +147,7 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     const picture = async (name: string, whole?: Locator) => {
       if (!shots) return;
       const number = String(++pictures).padStart(2, '0');
-      for (const [label, { width, height }] of [['desktop', DESKTOP], ['phone', PHONE]] as const) {
+      for (const [label, { width, height }] of [['desktop', DESKTOP], ['phone', PHONE], ['narrow', NARROW]] as const) {
         await page.setViewportSize({ width, height });
         // High enough for all of it.
         const needs = whole ? await whole.evaluate(node => node.scrollHeight + 34) : 0;
@@ -338,12 +339,16 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     assert.deepEqual(decodeQrPixels({ width: pixels.side, height: pixels.side, data: Uint8ClampedArray.from(pixels.bytes) } as ImageData),
       ['bitcoin:' + depositAddress(0)]);
     await sound('deposit');
-    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
-      configurable: true, value: { writeText: async (text: string) => { document.body.dataset.copied = text; } },
-    }));
-    await button(words.deposit.copy).press('Enter');
-    await says(words.deposit.copied);
-    assert.equal(await page.evaluate(() => document.body.dataset.copied), depositAddress(0));
+    /** What this button copies, and that the page says so. */
+    const copies = async (text: { copy: string; copied: string }) => {
+      await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+        configurable: true, value: { writeText: async (text: string) => { document.body.dataset.copied = text; } },
+      }));
+      await button(text.copy).press('Enter');
+      await says(text.copied);
+      return page.evaluate(() => document.body.dataset.copied);
+    };
+    assert.equal(await copies(words.deposit), depositAddress(0));
 
     // Another node can be named, or not after all.
     await button(words.primary.change).press('Enter');
@@ -597,6 +602,7 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
       await expect(button(out.stop)).toHaveCount(stop?.label === out.stop ? 1 : 0);
       await expect(button(out.cancel)).toHaveCount(stop?.label === out.cancel ? 1 : 0);
       await expect(button(out.alone.press)).toHaveCount(force ? 1 : 0);
+      if (force) await says(out.alone.restored);
       await sound('leaving-' + name);
     }
     await button(words.remove.title).press('Enter');
@@ -722,6 +728,142 @@ export async function checkAssetWallet(browser: Browser, origin: string) {
     await button(words.close).press('Enter');
     await expect(row).toBeFocused();
     await picture('settings');
+
+    // On mainnet, where this Chicory has its parts for that: nobody makes one before saying that they know what can be lost.
+    await second.close();
+    host = new Host();
+    host.overview.networks = ['regtest', 'mainnet'];
+    await openWallet(page, origin, 'mainnet', host);
+    await (await openSettings(page)).getByRole('button', { name: words.title, exact: true }).press('Enter');
+    const real = `${words.mainnet.first} ${words.warning} ${words.mainnet.last}`;
+    /** There what can be lost is in sight too. */
+    const soundThere = async (name: string) => {
+      await says(real);
+      await sound('mainnet-' + name);
+    };
+    const understood = dialog.getByRole('checkbox', { name: words.mainnet.understood });
+    await expect(understood).not.toBeChecked();
+    await expect(button(words.make)).toHaveAttribute('aria-disabled', 'true');
+    await button(words.make).press('Enter');
+    await soundThere('before');
+    assert.deepEqual(host.of('POST list'), []);
+    await understood.press('Space');
+    await expect(understood).toBeChecked();
+    await soundThere('understood');
+    host.next.set('POST list', { code: 'NOT_UNDERSTOOD' });
+    await button(words.make).press('Enter');
+    await expect(alert).toHaveText(words.problems.NOT_UNDERSTOOD as string);
+    await soundThere('not-understood');
+    await button(words.make).press('Enter');
+    await expect(heading(recovery.pending)).toBeVisible();
+    assert.deepEqual(host.bodies.findLast(({ route }: any) => route === 'POST list'),
+      { route: 'POST list', body: { network: 'mainnet', electrum, understood: true } });
+    await soundThere('words');
+
+    // The primary's operator gets its ID, and the deposit fits a switch.
+    const main = (over: Partial<NonNullable<AssetWalletState['module']>> = {}, more: Partial<AssetWalletState> = {}) =>
+      wallet({ network: 'mainnet', module: { primary: node, limits, ...over }, ...more });
+    const id = dialog.getByText(OWN_ID, { exact: true });
+    show(main(), coins({ ...fits, confirmedSats: 0 }));
+    await says(words.primary.names);
+    await expect(id).toBeVisible();
+    assert.equal(await copies(words.id), OWN_ID);
+    await expect(dialog.getByText(words.deposit.fits(limits))).toBeVisible();
+    await expect(code).toHaveCount(1);
+    await soundThere('deposit');
+    show(main({}, { primary: null }));
+    await expect(uri).toBeVisible();
+    await expect(id).toHaveCount(0);
+    await soundThere('primary');
+
+    // Its Bitcoin server gives no blocks. The one of the other wallet is a press away, where that is another one.
+    for (const [name, reason, server] of [['no-answer', 'CHAIN_NO_ANSWER', electrum], ['silent', 'CHAIN_SILENT', { ...electrum, port: 50009 }]] as const) {
+      show(main({ failing: [{ step: 'blocks', code: reason }] }, { electrum: server }), coins({ ...fits, confirmedSats: 200000, opening: opening('SERVER') }));
+      await says(words.blind[reason]);
+      await says(words.channel.waits.SERVER);
+      await expect(button(words.server)).toHaveCount(server === electrum ? 0 : 1);
+      await expect(dialog.getByText(words.otherServer, { exact: true })).toHaveCount(server === electrum ? 1 : 0);
+      await soundThere('server-' + name);
+    }
+
+    // Coins that the wallet holds for something: until when, and what can be sent meanwhile.
+    for (const by of ['END', 'OPENING', 'VAIN', 'FEES'] as const) for (const freeSats of [0, 120000]) {
+      show(main(), coins({ ...fits, freeSats, held: { sats: 150000 - freeSats, by } }));
+      await says(`${freeSats ? words.sending.some(30000) : words.sending.all} ${words.sending.held[by]}`);
+      await expect(button(words.sending.see)).toHaveCount(freeSats ? 1 : 0);
+      await soundThere(`coins-${by.toLowerCase()}${freeSats ? '-some' : ''}`);
+    }
+
+    // Why there is no offer, with the figures that help, and an offer whose fee is much.
+    for (const [name, over] of [
+      ['below', { code: 'SWITCH_BELOW_LIMIT', shortSats: 1700, facts: { ...limits, givesSats: 98300 } }],
+      ['above', { code: 'SWITCH_ABOVE_LIMIT', facts: { ...limits, givesSats: 212000 } }],
+      ['not-named', { code: 'WALLET_NOT_NAMED' }],
+      ['full', { code: 'PRIMARY_FULL' }],
+      ['fee-high', { code: 'SWITCH_FEE_HIGH', retryMs: 110000, facts: { feeSats: 22500, satPerVbyte: 30.5 } }],
+    ] as const) {
+      const its = { ...ready, switching: { ...none, retryMs: null, ...over } };
+      show(main(), its);
+      const { says: text, choices, notes, names } = switchFace(its)!;
+      await says(text);
+      for (const note of notes) await says(note);
+      for (const { label } of choices) await expect(button(label)).toBeVisible();
+      await expect(id).toHaveCount(names ? 1 : 0);
+      await soundThere('switch-' + name);
+    }
+    await button(turns.withFee).press('Enter');
+    await says(turns.offer);
+    assert.deepEqual(host.bodies.findLast(({ route }: any) => route === 'POST switch'),
+      { route: 'POST switch', body: { to: offer.assetId, satPerVbyte: 30.5 } });
+
+    // What an end waits for beside its blocks, one that went further than this disk, and the way out through them.
+    const HOURS = 3 * 3600000;
+    const endsNow = (reason: string, over = {}) => channel('forced', { owedSats: 170709, waits: { code: reason, sinceMs: 0 }, ...over });
+    const unsaidOf = (step: 'trouble' | 'forced', lost: 'asset' | 'bitcoin', over = {}) =>
+      channel(step, { oursSats: null, theirsSats: null, lost, ...(step === 'forced' && { owedSats: null, units: false }), ...over });
+    for (const [name, its] of [
+      ['end-coin', beside({ channel: endsNow('EXIT_COIN_SHORT', { waits: { code: 'EXIT_COIN_SHORT', sinceMs: HOURS, helpSats: 5000 } }) })],
+      ['end-coin-leaving', beside({ channel: endsNow('EXIT_COIN_SHORT', { waits: { code: 'EXIT_COIN_SHORT', sinceMs: 0, helpSats: 5000 } }), leaving: agreed('FORCED') })],
+      ['end-fees', beside({ channel: endsNow('EXIT_FEES_HIGH', { waits: { code: 'EXIT_FEES_HIGH', sinceMs: 60 * 3600000 } }) })],
+      ['end-server', beside({ channel: endsNow('CHAIN_NO_ANSWER') })],
+      ['end-raised', beside({ channel: channel('forced', { owedSats: 170709 }), leaving: agreed('FORCED') })],
+      ['close-away', beside({ channel: channel('closing', { waits: { code: 'PEER_UNREACHABLE', sinceMs: HOURS } }) })],
+      ['close-short', beside({ channel: channel('closing', { waits: { code: 'CLOSE_FEE_SHORT', sinceMs: 0 } }) })],
+      ['close-not-offered', beside({ channel: channel('closing', { waits: { code: 'CLOSE_NOT_OFFERED', sinceMs: 0 } }) })],
+      ['close-unreadable', beside({ channel: channel('closing', { waits: { code: 'RECORDS_UNREADABLE', sinceMs: 0 } }) })],
+      ['switching-silent', beside({ channel: channel('switching'), switching: turning({ waits: { code: 'CHAIN_SILENT', sinceMs: HOURS } }) })],
+      ['lost', beside({ freeSats: 25000, channel: unsaidOf('trouble', 'bitcoin') })],
+      ['lost-asset', beside({ freeSats: 25000, channel: unsaidOf('trouble', 'asset') })],
+      ['lost-leaving', beside({ freeSats: 25000, channel: unsaidOf('trouble', 'asset'), leaving: agreed('TROUBLE') })],
+      ['lost-over', beside({ channel: unsaidOf('forced', 'bitcoin') })],
+      ['lost-untold', beside({ channel: unsaidOf('forced', 'asset', { untold: true }), leaving: agreed('UNSURE') })],
+      ['lost-ended', coins({ confirmedSats: 25000, freeSats: 25000, opening: opening('ENDED', { untold: true }) })],
+      ['leaving-busy', beside({ leaving: agreed('BUSY') })],
+      ['leaving-alone', beside({ channel: channel('waiting'), leaving: agreed('PRIMARY', { force: { aboutSats: 189020, leastSats: 168340, why: 'HOLDS', units: false } }) })],
+      ['leaving-high-fee', beside({ channel: inAsset('open'),
+        leaving: review({ heldSats: 122680, assetSats: 89880, switchSats: 22500, highFee: true, unpaid: 0, aboutSats: 121940, leastSats: 97140 }) })],
+      ['leaving-kept', coins({ confirmedSats: 200000, freeSats: 170000, held: { sats: 30000, by: 'END' },
+        leaving: agreed('KEPT', { keptSats: 30000, by: 'END', now: { aboutSats: 169780, leastSats: 169560 } }) })],
+    ] as [string, Coins][]) {
+      show(main(), { ...its, ...fits });
+      const leaves = leavingFace(its, limits);
+      const parts = [channelFace(its, limits), leaves, switchFace(its)].flatMap(part => (part ? [part.says, ...part.notes] : []));
+      for (const text of [...parts, ...(leaves?.force?.notes ?? [])]) if (text) await says(text);
+      // An address stands beside the end that lacks a coin, and where there is neither a channel nor a way out.
+      const wants = its.channel?.waits?.code === 'EXIT_COIN_SHORT';
+      await expect(code).toHaveCount(wants || (!its.channel && !its.leaving) ? 1 : 0);
+      if (wants) await says(words.deposit.help(5000));
+      await soundThere(name);
+    }
+    show(main(), beside({ ...fits, freeSats: 25000, channel: unsaidOf('trouble', 'bitcoin') }));
+    await button(words.remove.title).press('Enter');
+    await says(words.remove.trouble);
+    await expect(button(words.remove.remove)).toHaveCount(0);
+    await soundThere('lost-removal');
+    await button(words.remove.title).press('Enter');
+    show(failing('UPDATE_NEEDED', { network: 'mainnet' }));
+    await says(words.reasons.UPDATE_NEEDED);
+    await soundThere('older-version');
 
     assert.deepEqual(errors, []);
     assert.ok(!logged.join('\n').includes(WORD), 'the words are in the log of the browser');
