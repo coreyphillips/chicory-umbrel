@@ -170,7 +170,7 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid #8fa5e4; outlin
 .asset-wallet [role="alert"] { color: #ff8373; }
 .asset-wallet [role="status"]:empty { margin: 0; }
 .host-wallet-dialog .asset-wallet-busy { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.asset-wallet-busy + .host-dialog-primary { margin-top: 12px; }
+.asset-wallet-busy + .host-dialog-primary, .asset-wallet .host-dialog-primary + .host-dialog-primary { margin-top: 12px; }
 .asset-wallet button[aria-disabled="true"] { opacity: .45; cursor: default; }
 .asset-wallet code { color: #f3ecdf; font-size: .8125rem; user-select: all; }
 .asset-wallet ul { margin: 12px 0 16px; padding: 0; list-style: none; }
@@ -181,7 +181,8 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid #8fa5e4; outlin
 .asset-wallet dt { color: #b9ad9e; }
 .asset-wallet dd { margin: 0; font-variant-numeric: tabular-nums; }
 .asset-wallet label { align-items: stretch; flex-direction: column; color: #b9ad9e; font-size: .8125rem; font-weight: 600; }
-.asset-wallet input, .asset-wallet textarea {
+.asset-wallet .asset-wallet-consent { align-items: center; flex-direction: row; gap: 12px; color: #f3ecdf; font-size: inherit; font-weight: 400; }
+.asset-wallet input:not([type="checkbox"]), .asset-wallet textarea {
   box-sizing: border-box; width: 100%; min-height: 48px; padding: 12px; border: 1px solid #4a3e36; resize: vertical;
   border-radius: 14px; color: #f3ecdf; background: #110e0c; font: inherit; font-size: 1rem; font-weight: 400;
 }

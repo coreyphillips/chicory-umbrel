@@ -14,14 +14,14 @@ const inAsset = channel('open', { oursSats: 7800, asset: dollars });
 test('a switch can be asked for only where the wallet could begin one', () => {
   const asks = face()!;
   assert.deepEqual([asks.says, asks.choices, asks.agree, asks.forget, asks.asset],
-    [text.to, [{ to: offer.assetId, label: `See what you get in ${NAME}`, unit: offer }], null, null, null]);
+    [text.to, [{ asks: { to: offer.assetId }, label: `See what you get in ${NAME}` }], null, null, null]);
   // One whose name is not known is told by its ticker, and one without either by its ID.
   assert.deepEqual(face({ offers: [euros, { ...euros, ticker: null }] })!.choices.map(({ label }) => label),
     ['See what you get in \u{2068}TEUR\u{2069}', 'See what you get in \u{2068}e0e0e0\u{2026}e0e0e0\u{2069}']);
   // From an asset it goes to bitcoin, whatever else is on offer.
   const back = face({ channel: inAsset, offers: [offer, euros] })!;
   assert.deepEqual([back.says, back.choices], [`The wallet can switch all its ${NAME} back to bitcoin. You see first what you get.`,
-    [{ to: 'bitcoin', label: 'See what you get in bitcoin', unit: null }]]);
+    [{ asks: { to: 'bitcoin' }, label: 'See what you get in bitcoin' }]]);
 
   for (const [why, over] of [
     ['there is no channel', { channel: null }], ['nothing is on offer', { offers: [] }],
@@ -52,7 +52,7 @@ test('an offer says what is given, what comes, and whose ID has to be compared, 
 test('where the asset does not pay the fee of the switch back, the page says what the bitcoin beside it pays', () => {
   const spent = channel('open', { oursSats: 7100, asset: noDollars });
   const asks = face({ channel: spent })!;
-  assert.deepEqual([asks.says, asks.choices], [text.spent, [{ to: 'bitcoin', label: 'See what it costs', unit: null }]]);
+  assert.deepEqual([asks.says, asks.choices], [text.spent, [{ asks: { to: 'bitcoin' }, label: 'See what it costs' }]]);
   const all = { to: 'bitcoin', gives: { assetId: offer.assetId, units: '0' }, gets: { sats: 0 }, ownFeeSats: 4500, receiveUnits: null };
   const own = ['Fee, from the bitcoin in the channel', '4,500 sats'], stays = ['Bitcoin that stays in the channel', '2,600 sats'];
   const nothing = face({ channel: spent, switching: offered({ ...all, keepsSats: 2600 }) })!;
@@ -70,7 +70,7 @@ test('where the asset does not pay the fee of the switch back, the page says wha
 test('an offer that has run out can be agreed to no more', () => {
   const over = face({ switching: offered({ leftMs: 0 }) })!;
   assert.deepEqual([over.says, over.agree, over.figures, over.asset], [text.ranOut, null, [], null]);
-  assert.deepEqual(over.choices.map(({ to, label }) => [to, label]), [[offer.assetId, 'Ask for another offer']]);
+  assert.deepEqual(over.choices, [{ asks: { to: offer.assetId }, label: 'Ask for another offer' }]);
   assert.deepEqual(over.forget, { id: 'q1', label: 'Not now' });
 });
 
@@ -99,6 +99,14 @@ test('a switch under way tells its step, and what is not known is no failure', (
   assert.deepEqual(at({ to: null, unit: null, feeSats: null, gives: null, gets: null }).figures, []);
 });
 
+test('a switch says that it waits for the Bitcoin server, and nothing of what its own steps say already', () => {
+  const notes = (code: string, sinceMs = 0) => face({ channel: channel('switching'), switching: turning({ waits: { code, sinceMs } }) })!.notes;
+  const server = 'This waits for the Bitcoin server, as this page says at the top.';
+  for (const code of ['CHAIN_NO_ANSWER', 'CHAIN_SILENT']) assert.deepEqual(notes(code), [server, text.goesOn], code);
+  assert.deepEqual(notes('CHAIN_SILENT', 26 * 3600000), [server, 'It has been so for about 26 hours.', text.goesOn]);
+  for (const code of ['PEER_UNREACHABLE', 'EXIT_FEES_HIGH', 'A_NEW_ONE']) assert.deepEqual(notes(code), [text.goesOn], code);
+});
+
 test('where nothing was switched the page says why, and when it can be asked again', () => {
   const none = { status: 'refused', id: null, to: offer.assetId, unit: offer, code: 'PRIMARY_DAILY_LIMIT', shortSats: null, retryMs: 7000000 } as const;
   const refused = face({ switching: none })!;
@@ -116,10 +124,48 @@ test('where nothing was switched the page says why, and when it can be asked aga
   assert.deepEqual([later.choices, later.notes], [[], []]);
 });
 
+const refused = { status: 'refused', id: null, to: offer.assetId, unit: offer, shortSats: null, retryMs: null } as const;
+
+test('a bound that the switch would pass is named, with what this one would give and what helps', () => {
+  const facts = { leastSats: 100000, mostSats: 200000 };
+  for (const [code, shortSats, more, says] of [
+    ['SWITCH_BELOW_LIMIT', 1700, { ...facts, givesSats: 98300 },
+      'A switch to an asset takes at least 100,000 sats, and this one would give about 98,300 sats. A payment to this wallet can change that.'],
+    ['SWITCH_ABOVE_LIMIT', null, { ...facts, givesSats: 212000 },
+      'A switch to an asset takes at most 200,000 sats, and this one would give about 212,000 sats. Pay some of it out first.'],
+    // The offer itself was a little less than the wallet had said.
+    ['SWITCH_BELOW_LIMIT', null, { ...facts, givesSats: 100004 }, 'A switch to an asset takes at least 100,000 sats. A payment to this wallet can change that.'],
+    ['SWITCH_BELOW_LIMIT', 1700, undefined, 'This wallet has too little for a switch to an asset. A payment to it can change that.'],
+    ['SWITCH_ABOVE_LIMIT', null, undefined, 'This wallet has too much for one switch to an asset. Pay some of it out first.'],
+  ] as const) {
+    const { says: said, choices, notes, names } = face({ switching: { ...refused, code, shortSats, facts: more } })!;
+    assert.deepEqual([said, choices.length, notes, names], ['There was no offer. ' + says, 1, [], false]);
+  }
+});
+
+test('a fee that is much is said, and the offer is asked for once more with its rate', () => {
+  const high = { ...refused, code: 'SWITCH_FEE_HIGH', retryMs: 110000, facts: { feeSats: 22500, satPerVbyte: 30.5 } };
+  const says = 'There was no offer. The network fee of this switch is 22,500 sats now. That is more than a tenth of what it moves.';
+  const to = face({ switching: high })!;
+  assert.deepEqual([to.says, to.notes, to.choices], [says, ['You can wait until fees are lower, or ask for the offer with this fee.'],
+    [{ asks: { to: offer.assetId }, label: `See what you get in ${NAME}` }, { asks: { to: offer.assetId, satPerVbyte: 30.5 }, label: 'Ask for the offer with this fee' }]]);
+  const back = face({ channel: inAsset, switching: { ...high, to: 'bitcoin' } })!;
+  assert.deepEqual(back.choices.map(({ asks }) => asks), [{ to: 'bitcoin' }, { to: 'bitcoin', satPerVbyte: 30.5 }]);
+  const later = face({ channel: channel('waiting'), switching: high })!;
+  assert.deepEqual([later.says, later.notes, later.choices], [says, [], []], 'while none can be asked for it says only why');
+});
+
+test('a wallet that is not named says so, with its ID', () => {
+  const { says, names } = face({ switching: { ...refused, code: 'WALLET_NOT_NAMED' } })!;
+  assert.deepEqual([says, names], ['There was no offer. The primary node sells assets only to wallets that its operator has named, and this one is not among them. ' +
+    'Give the operator the ID of this wallet.', true]);
+});
+
 test('every reason that the wallet can name has a sentence of its own', () => {
   const codes = ('SWITCH_NOTHING SWITCH_FEE_SHORT SWITCH_BELOW_RESERVE SWITCH_BUSY OFFER_RUNS PRIMARY_DAILY_LIMIT SWITCH_IN_PROGRESS QUOTE_EXPIRED PEER_GAVE_NO_PRICE ' +
     'PEER_UNREACHABLE ASSETS_STARTING SERVICE_DRAINING SWITCH_FEERATE SWITCH_CHANGED SWITCH_NOT_OFFERED SWITCH_UNFIT SWITCH_PROOFS_TOO_BIG PRIMARY_SHORT ' +
-    'PRIMARY_DECLINED SWITCH_RECORDS SWITCH_FAILED RECORDS_UNREADABLE WALLET_ERROR').split(' ');
+    'PRIMARY_DECLINED SWITCH_RECORDS SWITCH_FAILED RECORDS_UNREADABLE WALLET_ERROR SWITCH_BELOW_LIMIT SWITCH_ABOVE_LIMIT SWITCH_FEE_HIGH PRIMARY_FULL WALLET_NOT_NAMED ' +
+    'ASSET_NOT_TAKEN ONE_ASSET_ONLY WALLET_UNSUPPORTED CHAIN_NO_ANSWER CHAIN_SILENT').split(' ');
   const other = refusalText('A_NEW_ONE');
   for (const code of codes) assert.notEqual(refusalText(code), other, code);
   assert.equal(refusalText(null), other);
@@ -138,6 +184,6 @@ test('what came back as an asset is told apart from the coins, with what it mean
   const lies = chainFace(coins({ onChain: [dollars, { ...euros, units: null }] }))!;
   assert.deepEqual([lies.says, lies.notes], [text.chain.holds, [text.chain.stays]]);
   assert.deepEqual(lies.figures, [[NAME + ' ' + offer.shortId, DOLLARS], ['\u{2068}TEUR\u{2069} ' + euros.shortId, 'not known now']]);
-  assert.match(text.chain.stays, /words do not bring it back/);
+  assert.match(text.chain.stays, /words do not bring it back.* If one side alone ended the channel, the bitcoin of yours that was in it lies there too\.$/);
   assert.match(text.chain.holds, /cannot send it/);
 });

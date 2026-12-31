@@ -318,6 +318,19 @@ function refusesWithoutModule(bin = process.env.BEIGNET_BIN) {
 	return probe(bin, '../lightning/channel/auxiliary-api.js', ['finalProviderRequired']);
 }
 
+/**
+ * Whether the engine makes asset wallets on mainnet. It names that in a list of its own while its gate is open, and only
+ * then: the word can stand in the text of the file all the same, so the list is read and not the text.
+ */
+function assetWalletsOnMainnet(bin = process.env.BEIGNET_BIN) {
+	try {
+		const { surfaces } = require(path.resolve(path.dirname(bin), '../lightning/channel/auxiliary-api.js')).AUXILIARY_CHANNELS_API;
+		return Array.isArray(surfaces) && surfaces.includes('mainnetFinalWallets:v1');
+	} catch (_) {
+		return false;
+	}
+}
+
 /** The file the engine loads for an asset wallet, or null unless it and both packages it needs are beside the engine. */
 function assetModule(bin = process.env.BEIGNET_BIN) {
 	if (!bin) return null;
@@ -329,6 +342,7 @@ function assetModule(bin = process.env.BEIGNET_BIN) {
 
 module.exports = {
 	assetWalletsAvailable,
+	assetWalletsOnMainnet,
 	refusesWithoutModule,
 	assetModule,
 	drainAvailable,

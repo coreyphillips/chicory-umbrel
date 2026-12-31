@@ -20,6 +20,15 @@ export const nameOf = ({ name, ticker, shortId }: Unit) => apart(name ?? ticker 
 export const unitsText = (units: string | null, { ticker, name, shortId, decimals }: Unit) =>
   units === null ? 'not known now' : `${formatUnits(units, decimals)}${decimals === null ? ' smallest parts of' : ''} ${apart(ticker ?? name ?? shortId)}`;
 
+/** About how long something has lasted by now. */
+export function lastedText(ms: number): string {
+  const minutes = Math.round(ms / 60000);
+  const hours = Math.round(ms / 3600000);
+  if (minutes < 60) return `${minutes} minutes`;
+  if (hours < 48) return hours === 1 ? 'an hour' : `${hours} hours`;
+  return `${Math.round(hours / 24)} days`;
+}
+
 /** A wait in words, never shorter than it is. */
 export function waitText(ms: number): string {
   const minutes = Math.ceil(ms / 60000);

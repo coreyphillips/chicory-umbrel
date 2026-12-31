@@ -24,7 +24,7 @@ function mountAssetRoutes(api, assets, ownerGuard) {
 	router.post('/:id/sending/confirm', answer((id, body) => assets.coins.send(id, body.requestId)));
 	router.post('/:id/sending/cancel', answer((id, body) => assets.coins.cancel(id, body.requestId)));
 	router.post('/:id/channel', answer((id) => assets.channel.again(id)));
-	router.post('/:id/switch', answer((id, body) => assets.switches.review(id, body.to)));
+	router.post('/:id/switch', answer((id, body) => assets.switches.review(id, body)));
 	router.post('/:id/switch/confirm', answer((id, body) => assets.switches.agree(id, body)));
 	router.post('/:id/switch/cancel', answer((id, body) => assets.switches.forget(id, body)));
 	router.post('/:id/leaving', answer((id, body) => assets.channel.review(id, body.address)));

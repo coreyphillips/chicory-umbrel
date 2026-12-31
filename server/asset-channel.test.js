@@ -21,6 +21,9 @@ const { ASSET } = require('./fixtures/stand-in-switch');
 const MINUTE = 60000;
 const OPEN = 'POST /channel/open-v2';
 const DEPOSIT = 300000;
+/** Mainnet's, and others whose most a channel of this app can reach. */
+const LIMITS = { leastSats: 100000, mostSats: 1000000 };
+const SMALLER = { leastSats: 100000, mostSats: 200000 };
 
 const reserved = ({ channel }) => channel?.step === 'open' && channel.theirsSats > 0;
 
@@ -108,6 +111,8 @@ test('when the channel opens', async (t) => {
 			['PRIMARY_SILENT', { converts: null }],
 			['PRIMARY_SILENT', { offers: null }],
 			['NO_OFFERS', { offers: 0 }],
+			['SERVER', { limits: LIMITS, failing: [{ step: 'offers', code: 'PEER_UNREACHABLE' }, { step: 'blocks', code: 'CHAIN_SILENT' }] }],
+			['SERVER', { limits: LIMITS, failing: [{ step: 'payouts', code: 'CHAIN_NO_ANSWER' }] }],
 			['NO_FEE', { estimated: 31 * MINUTE }],
 			['NO_FEE', { rate: 0 }],
 			['FEE_HIGH', { rate: 100 }],
@@ -126,6 +131,15 @@ test('when the channel opens', async (t) => {
 			own.chain.deposit(1000);
 			await own.block();
 			assert.equal(own.calls(OPEN).length, 1, what);
+		}
+	});
+
+	await t.test('what the module cannot do stops an opening only where a server without blocks makes the channel worthless', async () => {
+		const failing = [{ step: 'blocks', code: 'CHAIN_SILENT' }];
+		for (const says of [{ failing }, { limits: LIMITS, failing: [{ step: 'offers', code: 'PEER_UNREACHABLE' }] }]) {
+			const own = await funded(says);
+			await own.step();
+			assert.equal(own.calls(OPEN).length, 1, JSON.stringify(says));
 		}
 	});
 
@@ -157,6 +171,41 @@ test('when the channel opens', async (t) => {
 			const { txid } = own.disk().openings[0];
 			assert.equal(own.chain.feeOf(txid), feeSats);
 			assert.deepEqual(own.chain.get(txid).tx.outs.map(({ value }) => value), [amountSats, sats - amountSats - feeSats]);
+		}
+	});
+
+	await t.test("under mainnet's rules it fits a first switch, at two rates that the engine takes", async () => {
+		for (const [limits, sats, rate, amountSats, feeSats, fundingFeeratePerkw, commitmentFeeratePerkw] of [
+			[LIMITS, 153000, 0.3, 127822, 178, 253, 253],
+			[LIMITS, 153000, 1, 127822, 178, 253, 253],
+			[LIMITS, 153000, 5, 127125, 875, 1250, 1250],
+			[LIMITS, 153000, 20, 124500, 3500, 5000, 2500],
+			[LIMITS, 1025000, 1, 999822, 178, 253, 253],
+			[LIMITS, 1025000, 50, 991250, 8750, 12500, 2500],
+			[LIMITS, 1100000, 1, 1000000, 178, 253, 253],
+			[LIMITS, 1100000, 50, 1000000, 8750, 12500, 2500],
+			[SMALLER, 234000, 1, 208822, 178, 253, 253],
+			[SMALLER, 234501, 1, 209323, 178, 253, 253],
+			[SMALLER, 300000, 1, 209496, 178, 253, 253],
+			[SMALLER, 300000, 50, 209496, 8750, 12500, 2500]
+		]) {
+			const own = await funded({ rate, limits }, sats);
+			await own.step();
+			const [{ given: { name, ...body } }] = own.calls(OPEN);
+			assert.deepEqual(body, { pubkey: PEER, amountSats, finalTaproot: true, fundingFeeratePerkw, commitmentFeeratePerkw }, `${sats} at ${rate}`);
+			assert.equal(own.chain.feeOf(own.disk().openings[0].txid), feeSats);
+		}
+		for (const [sats, rate, waits, more] of [
+			[152999, 1, undefined],
+			[153000, 50, 'FEE_HIGH', { feeSats: 8750, mostSats: 7650 }],
+			[1025000, 300, 'FEE_HIGH', { feeSats: 52500, mostSats: 51250 }]
+		]) {
+			const own = await funded({ rate, limits: LIMITS }, sats);
+			await own.step();
+			const { opening, minSats, maxSats, keptSats } = await own.page();
+			assert.deepEqual([minSats, maxSats, keptSats], [153000, 1025000, 25000]);
+			assert.deepEqual(opening, waits ? { waits, tries: 0, ...more } : null, `${sats} at ${rate}`);
+			assert.equal(own.calls(OPEN).length, 0);
 		}
 	});
 
@@ -247,6 +296,7 @@ test('when the channel opens', async (t) => {
 		const own = await funded({ frozen: true });
 		await own.step(MINUTE);
 		assert.deepEqual([(await own.page()).opening, own.calls(OPEN).length], [null, 0]);
+		assert.deepEqual((await own.page()).held, { sats: DEPOSIT, by: 'FEES' });
 		delete own.says.frozen;
 		await own.step(MINUTE);
 		assert.equal(own.calls(OPEN).length, 1);
@@ -311,7 +361,9 @@ test('when the channel opens', async (t) => {
 		for (let i = 0; i < 12 && !page?.channel; i++) {
 			await own.step(MINUTE);
 			page = await own.page();
-			if (!own.calls('POST /utxo/unfreeze').length) assert.deepEqual([page.opening.waits, page.freeSats, own.calls(OPEN).length], ['AGAIN', 200000, 1]);
+			if (own.calls('POST /utxo/unfreeze').length) continue;
+			assert.deepEqual([page.opening.waits, page.freeSats, own.calls(OPEN).length], ['AGAIN', 200000, 1]);
+			assert.deepEqual(page.held, { sats: DEPOSIT, by: 'VAIN' });
 		}
 		assert.ok(page.channel.sizeSats > DEPOSIT + 200000 - 30000, 'none is left beside it');
 	});
@@ -338,8 +390,8 @@ test('when the channel opens', async (t) => {
 		assert.deepEqual([(await own.page()).sending.status, (await own.page()).confirmedSats], ['confirmed', 0]);
 		own.chain.deposit(DEPOSIT);
 		await own.block();
-		const { channel, confirmedSats } = await own.page();
-		assert.deepEqual([channel.step, confirmedSats], ['opening', DEPOSIT]);
+		const { channel, confirmedSats, held } = await own.page();
+		assert.deepEqual([channel.step, confirmedSats, held], ['opening', DEPOSIT, { sats: DEPOSIT, by: 'OPENING' }]);
 	});
 
 	await t.test('one that is signed at the last moment is not given up', async () => {
@@ -694,6 +746,43 @@ test('the way out', async (t) => {
 		assert.deepEqual([await own.remove(), own.calls('POST /channel/open-v2').length, own.calls(FORCE).length], [{ error: 'WALLET_HAS_CHANNELS' }, 1, 0]);
 	});
 
+	await t.test('of one that the engine says so of no figure is told, and its bitcoin goes out once the primary has ended it', async () => {
+		const own = await opened({ closes: 'refused' });
+		const { channel: { sizeSats } } = await own.page();
+		assert.equal((await agreed(own)).waits, 'CLOSING');
+		own.says.lost = true;
+		await own.step();
+		let page = await own.page();
+		const nothing = { sizeSats, oursSats: null, lost: 'bitcoin' };
+		const told = ({ channel }) => ({ sizeSats: channel.sizeSats, oursSats: channel.oursSats, lost: channel.lost });
+		assert.deepEqual([page.channel.step, told(page), page.channel.theirsSats, page.leaving.waits], ['trouble', nothing, null, 'TROUBLE']);
+		// It is not closed from here, and needs no coin beside it.
+		for (let i = 0; i < 90; i++) await own.step(MINUTE);
+		page = await own.page();
+		assert.deepEqual([page.leaving.force, page.confirmedSats, page.freeSats, own.calls(CLOSE).length], [undefined, 25000, 25000, 1]);
+
+		own.says.ends = 'force';
+		await own.step();
+		page = await own.page();
+		assert.deepEqual([page.channel.step, told(page), page.channel.owedSats, page.channel.units, page.leaving.waits], ['forced', nothing, null, false, 'FORCED']);
+		await own.until(({ leaving }) => { own.chain.mine(); return !leaving || leaving.waits === 'LESS'; }, { steps: 10 });
+		const { leaving } = await own.page();
+		if (leaving) await own.agree({ requestId: leaving.requestId, leastSats: leaving.now.leastSats });
+		await own.block();
+		await own.block();
+		assert.ok(emptied(own, 1) > HELD - 5000, String(own.chain.paidTo(TO)));
+		await own.block(6);
+		assert.deepEqual(await own.remove(), {});
+	});
+
+	await t.test('it is not opened, reviewed or removed while nobody knows what is in it', async () => {
+		const own = await opened({ lost: true });
+		assert.deepEqual([await own.review(), await own.remove()], [{ error: 'CHANNEL_TROUBLE' }, { error: 'WALLET_HAS_CHANNELS' }]);
+		await own.again();
+		for (let i = 0; i < 20; i++) await own.step(MINUTE);
+		assert.equal(own.calls(OPEN).length, 1);
+	});
+
 	await t.test('nothing goes out when less would arrive than was agreed to, until that is agreed to', async () => {
 		const own = await opened({ closes: 'refused' });
 		const { requestId, leastSats } = await agreed(own);
@@ -876,6 +965,25 @@ test('the way out', async (t) => {
 		assert.equal(own.calls(PREPARE).length, 1);
 	});
 
+	await t.test('that nobody knows it is said only once the server was asked', async () => {
+		const own = await opened();
+		own.says.ends = 'close';
+		const said = async () => {
+			const { channel: { step, looks, owedSats }, leaving } = await own.page();
+			return [step, looks, owedSats, leaving?.waits];
+		};
+		assert.deepEqual(await said(), ['closed', true, null, undefined]);
+		await own.step();
+		assert.deepEqual(await said(), ['closed', undefined, 0, undefined]);
+		await agreed(own);
+		own.says.server = false;
+		// As after a new start of the app.
+		own.rt.asset.ends.clear();
+		assert.deepEqual(await said(), ['closed', true, null, 'LOOKING']);
+		await own.step();
+		assert.deepEqual(await said(), ['closed', undefined, null, 'UNKNOWN']);
+	});
+
 	await t.test('it is ended alone only when nothing else has worked for an hour', async () => {
 		const own = await opened();
 		const { requestId, leastSats } = await agreed(await (async () => {
@@ -919,6 +1027,72 @@ test('the way out', async (t) => {
 		await own.block();
 		await own.block();
 		assert.ok(own.chain.paidTo(TO)[0] >= leaving.force.leastSats);
+	});
+
+	await t.test("under mainnet's rules an end alone counts the channel's own rate, and what the wallet may add to it", async () => {
+		// A tenth of what comes back, where the coins beside the channel have as much.
+		for (const [limits, most] of [[LIMITS, 'coins'], [SMALLER, 'tenth']]) {
+			const own = await opened({ limits });
+			own.says.primary = false;
+			await agreed(own);
+			const { channel: { oursSats }, confirmedSats, leaving } = await own.until((page) => page.leaving.force, { steps: 70 });
+			const claims = 260 + 380;
+			const left = oursSats + confirmedSats - 660;
+			const adds = { coins: confirmedSats, tenth: Math.ceil(oursSats / 10) };
+			assert.equal(Math.min(...Object.values(adds)), adds[most]);
+			assert.deepEqual(leaving.force, { why: 'HOLDS', units: false, aboutSats: left - 484 - claims, leastSats: left - 484 - 2 * claims - adds[most] });
+			// The engine raises that rate, and says what it is.
+			own.says.row = { feeratePerKw: 2500 };
+			const { force } = (await own.page()).leaving;
+			assert.deepEqual([force.aboutSats, force.leastSats], [left - 2420 - claims, left - 2420 - 2 * claims - adds[most]]);
+			const { channel } = await own.force(leaving.requestId, force);
+			assert.equal(channel.step, 'forced');
+		}
+	});
+
+	await t.test('no figure is told by other rules while the module, which says them, has just stopped to answer', async () => {
+		const own = await opened({ limits: SMALLER });
+		const { minSats, maxSats } = await own.page();
+		assert.deepEqual([minSats, maxSats], [153000, 234000]);
+		for (const asks of [own.page, own.review]) {
+			own.before = (what) => { if (what === 'GET /channels') Object.assign(own.rt.asset, { info: null, ready: false }); };
+			assert.deepEqual(await asks(), { error: 'NOT_READY' });
+			own.before = undefined;
+			await own.step();
+			assert.equal((await own.page()).maxSats, 234000);
+		}
+		assert.equal(own.record().leaving, undefined);
+	});
+
+	await t.test('while a switch of the channel is still being signed it does not close, and the wallet asks again by itself', async () => {
+		const own = await opened({ closes: 'busy' });
+		await agreed(own);
+		await own.step();
+		assert.deepEqual([(await own.page()).leaving.waits, (await own.page()).channel.step, own.calls(CLOSE).length], ['BUSY', 'open', 1]);
+		await own.until(() => own.calls(CLOSE).length === 2, { steps: 6 });
+		assert.equal((await own.page()).leaving.waits, 'BUSY');
+		own.says.closes = 'refused';
+		await own.until(() => own.calls(CLOSE).length === 3, { steps: 6 });
+		assert.equal((await own.page()).leaving.waits, 'CLOSING', 'any other refusal is none of that');
+		delete own.says.closes;
+		await own.until(({ leaving }) => { own.chain.mine(); return !leaving; }, { steps: 10 });
+		emptied(own, HELD - 1500);
+	});
+
+	await t.test('while the engine only waits for the primary before an end that a payment may need, nothing new is said', async () => {
+		const own = await started({ limits: LIMITS });
+		own.chain.deposit(DEPOSIT);
+		await own.block();
+		await own.block(3);
+		for (const [primary, step] of [[true, 'open'], [false, 'waiting']]) {
+			own.says.primary = primary;
+			await own.step();
+			const plain = await own.page();
+			assert.deepEqual([plain.channel.step, plain.channel.waits], [step, undefined]);
+			own.says.row = { exit: { waitsFor: 'peer', since: Date.now() - 20 * MINUTE, untilHeight: 999 } };
+			assert.deepEqual(await own.page(), plain);
+			delete own.says.row;
+		}
 	});
 
 	await t.test('a new daemon has an hour of its own to find the primary', async () => {
@@ -1046,7 +1220,81 @@ test('a channel that is over', async (t) => {
 		assert.equal(await may(own), undefined, 'the engine calls it closed by now');
 	});
 
-	await t.test('a payment that was on its way can come back late', async () => {
+	await t.test('says what its end waits for beside blocks, for how long by now, and how much a coin for that has to have', async () => {
+		const own = await ended('force', { limits: LIMITS, sweeps: false });
+		const waits = async (row) => {
+			own.says.row = row;
+			return (await own.page()).channel.waits;
+		};
+		const exit = (waitsFor, ms) => ({ exit: { waitsFor, since: Date.now() - ms } });
+		assert.equal(await waits(), undefined);
+		assert.deepEqual(await waits(exit('coin', MINUTE)), { code: 'EXIT_COIN_SHORT', sinceMs: MINUTE, helpSats: 5000 });
+		assert.deepEqual(await waits(exit('package', 90 * MINUTE)), { code: 'EXIT_FEES_HIGH', sinceMs: 90 * MINUTE });
+		assert.equal(await waits(exit('server', 9 * MINUTE)), undefined);
+		assert.deepEqual(await waits(exit('server', 10 * MINUTE)), { code: 'CHAIN_NO_ANSWER', sinceMs: 10 * MINUTE });
+		own.says.rate = 20;
+		await own.step(MINUTE);
+		assert.equal((await waits(exit('coin', 0))).helpSats, 14000);
+
+		// Once the end is in a block the engine says it of each output, and not since when.
+		await own.block();
+		const output = (waitsFor) => ({ closeStatus: { over: false, outputs: [{ kind: 'balance', waitsFor }] } });
+		assert.equal(await waits(output('server')), undefined);
+		for (let i = 0; i < 9; i++) await own.step(MINUTE);
+		assert.equal(await waits(output('server')), undefined);
+		await own.step(MINUTE);
+		assert.deepEqual(await waits(output('server')), { code: 'CHAIN_NO_ANSWER', sinceMs: 10 * MINUTE });
+		assert.deepEqual(await waits(output('coin')), { code: 'EXIT_COIN_SHORT', sinceMs: 0, helpSats: 14000 });
+		assert.equal(await waits(output('time')), undefined);
+		assert.equal(await waits(output('server')), undefined, 'and it counts anew');
+	});
+
+	await t.test('needs no second coin once one that is enough for its end is on its way', async () => {
+		const own = await ended('force', { limits: LIMITS, sweeps: false });
+		await own.block();
+		own.says.row = { closeStatus: { over: false, outputs: [{ kind: 'balance', waitsFor: 'coin' }] } };
+		const comes = async () => {
+			const { code, helpSats, ...waits } = (await own.page()).channel.waits;
+			assert.deepEqual([code, helpSats], ['EXIT_COIN_SHORT', 5000]);
+			return waits.comes;
+		};
+		assert.equal(await comes(), undefined, 'what lies beside the channel is confirmed, and the engine did not take it');
+		const first = own.chain.deposit(3000);
+		own.chain.deposit(1999);
+		assert.equal(await comes(), undefined, 'a sat too little');
+		own.chain.deposit(1000);
+		assert.equal(await comes(), true, 'together they are enough');
+		own.holds(first);
+		assert.equal(await comes(), undefined, 'the engine keeps that one for something else');
+		own.lets(first);
+		assert.equal(await comes(), true);
+		await own.block();
+		assert.equal(await comes(), undefined, 'a block has it, and still the engine says that none pays');
+	});
+
+	await t.test('is not over while something of it still needs a coin of the wallet, and its coins do not go away', async () => {
+		const own = await started();
+		own.chain.deposit(DEPOSIT);
+		await own.block();
+		await own.block(3);
+		const { leaving } = await own.review();
+		own.says.closes = 'refused';
+		await own.agree(leaving);
+		own.says.ends = 'force';
+		await own.step();
+		own.says.row = { closeStatus: { over: false, outputs: [{ kind: 'balance' }, { kind: 'htlc', waitsFor: 'coin' }] } };
+		for (let i = 0; i < 5; i++) await own.block();
+		let page = await own.page();
+		assert.deepEqual([page.channel.step, page.channel.owedSats, page.channel.waits.code, page.leaving.waits], ['forced', 0, 'EXIT_COIN_SHORT', 'FORCED']);
+		assert.equal(own.calls('POST /onchain/sweep/prepare').length, 0);
+		own.says.row = undefined;
+		await own.step(MINUTE);
+		page = await own.page();
+		assert.notEqual(page.leaving.waits, 'FORCED');
+		assert.equal(page.channel, null);
+	});
+
+	await t.test('a payment that was on its way can come back late, but not once the engine has nothing more to wait for', async () => {
 		const own = await started({ pays: 'PENDING' });
 		own.chain.deposit(DEPOSIT);
 		await own.block();
@@ -1055,6 +1303,10 @@ test('a channel that is over', async (t) => {
 		await own.step();
 		await own.block();
 		await own.block(20);
+		assert.deepEqual(await may(own), { error: 'PAYMENT_LATE' });
+		own.says.row = { closeStatus: { over: true, outputs: [] } };
+		assert.equal(await may(own), undefined);
+		own.says.row = { closeStatus: { over: false, outputs: [] } };
 		assert.deepEqual(await may(own), { error: 'PAYMENT_LATE' });
 		own.chain.mine(4320);
 		assert.equal(await may(own), undefined);
@@ -1066,6 +1318,36 @@ test('a channel that is over', async (t) => {
 		await own.block();
 		const { sending } = await own.sendBack();
 		assert.equal(sending.amountSats + sending.feeSats, 271853 + 25000);
+	});
+
+	await t.test('what is held after it is held for its end under the rules of mainnet, and else for a fee', async () => {
+		for (const [limits, by] of [[{ leastSats: 1, mostSats: 2 }, 'END'], [undefined, 'FEES']]) {
+			const own = await ended('close', { limits });
+			await own.block();
+			const [{ txid, vout }, other] = coinsOn(own.chain).sort((a, b) => a.valueSats - b.valueSats);
+			assert.equal((await own.page()).held, null);
+			own.holds(txid, vout);
+			const { held, freeSats, confirmedSats } = await own.page();
+			assert.deepEqual([held, freeSats], [{ sats: confirmedSats - other.valueSats, by }, other.valueSats]);
+			own.holds(other.txid, other.vout);
+			assert.deepEqual((await own.page()).held, { sats: confirmedSats, by });
+			assert.deepEqual(await own.sendBack(), { error: 'COINS_HELD' });
+			assert.equal(own.calls('POST /onchain/sweep/prepare').length, 0);
+			await own.block(5);
+			assert.equal((await own.page()).held.by, 'FEES', 'six blocks are the end of it');
+		}
+	});
+
+	await t.test('the coin that stays beside a channel is not called held', async () => {
+		const own = await started();
+		own.chain.deposit(DEPOSIT);
+		await own.block();
+		await own.block(3);
+		const [{ txid, vout }] = coinsOn(own.chain);
+		own.holds(txid, vout);
+		const { held, freeSats, confirmedSats } = await own.page();
+		assert.deepEqual([held, freeSats, confirmedSats], [null, 0, 25000]);
+		assert.deepEqual(await own.sendBack(), { error: 'NO_COINS' });
 	});
 
 	await t.test('beside one that opens nothing is sent', async () => {
@@ -1089,7 +1371,8 @@ test('what the chain says of an end', async (t) => {
 		};
 		const row = { state, fundingTxid: funding.getId(), fundingOutputIndex: 1, localBalanceSats };
 		const ask = async (questions) => questions.map(([method, ...params]) => chain.answer(method, params));
-		return { chain, funding, spend, row, end: (...own) => endOf(ask, row, new Set(own.map((tx) => tx.getId())), row.module) };
+		const read = (own) => endOf(ask, row, new Set(own.map((tx) => tx.getId())), row.module);
+		return { chain, funding, spend, row, end: async (...own) => { const { height, ...rest } = await read(own); return rest; }, at: async (...own) => (await read(own)).height };
 	};
 	const plain = { units: false, turned: false, unsure: false };
 	const none = { ...plain, depth: 0, owedSats: 50000, txids: [], alone: null };
@@ -1116,7 +1399,8 @@ test('what the chain says of an end', async (t) => {
 
 	// It is judged by the chain, whatever word the engine has for it.
 	for (const state of ['FORCE_CLOSED', 'CLOSED']) await t.test('ended alone, it is home when all that is ours has come, and as deep as the last of it: ' + state, async () => {
-		const { chain, funding, end } = channel(50000, state);
+		const { chain, funding, end, at } = channel(50000, state);
+		assert.equal(await at(), undefined);
 		const send = (from, vout, ...outputs) => transaction([{ txid: from.getId(), vout }], outputs);
 		const commitment = numbered(send(funding, 1, [locked('a'), 330], [locked('b'), 330], [locked('late'), 20000], [locked('ours'), 28840], [locked('primary'), 50000]));
 		const first = send(commitment, 2, [ours('first'), 19000]);
@@ -1134,6 +1418,7 @@ test('what the chain says of an end', async (t) => {
 		chain.mine(4);
 		assert.equal((await end(first, second)).depth, 4);
 		assert.equal((await end(second)).depth, 0);
+		assert.equal(await at(first, second), chain.get(commitment.getId()).height, 'the block of the end itself, whenever our part came');
 	});
 
 	for (const [localSats, payment] of [[20000, 45000], [50000, 20000]]) await t.test(`a payment of ${payment} sats that comes back before our part is not taken for it`, async () => {
@@ -1236,6 +1521,47 @@ test('what the chain says of an end', async (t) => {
 			assert.deepEqual([late.depth >= 1008, late.unsure], [true, true], 'nobody waits for ever');
 		});
 	}
+
+	for (const auxiliary of [false, true]) await t.test(`of one that went further than this disk nobody knows what comes back until it is here, ${auxiliary ? 'and no units do' : 'in bitcoin'}`, async () => {
+		const lost = () => {
+			const made = channel(0, 'FORCE_CLOSED');
+			Object.assign(made.row, { auxiliary, localDataLoss: true, module: { settled: false, lies: null } });
+			return made;
+		};
+		const { chain, funding, row, end } = lost();
+		assert.deepEqual(await end(), { ...none, owedSats: null });
+		const over = ending(funding, 1);
+		chain.send(over);
+		chain.mine(1007);
+		const told = (depth, owedSats, ...txs) => ({ ...plain, alone: true, depth, owedSats, txids: txs.map((tx) => tx.getId()) });
+		assert.deepEqual(await end(), told(0, null, over));
+		const claim = transaction([{ txid: over.getId(), vout: 2 }], [[ours('claim'), 39000]]);
+		chain.send(claim);
+		assert.deepEqual(await end(claim), told(0, 0, over, claim), 'it is not in a block yet');
+		chain.mine(3);
+		assert.deepEqual(await end(claim), told(3, 0, over, claim));
+		// Without it nobody waits for ever, and not at all once the engine says that nothing is left.
+		assert.deepEqual(await end(), { ...told(1010, 0, over), unsure: true });
+		row.closeStatus = { over: true, outputs: [] };
+		assert.deepEqual(await end(), told(1010, 0, over));
+
+		// Nor does anybody wait where the engine sees the end and cannot tell what of it is ours.
+		const { chain: another, funding: gone, row: untold, end: seen } = lost();
+		const alone = ending(gone, 1);
+		another.send(alone);
+		untold.closeStatus = { over: false, outputs: [{ kind: 'balance' }] };
+		assert.deepEqual(await seen(), told(0, null, alone));
+		untold.closeStatus = { over: false };
+		assert.deepEqual(await seen(), { ...told(0, 0, alone), unsure: true });
+		another.mine(2);
+		assert.deepEqual(await seen(), { ...told(2, 0, alone), unsure: true });
+
+		const { chain: other, funding: from, spend, end: closed } = lost();
+		const close = spend(from, 1, [ours('back'), 49800], [locked('primary'), 50000]);
+		other.mine(2);
+		assert.deepEqual(await closed(), { ...together, depth: 0, owedSats: null, txids: [close.getId()] });
+		assert.deepEqual(await closed(close), { ...together, depth: 2, txids: [close.getId()] });
+	});
 
 	await t.test('a server that is wrong or says nothing is not believed', async () => {
 		const { funding } = channel(50000, 'CLOSED');

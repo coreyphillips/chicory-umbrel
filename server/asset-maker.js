@@ -17,8 +17,12 @@ const { atomicSave, atomicWrite, syncFolder } = require('./atomic-save');
 const { seedDigest } = require('./backup');
 const { config } = require('./config');
 
-// Where this app makes one, and what the engine is told for it.
-const MAKES_ON = { regtest: ['--network', 'regtest', '--asset-conversion'] };
+// Where this app makes one, and what the engine is told for it. On mainnet the engine wants a word that its owner knows
+// what is lost with the disk, and the page asks for that.
+const MAKES_ON = {
+	regtest: ['--network', 'regtest', '--asset-conversion'],
+	mainnet: ['--network', 'mainnet', '--asset-conversion', '--accept-device-bound']
+};
 
 const MARKER = path.join(config.dataDir, 'asset-making.json');
 const INIT_TIMEOUT_MS = 120000;

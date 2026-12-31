@@ -1,7 +1,7 @@
 import type { FormEvent, ReactNode } from 'react';
 import React, { useEffect, useId, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { problemText, words } from './assetWallet';
+import { problemText, warningOf, words } from './assetWallet';
 import type { ActName, Value, WalletFace } from './assetWallet';
 import { focusBrowserNode } from './browserFocus';
 import { copyText } from './clipboard';
@@ -37,6 +37,19 @@ function Outcome({ page: { pending, problem }, network, acts }: { page: Page; ne
   if (pending?.lost && acts.includes(pending.name)) return <p role="alert">{words.unknown(pending.name)}</p>;
   if (problem && acts.includes(problem.act)) return <p role="alert">{problemText(problem.act, problem.code, network)}</p>;
   return null;
+}
+
+/** On mainnet nobody makes one without a word that they know what can be lost. It is given anew each time this is drawn. */
+function Make({ page, network }: { page: Page; network: string }) {
+  const [understood, setUnderstood] = useState(false);
+  const asks = network === 'mainnet';
+  return <>
+    {asks && <label className="asset-wallet-consent">
+      <input type="checkbox" checked={understood} onChange={event => setUnderstood(event.target.checked)} />
+      <span>{words.mainnet.understood}</span>
+    </label>}
+    <Press page={page} act="make" value={understood ? 'understood' : undefined} ready={!asks || understood}>{words.make}</Press>
+  </>;
 }
 
 function Part({ title, children }: { title: string; children: ReactNode }) {
@@ -118,8 +131,30 @@ function PrimaryForm({ page, suggested, onDone, children }: {
   </form>;
 }
 
-function Primary({ page, network, primary, editing, onEdit }: {
-  page: Page; network: string; primary: NonNullable<WalletFace['primary']>;
+/** Copies this, and says what came of it. */
+function Copy({ text, says }: { text: string; says: { copy: string; copied: string; manual: string } }) {
+  const [came, setCame] = useState('');
+  useEffect(() => setCame(''), [text]);
+  async function onCopy(button: HTMLButtonElement) {
+    const container = button.closest('dialog');
+    if (container) setCame(await copyText(text, container) ? says.copied : says.manual);
+  }
+  return <>
+    <button type="button" className="host-dialog-link" onClick={event => void onCopy(event.currentTarget)}>{says.copy}</button>
+    <p role="status">{came}</p>
+  </>;
+}
+
+/** What the operator of a primary node is given, where that sells only to wallets that are named. */
+function OwnId({ id }: { id: string | null }) {
+  return id && <>
+    <p>{words.id.label}<br /><code>{id}</code></p>
+    <Copy text={id} says={words.id} />
+  </>;
+}
+
+function Primary({ page, network, primary, nodeId, editing, onEdit }: {
+  page: Page; network: string; primary: NonNullable<WalletFace['primary']>; nodeId: string | null;
   editing: boolean; onEdit: (editing: boolean) => void;
 }) {
   const { offers, uri, free } = primary;
@@ -136,6 +171,10 @@ function Primary({ page, network, primary, editing, onEdit }: {
         <p>{text.proof}</p>
       </> : <p>{offers ? text.nothing : text.unknown}</p>}
     </>}
+    {primary.names && <>
+      <p>{text.names}</p>
+      <OwnId id={nodeId} />
+    </>}
     {uri && !editing
       ? free && <button type="button" className="host-dialog-link" onClick={() => onEdit(true)}>{text.change}</button>
       : <PrimaryForm page={page} suggested={uri ? '' : page.other?.primary ?? ''} onDone={() => onEdit(false)}>
@@ -147,24 +186,17 @@ function Primary({ page, network, primary, editing, onEdit }: {
 
 function Address({ address }: { address: string }) {
   const [code, setCode] = useState<{ address: string; image: string } | null>(null);
-  const [copied, setCopied] = useState('');
   useEffect(() => {
     let stale = false;
-    setCopied('');
     void QRCode.toDataURL('bitcoin:' + address, {
       scale: 6, margin: 4, errorCorrectionLevel: 'M', color: { dark: palette.ink, light: palette.cream },
     }).then(image => { if (!stale) setCode({ address, image }); });
     return () => { stale = true; };
   }, [address]);
-  async function onCopy(button: HTMLButtonElement) {
-    const container = button.closest('dialog');
-    if (container) setCopied(await copyText(address, container) ? words.deposit.copied : words.deposit.manual);
-  }
   return <>
     {code?.address === address && <div className="paired-phone-qr"><img width={250} height={250} src={code.image} alt={words.deposit.code} /></div>}
     <p className="asset-wallet-address"><code>{address}</code></p>
-    <button type="button" className="host-dialog-link" onClick={event => void onCopy(event.currentTarget)}>{words.deposit.copy}</button>
-    <p role="status">{copied}</p>
+    <Copy text={address} says={words.deposit} />
   </>;
 }
 
@@ -184,7 +216,7 @@ function Channel({ page, network, channel }: { page: Page; network: string; chan
 const TURNS: ActName[] = ['quote', 'switch', 'putAway'];
 
 /** The switch of the channel between bitcoin and an asset. Who gets an asset compares its ID first, and all of it. */
-function Switch({ page, network, face }: { page: Page; network: string; face: WalletFace['switching'] }) {
+function Switch({ page, network, face, nodeId }: { page: Page; network: string; face: WalletFace['switching']; nodeId: string | null }) {
   const text = words.switch;
   return <Part title={text.title}>
     <p role="status" data-wrong={face?.wrong}>{face?.says}</p>
@@ -194,9 +226,10 @@ function Switch({ page, network, face }: { page: Page; network: string; face: Wa
         <p>{text.id}<br /><code>{face.asset.assetId.replace(/(.{4})(?=.)/g, '$1 ')}</code></p>
         <p>{text.proof}</p>
       </>}
+      {face.names && <OwnId id={nodeId} />}
       <Notes notes={face.notes} />
       {face.agree && <Press page={page} act="switch" value={face.agree}>{text.confirm}</Press>}
-      {face.choices.map(({ to, label }) => <Press key={to} page={page} act="quote" value={to}>{label}</Press>)}
+      {face.choices.map(({ asks, label }) => <Press key={asks.to + (asks.satPerVbyte ?? '')} page={page} act="quote" value={asks}>{label}</Press>)}
       {face.forget && <Press page={page} act="putAway" value={face.forget.id} look="link">{face.forget.label}</Press>}
     </>}
     <Outcome page={page} network={network} acts={TURNS} />
@@ -255,7 +288,7 @@ const SENDS: ActName[] = ['review', 'send', 'cancel'];
 
 function SendBack({ page, network, sending }: { page: Page; network: string; sending: WalletFace['sending'] }) {
   // While nobody knows what the wallet holds there is only what became of the press.
-  const { form, how, says, last } = sending ?? { form: false, how: '', says: '', last: null };
+  const { form, how, says, last, note } = sending ?? { form: false, how: '', says: '', last: null, note: null };
   const text = words.sending;
   return <Part title={text.title}>
     <p role="status">{says}</p>
@@ -268,6 +301,7 @@ function SendBack({ page, network, sending }: { page: Page; network: string; sen
       </> : <p>{text.transaction}<br /><code>{last.txid}</code></p>}
       {(last.status === 'waiting' || last.status === 'sent') && <p>{words.channel.slow}</p>}
     </>}
+    {note && <p>{note}</p>}
     {form && <AddressForm page={page} act="review" how={last ? how : undefined}>{text.see}</AddressForm>}
     <Outcome page={page} network={network} acts={SENDS} />
   </Part>;
@@ -310,6 +344,7 @@ function AssetWalletPage({ id, network, onClose }: { id: string; network: string
   const uri = face.kind === 'wallet' ? face.wallet.primary : null;
   const usable = face.kind === 'wallet' && !!face.primary;
   const offered = face.kind === 'before' && face.makes;
+  const warning = warningOf(face, network);
   const last = page.pending?.name ?? page.problem?.act;
   /** A part stays while one of its presses is not settled, so that what became of it is in sight. */
   const stays = (acts: ActName[]) => usable && !!last && acts.includes(last);
@@ -364,19 +399,19 @@ function AssetWalletPage({ id, network, onClose }: { id: string; network: string
     <p className="host-wallet-caption">{network}</p>
     <p role="status" data-wrong={face.kind === 'wallet' && face.wrong}>{face.status || (had && words.removed)}</p>
     <p role="status" className="asset-wallet-busy">{page.pending && !page.pending.lost && words.busy[page.pending.name]}</p>
+    {face.kind === 'wallet' && face.advice && <p>{face.advice}</p>}
     {face.kind === 'wallet' && face.help && <Press page={page} act={face.help}>{words[face.help]}</Press>}
     <Outcome page={page} network={network} acts={acts} />
-    {offered && <>
-      <p>{words.about}</p>
-    </>}
-    {(offered || face.kind === 'wallet') && <p className="asset-wallet-warning">{words.warning}</p>}
-    {offered && <Press page={page} act="make">{words.make}</Press>}
+    {offered && <p>{words.about}</p>}
+    {warning && <p className="asset-wallet-warning">{warning}</p>}
+    {offered && <Make page={page} network={network} />}
     {face.kind === 'before' && !offered && <p>{problemText('make', 'ASSETS_UNAVAILABLE', network)}</p>}
     {face.kind === 'wallet' && <React.Fragment key={face.wallet.id}>
       {face.phrase === 'first' && phrase}
-      {face.primary && <Primary page={page} network={network} primary={face.primary} editing={form === 'primary'} onEdit={editing => openForm(editing ? 'primary' : null)} />}
+      {face.primary && <Primary page={page} network={network} primary={face.primary} nodeId={face.nodeId}
+        editing={form === 'primary'} onEdit={editing => openForm(editing ? 'primary' : null)} />}
       {(face.channel || stays(['channel'])) && <Channel page={page} network={network} channel={face.channel} />}
-      {(face.switching || stays(TURNS)) && <Switch page={page} network={network} face={face.switching} />}
+      {(face.switching || stays(TURNS)) && <Switch page={page} network={network} face={face.switching} nodeId={face.nodeId} />}
       {face.onChain && <OnChain face={face.onChain} />}
       {face.deposit && <Deposit deposit={face.deposit} />}
       {(face.leaving || stays(LEAVES)) && <TakeOut page={page} network={network} leaving={face.leaving} />}

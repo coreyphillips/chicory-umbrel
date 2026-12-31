@@ -391,10 +391,39 @@ test('asset wallets need an engine that makes and extends them, and the module w
 	}
 });
 
+test('only an engine that names it in its own list makes asset wallets on mainnet', () => {
+	const { assetWalletsOnMainnet } = require('./engine');
+	const NAME = 'mainnetFinalWallets:v1';
+	const says = (api) => `exports.AUXILIARY_CHANNELS_API = ${JSON.stringify(api)};`;
+	for (const [what, text, makes] of [
+		['no file', null, false],
+		['one that does not load', `throw new Error('${NAME}');`, false],
+		['one from before there was a list', `// ${NAME}`, false],
+		['one whose list is something else', says({ version: 1, surfaces: NAME }), false],
+		['a gate that is shut', `// ${NAME} only while its gate is open\n` + says({ version: 1, surfaces: ['assetClose:v1'], declared: [NAME] }), false],
+		['another version of it', says({ version: 1, surfaces: ['mainnetFinalWallets:v2'] }), false],
+		['a gate that is open', says({ version: 1, surfaces: ['assetClose:v1', NAME], declared: [] }), true]
+	]) {
+		const { root, bin } = fakeInstall('0.48.0');
+		const file = path.join(path.dirname(bin), '../lightning/channel/auxiliary-api.js');
+		fs.mkdirSync(path.dirname(file), { recursive: true });
+		if (text !== null) fs.writeFileSync(file, text);
+		try {
+			assert.equal(assetWalletsOnMainnet(bin), makes, what);
+		} finally {
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	}
+	assert.equal(assetWalletsOnMainnet(undefined), false);
+});
+
 const installedEngine = path.join(__dirname, '../engine/node_modules/beignet/dist/cli/cli.js');
 test('the installed engine is read right', { skip: !fs.existsSync(installedEngine) && !process.env.CI }, () => {
-	const { assetWalletsAvailable, refusesWithoutModule } = require('./engine');
+	const { assetWalletsAvailable, assetWalletsOnMainnet, refusesWithoutModule } = require('./engine');
 	assert.equal(assetWalletsAvailable(installedEngine), true);
+	const { surfaces } = require(path.join(path.dirname(installedEngine), '../lightning/channel/auxiliary-api.js')).AUXILIARY_CHANNELS_API;
+	assert.ok(surfaces.includes('assetConversion:v1'), 'its own list is where the app reads it');
+	assert.equal(assetWalletsOnMainnet(installedEngine), surfaces.includes('mainnetFinalWallets:v1'));
 	assert.equal(refusesWithoutModule(installedEngine), engineVersion(installedEngine) !== '0.47.11',
 		'every engine after 0.47.11 refuses by itself (coreyphillips/beignet#2403)');
 });

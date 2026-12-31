@@ -10,10 +10,8 @@
  */
 const crypto = require('node:crypto');
 const { httpError } = require('./asset-maker');
+const { KEPT_SATS, deposit } = require('./asset-rules');
 
-// The least that a channel is worth its fees for, the most that one can hold with the coin that stays beside it,
-// and that coin, which is for later fees.
-const DEPOSIT = { minSats: 100000, maxSats: 1025000, keptSats: 25000 };
 // A fee is not judged by an estimate that is older than this.
 const REVIEW_MS = 600000;
 // Without an estimate the engine answers the last one it had, or one that it was built with, half an hour old.
@@ -33,12 +31,18 @@ const pointOf = ({ txid, vout }) => `${txid}:${vout}`;
  * of its own stays anyway, and counts for that.
  */
 function free(coins, beside) {
-	let mayGoSats = beside ? sum(coins) - DEPOSIT.keptSats : Infinity;
+	let mayGoSats = beside ? sum(coins) - KEPT_SATS : Infinity;
 	return [...coins].sort((a, b) => b.valueSats - a.valueSats).filter(({ frozen, valueSats }) => {
 		const goes = !frozen && valueSats <= mayGoSats;
 		if (goes) mayGoSats -= valueSats;
 		return goes;
 	});
+}
+
+/** What the engine holds of these, where they could be sent without that. */
+function held(coins, beside) {
+	const could = free(coins.map((coin) => ({ ...coin, frozen: false })), beside);
+	return sum(could) > sum(free(coins, beside)) ? sum(coins.filter(({ frozen }) => frozen)) : 0;
 }
 
 class AssetCoins {
@@ -128,9 +132,13 @@ class AssetCoins {
 	 */
 	async _sign(rec, rt, { address, leastSats, satsPerVbyte, beside = false, leaving }) {
 		await this._look(rec, rt);
-		const coins = free((await this._ask(rec, 'GET', '/utxos')).filter(({ height }) => height > 0), beside);
+		const confirmed = (await this._ask(rec, 'GET', '/utxos')).filter(({ height }) => height > 0);
+		const coins = free(confirmed, beside);
 		// Fewer than at the last look is a block that was taken back. The next look says what is there then.
-		if (sum(coins) <= leastSats) throw httpError(409, 'NO_COINS', 'This wallet has no confirmed coins to send.');
+		if (sum(coins) <= leastSats) {
+			if (held(confirmed, beside)) throw httpError(409, 'COINS_HELD', 'This wallet holds its coins for something of a channel now.');
+			throw httpError(409, 'NO_COINS', 'This wallet has no confirmed coins to send.');
+		}
 		const requestId = crypto.randomUUID();
 		this.assets._save(rec, { sending: requestId, sends: coins.map(pointOf), ...(leaving && { leaving: { ...leaving, sending: requestId } }) });
 		const debitSats = sum(coins);
@@ -244,21 +252,30 @@ class AssetCoins {
 
 	/** All of one moment, with the channel. */
 	async _coins(rec, rt) {
-		const held = await this.held(rec, rt);
-		const { now, act, ...told } = await this.assets.channel.look(rec, rt, held);
-		const confirmed = held.coins.filter(({ height }) => height > 0);
+		const there = await this.held(rec, rt);
+		const { now, act, ...told } = await this.assets.channel.look(rec, rt, there);
+		const confirmed = there.coins.filter(({ height }) => height > 0);
+		const by = this.assets.channel.holder(now, told.channel);
+		// What an opening takes is held for it, whatever would stay beside the channel.
+		const heldSats = held(confirmed, now.beside && by !== 'OPENING');
+		const { minSats, maxSats } = deposit(now.limits);
 		return {
 			confirmedSats: sum(confirmed),
-			arrivingSats: sum(held.coins) - sum(confirmed),
+			arrivingSats: sum(there.coins) - sum(confirmed),
 			freeSats: sum(free(confirmed, now.beside)),
-			...DEPOSIT,
-			sending: shown(held.sweep),
+			// A sending holds its own, and says so itself.
+			held: heldSats && !active(there.sweep) ? { sats: heldSats, by } : null,
+			minSats,
+			maxSats,
+			keptSats: KEPT_SATS,
+			sending: shown(there.sweep),
 			...told
 		};
 	}
 }
 
 const sum = (coins) => coins.reduce((sats, { valueSats }) => sats + valueSats, 0);
+const active = (sweep) => !!sweep && !['cancelled', 'confirmed'].includes(sweep.status);
 
 /** What the page is told of a sending. */
 function shown(sweep) {
@@ -268,4 +285,4 @@ function shown(sweep) {
 	return { requestId, address, amountSats, feeSats, txid, status: status === 'waiting' && broadcastAccepted ? 'sent' : status };
 }
 
-module.exports = { AssetCoins, DEPOSIT, REVIEW_MS, pointOf, sum };
+module.exports = { AssetCoins, REVIEW_MS, active, pointOf, sum };

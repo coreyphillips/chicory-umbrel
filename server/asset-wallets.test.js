@@ -338,7 +338,8 @@ test('asset wallets', { concurrency: 8 }, async (t) => {
 		await reaches(id, 'MODULE_FAILED');
 		assert.deepEqual(code(await remove(id)), [409, 'CHANNELS_UNKNOWN']);
 		// The module may go on waiting for a channel of which the chain says that it is over.
-		says({ 'GET /channels': [over], 'GET /balance': { onchain: 999 }, 'GET /x/assets/state': { ...held, othersClosing: 1 } });
+		// How many channels the engine does not know is no figure in sats.
+		says({ 'GET /channels': [over], 'GET /balance': { onchain: 999, unknownBalanceChannels: 1 }, 'GET /x/assets/state': { ...held, othersClosing: 1 } });
 		await reaches(id, 'ready');
 		assert.equal((await remove(id)).status, 200);
 		const last = standIn.asked(id).filter((line) => line !== MODULE).slice(-5);
@@ -391,7 +392,7 @@ test('asset wallets', { concurrency: 8 }, async (t) => {
 		const { own, id, says, standIn, reaches, restart, ask, remove } = await ready(t);
 		says({ start: 'Final wallet binding does not match' });
 		await restart();
-		const refused = await reaches(id, 'WRONG_NETWORK');
+		const refused = await reaches(id, 'UPDATE_NEEDED');
 		assert.deepEqual([refused.wanted, refused.running, refused.reason.retrying], [true, false, false]);
 		await sleep(2500);
 		assert.equal(standIn.starts(id), 2);
@@ -401,6 +402,36 @@ test('asset wallets', { concurrency: 8 }, async (t) => {
 		says({});
 		await restart();
 		await reaches(id, 'ready');
+	});
+
+	t.test('on mainnet it is made for who understands what can be lost, and a version without mainnet leaves it as it is', async (t) => {
+		const own = await (await box(t, { onMainnet: true, refusesAlone: true, server: { chain: 'mainnet' } })).run();
+		const { ask, standIn, reaches, remove, folder, says = standIn.says } = own;
+		const listed = async () => (await ask('GET')).body.result;
+		assert.deepEqual((await listed()).networks, ['regtest', 'mainnet']);
+		const more = { network: 'mainnet' };
+		assert.deepEqual(code(await own.make(more)), [409, 'NOT_UNDERSTOOD']);
+		assert.deepEqual([own.records().length, standIn.inits().length, (await listed()).making], [1, 0, []]);
+		const { made, wallet: { id } } = (await own.make({ ...more, understood: true })).body.result;
+		assert.equal(made, true);
+		const { network, module } = await reaches(id, 'ready');
+		assert.deepEqual([network, module.network, standIn.environment(id).BEIGNET_NETWORK], ['mainnet', 'mainnet', 'mainnet']);
+		assert.deepEqual(code(await own.make(more)), [200, undefined], 'one that is there is only answered');
+
+		await own.app.stop();
+		const files = () => fs.readdirSync(folder(id), { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile())
+			.map(({ parentPath, name }) => [name, fs.statSync(path.join(parentPath, name)).mtimeMs]).sort();
+		const before = [files(), own.records()];
+		fs.writeFileSync(path.join(path.dirname(standIn.bin), '../lightning/channel/auxiliary-api.js'),
+			"exports.AUXILIARY_CHANNELS_API = { version: 1, surfaces: ['finalProviderRequired:v1'], declared: [] };");
+		says({ start: 'Final wallet requires regtest, encrypted local SQLite and full database backup' });
+		await own.run();
+		const shut = await reaches(id, 'UPDATE_NEEDED');
+		assert.deepEqual([shut.wanted, shut.running, shut.reason.retrying, (await listed()).networks], [true, false, false, ['regtest']]);
+		await sleep(2500);
+		assert.equal(standIn.starts(id), 2, 'it is not asked again and again');
+		assert.deepEqual(code(await remove(id)), [409, 'CHANNELS_UNKNOWN'], 'nobody can say that it holds nothing');
+		assert.deepEqual([files(), own.records()], before);
 	});
 
 	t.test('the same sentence about its own files, a lock and a full disk are tried again', async (t) => {
@@ -454,10 +485,11 @@ test('what lasts is told from what passes', async (t) => {
 		} };
 	};
 
-	await t.test('another network is not tried again, on whichever network it is', async () => {
+	await t.test('a wallet of a later version is not tried again, on whichever network it is', async () => {
 		for (const said of ['Final wallet requires regtest, encrypted local SQLite and full database backup',
+			'Final wallet requires regtest, or mainnet with assetConversion, encrypted local SQLite and full database backup',
 			'Expected the enrolled signet final wallet identity', 'This final wallet generation requires mainnet', 'Final wallet binding does not match'])
-			assert.deepEqual(await make().fails(said), ['WRONG_NETWORK', null], said);
+			assert.deepEqual(await make().fails(said), ['UPDATE_NEEDED', null], said);
 	});
 
 	await t.test('the refusal of its own files is for good only when it stays and the disk works', async (t) => {

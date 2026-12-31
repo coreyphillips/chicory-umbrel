@@ -19,7 +19,9 @@ exports.beignetExtension = {
 	attach(context) {
 		const made = extension.attach(context);
 		const { minter } = createBeignetAdapter(context.wallet, {
-			...store.keyValueStores(assetBackend(context.storage)), tapNetwork: 'regtest', activationHeight: 1, pollIntervalMs: 200, timeoutMs: 20000
+			...store.keyValueStores(assetBackend(context.storage)), tapNetwork: 'regtest', activationHeight: 1, pollIntervalMs: 200, timeoutMs: 20000,
+			// As the module does where the wallet runs by mainnet's rules.
+			...(context.mainnetRules && { splitTreeActivationHeight: 1 })
 		});
 		let batch;
 		Object.assign(made.handlers, {

@@ -41,9 +41,7 @@ function mountPhoneControl(app, { manager, assets, dataDir, origin, strictGuard 
   let stopped = false;
   async function resume() {
     if (stopped || issuing) return;
-    const active = pairing.data().devices.some(grant => pairing.isApproved(grant));
-    const invited = [...pairing.invites.keys()].some(id => pairing.pending(id));
-    if (active || invited) await listener.start();
+    if (pairing.expects()) await listener.start();
     else if (listener.opening) {
       const idle = listener;
       listener = new PhoneTransport(pairing);
@@ -51,7 +49,7 @@ function mountPhoneControl(app, { manager, assets, dataDir, origin, strictGuard 
     }
   }
   // A transient bind failure at boot should recover without a new pairing.
-  // Close the endpoint after the last invitation or grant goes away.
+  // Close the endpoint once no phone is expected any more.
   const timer = setInterval(() => { void resume().catch(() => {}); }, 60_000);
   timer.unref();
   // The page asks for those of an asset wallet beside all else of one.

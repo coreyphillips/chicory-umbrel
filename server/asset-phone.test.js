@@ -100,9 +100,9 @@ const clock = (t, ...more) => {
 };
 
 /** A wallet whose channel is open and has bitcoin in it, with a phone. */
-async function opened(own) {
+async function opened(own, sats = DEPOSIT) {
 	await own.step();
-	own.chain.deposit(DEPOSIT);
+	own.chain.deposit(sats);
 	await own.block();
 	await own.block(3);
 	await own.until(({ channel }) => channel?.step === 'open' && channel.theirsSats > 0);
@@ -296,7 +296,8 @@ test('the arguments of an action are checked before anything is asked', async (t
 		['snapshot', {}], ['listAssets', null], ['canConvert'], ['canConvert', null, null], ['canConvert', BITCOIN], ['canConvert', ASSET.toUpperCase()], ['canConvert', '../state'], ['canConvert', {}],
 		['getConversion'], ['getConversion', null], ['getConversion', 'short'], ['getConversion', ID + '?x=1'], ['getConversion', '../../../../info'], ['getConversion', 'x'.repeat(129)],
 		['quoteConversion'], ['quoteConversion', null], ['quoteConversion', {}], ['quoteConversion', { to: BITCOIN }], ['quoteConversion', { to: '../x' }],
-		['quoteConversion', { to: null, satPerVbyte: 1 }], ['quoteConversion', { to: null, walletId: 'o' }], ['quoteConversion', [null]],
+		['quoteConversion', { to: null, satPerVbyte: 0.9 }], ['quoteConversion', { to: null, satPerVbyte: 251 }], ['quoteConversion', { to: null, satPerVbyte: '5' }],
+		['quoteConversion', { to: null, walletId: 'o' }], ['quoteConversion', [null]],
 		['convert'], ['convert', null], ['convert', {}], ['convert', { id: 5 }], ['convert', { id: 'a/../../info' }], ['convert', [ID]],
 		['send', {}], ['send', { id: '' }], ['send', ID], ['receive', {}], ['receive', { id: 'a b c d e f g' }],
 		['getReceiveStatus', {}], ['getReceiveStatus', { paymentHash: 'x' }], ['getReceiveStatus', { paymentHash: HASH + '/' }],
@@ -368,6 +369,29 @@ test('the wallet as a phone reads it', async (t) => {
 	assert.deepEqual([snapshot.unit, snapshot.assetBalance.totalUnits, snapshot.primary.connected], [UNIT, String(own.disk().openings[0].units), true]);
 	for (const words of ['127.0.0.1', 'electrum.invalid', '3104', 'private', '2030', stored.files]) assert.equal(JSON.stringify(snapshot).includes(words), false, words);
 	assert.deepEqual(own.record(), stored);
+});
+
+test('a channel of which nobody knows what is in it is no 0 on the phone', async (t) => {
+	clock(t);
+	for (const holds of [opened, dollars]) {
+		const { own, phone } = await paired(t, { holds });
+		const before = own.disk().openings[0];
+		const refused = async (why) => {
+			const { error, message } = await phone.ask('snapshot');
+			assert.deepEqual([error, message], ['CHANNEL_TROUBLE',
+				'The data of this wallet is older than its channel, so what is in the channel is not known now. Open this wallet in Chicory on Umbrel to see what to do.'], why);
+		};
+		own.says.lost = true;
+		await own.step();
+		await refused('while it stands');
+		own.says.ends = 'force';
+		await own.step();
+		await refused('and while what comes back of it is not here');
+		await own.until(({ channel }) => { own.chain.mine(); return !channel; }, { steps: 10 });
+		// Nothing comes back of one that held an asset. The coins beside it are there.
+		const { balance } = await phone.ask('snapshot');
+		assert.ok(holds === opened ? balance.totalSats > before.sats : balance.totalSats === 25000, JSON.stringify(balance));
+	}
 });
 
 test('an older phone', async (t) => {
@@ -714,6 +738,37 @@ test('a switch from the phone', async (t) => {
 		assert.equal((await (await phoneOf(t, none).pair()).ask('quoteConversion', { to: ASSET })).error, 'NO_CHANNEL');
 	});
 
+	await t.test('under mainnet\'s rules says how much one may move, and the fee where somebody has to name it', async () => {
+		const limits = { leastSats: 100000, mostSats: 1000000 };
+		const { own, phone } = await paired(t, { says: { primary: true, limits }, holds: (one) => opened(one, 200000) });
+		const asks = (more) => phone.ask('quoteConversion', { to: ASSET, ...more });
+		const { gives, limits: said } = await asks();
+		assert.deepEqual(said, limits);
+		own.pays(own.disk().openings[0].id, 80000);
+		mock.timers.tick(3 * MINUTE);
+		const few = await asks();
+		const about = (gives.sats - 80000).toLocaleString('en-US');
+		assert.deepEqual([few.error, few.message], ['SWITCH_BELOW_LIMIT',
+			`A switch to an asset takes at least 100,000 sats, and this one would give about ${about} sats. A payment to this wallet can change that.`]);
+		const check = await phone.ask('canConvert', ASSET);
+		assert.deepEqual([check.can, check.message, check.limits], [false, few.message, limits]);
+
+		Object.assign(own.says, { limits: { leastSats: 1000, mostSats: 200000 }, fee: 30000 });
+		const dear = await asks();
+		assert.deepEqual(dear, { error: 'SWITCH_FEE_HIGH', feeSats: 30000, satPerVbyte: 6,
+			message: 'The network fee of this switch is 30,000 sats now. That is more than a tenth of what it moves. Try again when fees are lower.' });
+		assert.equal((await asks({ satPerVbyte: null })).error, 'SWITCH_FEE_HIGH');
+		const named = await asks({ satPerVbyte: dear.satPerVbyte });
+		assert.equal(named.feeSats, 30000);
+		assert.equal((await phone.ask('convert', named)).phase, 'starting');
+		await own.block(3);
+		await own.until(({ channel }) => channel.asset);
+		const back = await phone.ask('quoteConversion', { to: null });
+		assert.equal(back.error, 'SWITCH_FEE_HIGH');
+		const { limits: none, feeSats } = await phone.ask('quoteConversion', { to: null, satPerVbyte: back.satPerVbyte });
+		assert.deepEqual([none, feeSats], [undefined, 30000], 'nothing limits the way back');
+	});
+
 	await t.test('comes to nothing once its price has run out, and the phone hears that', async () => {
 		const { own, phone } = await paired(t);
 		const review = await phone.ask('quoteConversion', { to: ASSET });
@@ -1054,6 +1109,28 @@ test('what comes home from the wallet\'s own channel is told as no payment that 
 	}
 });
 
+test('nor what comes home after an end by one side alone, which the newer engine names', async (t) => {
+	clock(t);
+	for (const tells of [true, false]) {
+		const { own, phone } = await paired(t, { spend: false });
+		const observer = new ReceiptObserver();
+		const seen = async () => {
+			const { activity, ...said } = await phone.ask('snapshot');
+			return { news: observer.observe({ activity, ...said }), came: activity.filter(({ kind }) => kind === 'received').map(({ amountSats }) => amountSats) };
+		};
+		await seen();
+		Object.assign(own.says, { tells, ends: 'force' });
+		await own.step();
+		assert.deepEqual(await seen(), { news: [], came: [DEPOSIT] });
+		for (let i = 0; i < 2; i++) await own.block();
+		const [{ txid }] = (await own.other('GET /transactions')).filter(({ type, valueSats }) => type === 'received' && valueSats !== DEPOSIT);
+		const { news, came } = await seen();
+		assert.deepEqual([news, came.length], tells ? [[], 1] : [['bitcoin:' + txid], 2]);
+		own.chain.deposit(8000);
+		assert.equal((await seen()).came.length, tells ? 2 : 3, 'a payment is one');
+	}
+});
+
 /** The way out until the wallet's own closing is sent, and the one that the primary signed for itself. */
 async function closing(own) {
 	assert.equal((await own.leave()).error, undefined);
@@ -1192,14 +1269,15 @@ test('what goes wrong reaches the phone as a code and a sentence that are known'
 	await t.test('and one that does not run says so in its own words', async () => {
 		const { own, phone } = await paired(t);
 		own.rt.asset.ready = false;
-		own.rt.asset.reason = { code: 'START_FAILED', message: PRIVATE, retrying: true };
 		const before = own.events.length;
-		for (const [action, , , right] of ACTIONS) {
+		for (const [retrying, says] of [[true, 'This wallet does not run right now. Chicory on Umbrel is starting it again.'],
+			[false, 'This wallet did not start. Open it in Chicory on Umbrel to see why.']]) for (const [action, , , right] of ACTIONS) {
+			own.rt.asset.reason = { code: 'START_FAILED', message: PRIVATE, retrying };
 			if (!right || ['getConversion', 'convert', 'send', 'receive'].includes(action)) continue;
 			const args = { getReceiveStatus: [{ paymentHash: HASH, uri: invoice, bitcoinTracking: 'lightning-only' }], prepareSend: [{ request: invoice }], quoteMax: [{ request: invoiceOf() }] }[action]
 				?? ACTIONS.find(([one]) => one === action)[1];
 			const { error, message } = await phone.ask(action, ...args);
-			assert.deepEqual([error, message], ['NOT_READY', 'This wallet did not start. Open it in Chicory on Umbrel to see why.'], action);
+			assert.deepEqual([error, message], ['NOT_READY', says], action);
 		}
 		own.rt.asset.reason = { code: 'ELECTRUM_UNREACHABLE', message: 'x', retrying: true };
 		assert.equal((await phone.ask('snapshot')).message, 'Its Electrum server does not answer. The wallet starts when the server does.');
