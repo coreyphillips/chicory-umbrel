@@ -22,7 +22,7 @@
     "test:regtest:asset-rules": "node scripts/regtest/asset-rules.ts"
   },
   "dependencies": {
-    "@beignet/wallet-core": "github:coreyphillips/beignet-wallet-core#118a45676b4fe28187ee281fc6da911183447572",
+    "@beignet/wallet-core": "github:coreyphillips/beignet-wallet-core#ebf3ffc5f3172c0f5974163d536fa0491a3bc26f",
     "@coreyphillips/paykit-discovery": "https://codeload.github.com/coreyphillips/paykit-discovery/tar.gz/16ee1577ed6468b26ad8f511238da8a43d43a18a",
     "@nuintun/qrcode": "5.1.0",
     "@zxing/browser": "^0.1.5",
