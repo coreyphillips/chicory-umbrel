@@ -6,6 +6,8 @@ const { ACTIONS: ASSET_ACTIONS } = require('./asset-phone');
 const { atomicSave } = require('./browser-wallet');
 
 const INVITE_MS = 5 * 60_000;
+/** How long a phone that was taken off the list, and was away, can still call and hear that. */
+const GONE_MS = 24 * 60 * 60_000;
 const DEVICE = /^[a-f0-9]{64}$/;
 const WALLET = /^[A-Za-z0-9_-]{1,128}$/;
 const NETWORKS = new Set(['mainnet', 'testnet', 'regtest']);
@@ -79,6 +81,12 @@ class PhonePairing {
       && (!scope.enrollmentId || d.enrollmentId === scope.enrollmentId));
   }
   isApproved(scope) { return !!this.grant(scope); }
+  /** Whether a phone may call: one that is paired, one with an invitation, or one that was taken off the list lately. */
+  expects() {
+    const { devices, goneAt } = this.data();
+    const gone = this.now() - goneAt;
+    return devices.some(d => this.isApproved(d)) || [...this.invites.keys()].some(id => this.pending(id)) || (gone >= 0 && gone < GONE_MS);
+  }
   pending(walletId) {
     const invitation = this.invites.get(walletId);
     if (invitation && invitation.expires > this.now() && this.matchesWallet(invitation)) return invitation;
@@ -143,7 +151,7 @@ class PhonePairing {
     const scope = { walletId, network: rec.network, deviceId };
     const existing = this.data().devices.find(d => same(d, scope));
     if (existing) {
-      this.save({ ...this.data(), devices: this.data().devices.filter(d => d !== existing) });
+      this.save({ ...this.data(), devices: this.data().devices.filter(d => d !== existing), goneAt: this.now() });
       this.clients.delete(existing.enrollmentId);
       await this.delivery?.revoke(existing);
     }

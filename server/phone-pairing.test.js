@@ -83,6 +83,32 @@ test('durable scoped consent excludes admin, spends by default and another phone
   await assert.rejects(restarted.dispatch(dev, { ...scope, op: 'status' }), { code: 'DEVICE_NOT_PAIRED' });
 });
 
+test('a phone that was away can call for a day after it was taken off the list, and hears that', async t => {
+  const { pair, build, approve, invite, advance, record } = setup(t);
+  const day = 86_400_000;
+  assert.equal(pair.expects(), false, 'nobody was ever paired');
+  invite();
+  assert.equal(pair.expects(), true);
+  advance(300_000);
+  assert.equal(pair.expects(), false, 'nobody used the code');
+  await approve();
+  advance(30 * day);
+  assert.equal(pair.expects(), true);
+  assert.deepEqual(await pair.revoke(record.id, other), { revoked: true });
+  await pair.revoke(record.id, dev);
+  // The app can start anew in that time.
+  for (const [ms, expected] of [[0, true], [day - 1, true], [1, false], [day, false]]) {
+    advance(ms);
+    const restarted = build();
+    assert.equal(restarted.expects(), expected, String(ms));
+    await assert.rejects(restarted.dispatch(dev, { ...scope, op: 'status' }), { code: 'DEVICE_NOT_PAIRED' });
+  }
+  advance(-3 * day);
+  assert.equal(build().expects(), false, 'a clock that was wrong keeps nothing open');
+  await approve();
+  assert.equal(build().expects(), true);
+});
+
 test('re-enrollment with the same phone key cannot authorize an older payment in flight', async t => {
   let reviewed, proceed, dispatched = 0;
   const waiting = new Promise(ok => { reviewed = ok; });
