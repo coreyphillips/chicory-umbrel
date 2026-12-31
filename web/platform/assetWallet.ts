@@ -46,6 +46,8 @@ export type Coins = {
   arrivingSats: number;
   /** The confirmed ones that a channel does not need. */
   freeSats: number;
+  /** What the wallet holds of the confirmed ones, which could be sent without that, and what it holds them for. */
+  held?: { sats: number; by: 'END' | 'OPENING' | 'VAIN' | 'FEES' } | null;
   minSats: number;
   maxSats: number;
   keptSats: number;
@@ -159,6 +161,14 @@ export const words = {
     title: 'Send the coins back',
     how: 'All confirmed coins go to one address. You see the fee first.',
     beside: 'The confirmed coins that the channel does not need go to one address. You see the fee first.',
+    all: 'The coins here are',
+    some: (part: number) => `${sats(part)} of the coins here are`,
+    held: {
+      END: 'held for the end of the channel, in case it needs a higher fee. They are free once that has six blocks, about an hour after its first.',
+      OPENING: 'held for the opening of the channel. What the channel does not need is free once that is in a block.',
+      VAIN: 'still held for a channel that did not open. They are free again in about ten minutes.',
+      FEES: 'held for a fee that the wallet may have to pay. They are free in some minutes, after one of the next blocks.',
+    } satisfies Record<NonNullable<Coins['held']>['by'], string>,
     label: 'Bitcoin address',
     see: 'See the fee',
     amounts: (amount: number, fee: number) => `${sats(amount)} arrive there. The fee is ${sats(fee)}.`,
@@ -234,6 +244,7 @@ export const words = {
     SERVER_AWAY: 'The Bitcoin server of this wallet does not answer now. Try again when it does.',
     BAD_ADDRESS: (network: string) => `This is not a bitcoin address on ${network}.`,
     NO_COINS: 'There are no confirmed coins to send.',
+    COINS_HELD: 'The wallet holds these coins now, as this page says. Try again when they are free.',
     NO_FEE: 'The fee cannot be worked out now. Try again in a minute.',
     SEND_REFUSED:
       'The wallet could not make this transaction. Nothing was sent. If the amount is small, the fee may be more than it.',
@@ -473,7 +484,7 @@ export function hasPassed({ act, code }: { act: ActName; code: string }, now: Se
     case 'WALLET_HAS_COINS': return !(coins.confirmedSats + coins.arrivingSats);
     case 'STILL_SENDING': case 'ALREADY_SENDING': return sending?.status !== 'waiting' && sending?.status !== 'sent';
     case 'ALREADY_LEAVING': return leaving?.status !== 'agreed';
-    case 'NO_COINS': return coins.freeSats > 0;
+    case 'NO_COINS': case 'COINS_HELD': return coins.freeSats > 0;
     case 'CHANNEL_UNREAD': return channel?.step !== 'unread';
     case 'CHANNEL_HELD': return channel?.step !== 'held';
     case 'SWITCHING': return channel?.step !== 'switching' && switching?.status !== 'agreed';
@@ -517,7 +528,11 @@ export type WalletFace = {
   switching: SwitchFace | null;
   onChain: ChainFace | null;
   leaving: LeavingFace | null;
-  sending: { form: boolean; how: string; says: string; last: Sending | null } | null;
+  sending: {
+    form: boolean; how: string; says: string; last: Sending | null;
+    /** What of the coins is held, beside others that can be sent. */
+    note: string | null;
+  } | null;
   /** Why it cannot be removed. */
   kept: string | null;
 };
@@ -562,18 +577,21 @@ const STANDS = new Set<Channel['step']>(['confirming', 'open', 'waiting', 'closi
 function sendingFace({ coins }: Seen): WalletFace['sending'] {
   // What is sent at the end of the way out is told there.
   if (!coins || coins.leaving) return null;
-  const { channel, freeSats, sending: last } = coins;
+  const { channel, freeSats, sending: last, held } = coins;
   const { sending } = words;
   const keeps = !!channel && STANDS.has(channel.step);
-  const free = freeSats > 0 && (!channel || keeps || channel.step === 'trouble');
-  if (!free && !last) return null;
+  const sends = !channel || keeps || channel.step === 'trouble';
+  const free = freeSats > 0 && sends;
+  const note = held && (sends || channel.step === 'opening') ? `${free ? sending.some(held.sats) : sending.all} ${sending.held[held.by]}` : null;
+  if (!free && !last && !note) return null;
   const how = keeps ? sending.beside : sending.how;
-  if (!last) return { form: true, how, says: how, last };
+  if (!last) return free ? { form: true, how, says: how, last, note } : { form: false, how, says: note ?? '', last, note: null };
   return {
     form: free && last.status === 'confirmed',
     how,
     says: last.status === 'review' ? sending.amounts(last.amountSats, last.feeSats) : sending[last.status],
     last,
+    note,
   };
 }
 

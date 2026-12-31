@@ -128,7 +128,7 @@ test('beside a channel there is no address, and only what it does not need is se
   });
   assert.equal(face({ arrivingSats: 70000 }).deposit!.arriving, '70,000 sats');
   const later = { confirmedSats: 95000, freeSats: 70000 };
-  assert.deepEqual(face(later).sending, { form: true, how: words.sending.beside, says: words.sending.beside, last: null });
+  assert.deepEqual(face(later).sending, { form: true, how: words.sending.beside, says: words.sending.beside, last: null, note: null });
   assert.equal(face({ ...later, sending: sending('confirmed') }).sending!.how, words.sending.beside);
   assert.equal(face({ ...later, leaving: review() }).sending, null);
   for (const step of ['opening', 'closed', 'forced', 'asset'] as const) {
@@ -159,13 +159,34 @@ test('a sending is shown as the server knows it, and the form only when another 
   assert.deepEqual(shown({ confirmedSats: 70000, sending: sending('confirmed') }), [true, words.sending.confirmed, 'confirmed']);
 });
 
+test('coins that the wallet holds are not left out, and the page says until when', () => {
+  const shown = (over: Partial<Coins>) => {
+    const face = faceOf(seen(wallet(), { coins: coins(over) }));
+    return face.kind === 'wallet' && face.sending && [face.sending.form, face.sending.says, face.sending.note];
+  };
+  const [until, more] = ['held for the end of the channel, in case it needs a higher fee.', 'They are free once that has six blocks, about an hour after its first.'];
+  assert.deepEqual(shown({ freeSats: 0, held: { sats: 150000, by: 'END' } }), [false, `The coins here are ${until} ${more}`, null]);
+  assert.deepEqual(shown({ freeSats: 120000, held: { sats: 30000, by: 'END' } }),
+    [true, words.sending.how, `30,000 sats of the coins here are ${until} ${more}`]);
+  for (const [by, says] of [
+    ['OPENING', 'The coins here are held for the opening of the channel. What the channel does not need is free once that is in a block.'],
+    ['VAIN', 'The coins here are still held for a channel that did not open. They are free again in about ten minutes.'],
+    ['FEES', 'The coins here are held for a fee that the wallet may have to pay. They are free in some minutes, after one of the next blocks.'],
+  ] as const) assert.deepEqual(shown({ freeSats: 0, held: { sats: 150000, by } }), [false, says, null]);
+  // Where nothing could be sent anyway it says nothing of it, except of an opening, which it is for.
+  const held = { sats: 150000, by: 'FEES' } as const;
+  for (const step of ['closed', 'forced', 'switching', 'held', 'unread'] as const) assert.equal(shown({ freeSats: 0, held, channel: channel(step) }), null, step);
+  for (const step of ['opening', 'confirming', 'open', 'closing', 'trouble'] as const) assert.ok(shown({ freeSats: 0, held, channel: channel(step) }), step);
+  assert.deepEqual(shown({ freeSats: 0, held, sending: sending('confirmed') }), [false, words.sending.confirmed, `The coins here are ${words.sending.held.FEES}`]);
+});
+
 test('every refusal of the server has a sentence, and none of them is written for an engineer', () => {
   const codes: Record<ActName, string> = {
     make: 'ASSETS_UNAVAILABLE ORDINARY_WALLET_FIRST REGISTRY_UNREADABLE NO_ELECTRUM BAD_ELECTRUM ELECTRUM_UNREACHABLE ' +
       'ELECTRUM_WRONG_CHAIN NO_PORT DISK_UNSUPPORTED MAKING_BUSY MAKING_FAILED',
     saved: 'NOT_FOUND', start: 'NOT_FOUND', server: 'ELECTRUM_UNREACHABLE ELECTRUM_WRONG_CHAIN BAD_ELECTRUM NOT_FOUND',
     primary: 'BAD_PRIMARY IROH_UNSUPPORTED PORCH_UNSUPPORTED CHANNELS_UNKNOWN WALLET_HAS_CHANNELS CHANNEL_CLOSING PAYMENT_LATE NOT_FOUND',
-    review: 'BAD_ADDRESS NO_COINS NO_FEE SEND_REFUSED ALREADY_SENDING ALREADY_LEAVING CHANNELS_UNKNOWN CHANNEL_OPENING CHANNEL_CLOSING ' +
+    review: 'BAD_ADDRESS NO_COINS COINS_HELD NO_FEE SEND_REFUSED ALREADY_SENDING ALREADY_LEAVING CHANNELS_UNKNOWN CHANNEL_OPENING CHANNEL_CLOSING ' +
       'WALLET_HAS_CHANNELS NOT_READY NOT_SYNCED SERVER_AWAY',
     send: 'REVIEW_OLD REVIEW_GONE SEND_REFUSED NOT_READY NOT_SYNCED SERVER_AWAY',
     cancel: 'REVIEW_GONE ALREADY_SENDING NOT_READY NOT_SYNCED SERVER_AWAY',
@@ -480,6 +501,7 @@ test('a refusal goes away when its cause does, and can be read first', async () 
     ['review', 'CHANNEL_OPENING', at({ channel: channel('opening') }), at({ channel: channel('confirming') })],
     ['review', 'CHANNEL_CLOSING', at({ channel: channel('closed') }), at({})],
     ['review', 'NO_COINS', at({ freeSats: 0 }), at({})],
+    ['review', 'COINS_HELD', at({ freeSats: 0, held: { sats: 150000, by: 'END' } }), at({})],
     ['leave', 'NO_CHANNEL', at({}), at({ channel: channel('open') })],
     ['leave', 'CHANNEL_UNREAD', at({ channel: channel('unread') }), at({ channel: channel('open') })],
     ['quote', 'SWITCHING', at({ channel: channel('switching') }), at({ channel: channel('open') })],

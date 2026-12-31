@@ -73,7 +73,7 @@ test("an asset wallet's coins", { concurrency: 8 }, async (t) => {
 	t.test('what has arrived, once its daemon has seen the chain', async (t) => {
 		const wallet = await holding(t, [{ sats: 100000 }, { sats: 50000, height: 0 }, { sats: 20000, height: 7 }]);
 		assert.deepEqual((await wallet.read()).body.result,
-			{ confirmedSats: 120000, arrivingSats: 50000, freeSats: 120000, minSats: 100000, maxSats: 1025000, keptSats: 25000, sending: null,
+			{ confirmedSats: 120000, arrivingSats: 50000, freeSats: 120000, held: null, minSats: 100000, maxSats: 1025000, keptSats: 25000, sending: null,
 				channel: null, opening: null, leaving: null, switching: null, offers: [], onChain: [] });
 		wallet.says({ 'POST /wallet/refresh': 'silence' });
 		await wallet.restart();
@@ -239,6 +239,19 @@ test("an asset wallet's coins", { concurrency: 8 }, async (t) => {
 		assert.equal(again.amountSats, 149780, 'and no coin stays behind for it');
 		wallet.says({ 'POST /onchain/sweep/submit': { then: no } });
 		assert.equal((await wallet.send(again.requestId)).body.result.sending.status, 'sent', 'refused after it was sent');
+	});
+
+	t.test('coins that are held are not called missing', async (t) => {
+		const wallet = await holding(t, [{ sats: 100000 }, { sats: 50000, height: 0 }]);
+		assert.equal((await wallet.read()).body.result.held, null);
+		wallet.says({ frozen: true });
+		const { confirmedSats, freeSats, held } = (await wallet.read()).body.result;
+		assert.deepEqual([confirmedSats, freeSats, held], [100000, 0, { sats: 100000, by: 'FEES' }], 'and what no block has yet is not among them');
+		assert.deepEqual(code(await wallet.review()), [409, 'COINS_HELD']);
+		assert.equal(wallet.prepared(), 0);
+		wallet.says({});
+		const { sending, held: none } = (await wallet.review()).body.result;
+		assert.deepEqual([sending.status, none], ['review', null], 'a sending holds its own coins, and says so itself');
 	});
 
 	t.test('what the network has not taken is offered again, and is no second one', async (t) => {

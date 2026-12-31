@@ -12,7 +12,7 @@
  */
 const crypto = require('node:crypto');
 const { ANCHOR_SATS, LEFTOVER_SATS, askChain, closersOf, endOf } = require('./asset-close');
-const { DEPOSIT, REVIEW_MS, pointOf, sum } = require('./asset-coins');
+const { DEPOSIT, REVIEW_MS, active, pointOf, sum } = require('./asset-coins');
 const { httpError } = require('./asset-maker');
 const { BITCOIN, brings, goesOn, holds, unitOf } = require('./asset-switch');
 const { config } = require('./config');
@@ -79,7 +79,6 @@ const costsMore = (one) => endedAlone(one) && (!one.row.auxiliary || one.end.tur
 const keepsSome = (live) => !!live && (live.state !== 'ERRORED' || !!live.conversion?.held);
 /** Whether nothing goes on in a switch: its primary is away, or its channel is on hold. Such a hold can end by itself, and then the hour begins anew. */
 const halts = ({ away, state }) => away || !!state?.conversion?.held;
-const active = (sweep) => !!sweep && !['cancelled', 'confirmed'].includes(sweep.status);
 /** Whether an opening has had its time, of which a daemon that was started since only gets `resumesMs`. */
 const hangs = ({ opening }, { startedAt }, resumesMs = RESUMES_MS) => {
 	const at = opening?.at ?? 0;
@@ -248,6 +247,17 @@ class AssetChannel {
 		return { stands: !!live, beside: keepsSome(live), sure: surelyOver(ends) };
 	}
 
+	/**
+	 * What the engine holds confirmed coins for: an opening, one that came to nothing, the end of a channel, which may
+	 * need a higher fee until it is six blocks deep, or a fee of a payment. Only under mainnet's rules it holds them for an end.
+	 */
+	holder(now, channel) {
+		const { rec, live, ends, limits } = now;
+		if (heldInVain(rec, now).length) return 'VAIN';
+		if (channel?.step === 'opening' || channel?.step === 'confirming') return 'OPENING';
+		return limits && !live && ends.some(({ end }) => !(end?.depth >= SETTLED_BLOCKS)) ? 'END' : 'FEES';
+	}
+
 	/** What there is now, and `act`, what is to be done about it. A page is told of the primary and of ends what the last step found. */
 	async look(rec, rt, held) {
 		const { asset } = rt;
@@ -262,7 +272,8 @@ class AssetChannel {
 		}
 		const live = rows.find((row) => !over(row));
 		const ends = rows.filter(over).map((row) => ({ row, end: asset.ends.get(row.channelId)?.end ?? null }));
-		const now = { rec, rt, rows, live, beside: keepsSome(live), ends, state, turn, away: !asset.info?.primary?.connected, ...held };
+		const now = { rec, rt, rows, live, beside: keepsSome(live), ends, state, turn, limits: asset.info?.limits ?? null,
+			away: !asset.info?.primary?.connected, ...held };
 		const channel = live ? await this._standing(now) : ending(ends, state);
 
 		// What was agreed to goes on under every review.

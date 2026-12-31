@@ -255,7 +255,7 @@ const SENDS: ActName[] = ['review', 'send', 'cancel'];
 
 function SendBack({ page, network, sending }: { page: Page; network: string; sending: WalletFace['sending'] }) {
   // While nobody knows what the wallet holds there is only what became of the press.
-  const { form, how, says, last } = sending ?? { form: false, how: '', says: '', last: null };
+  const { form, how, says, last, note } = sending ?? { form: false, how: '', says: '', last: null, note: null };
   const text = words.sending;
   return <Part title={text.title}>
     <p role="status">{says}</p>
@@ -268,6 +268,7 @@ function SendBack({ page, network, sending }: { page: Page; network: string; sen
       </> : <p>{text.transaction}<br /><code>{last.txid}</code></p>}
       {(last.status === 'waiting' || last.status === 'sent') && <p>{words.channel.slow}</p>}
     </>}
+    {note && <p>{note}</p>}
     {form && <AddressForm page={page} act="review" how={last ? how : undefined}>{text.see}</AddressForm>}
     <Outcome page={page} network={network} acts={SENDS} />
   </Part>;

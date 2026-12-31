@@ -223,9 +223,10 @@ const NAMED = ['POST /channel/open-v2', 'POST /keysend'];
  * primary does by itself, and `sees: false` is a Bitcoin server that is gone.
  * `trouble` is a channel that has gone further than this disk: the daemon
  * neither knows what is in it nor ends it, nor fetches our part of its end.
+ * With `limits` it is a wallet under mainnet's rules.
  */
 function node({ disk, memory, chain, says, peer }) {
-	const { primary = false, converts = true, opens, pays, closes, forces, ends, sweeps = true, sees = true, runs = true, rate = 2, trouble = false } = says;
+	const { primary = false, converts = true, opens, pays, closes, forces, ends, sweeps = true, sees = true, runs = true, rate = 2, trouble = false, limits } = says;
 	const now = disk.read('node') ?? { openings: [], payments: [], frozen: {} };
 	const save = () => disk.write('node', now);
 	const paymentsOf = ({ id }, status) => sum(now.payments.filter((one) => one.channel === id && one.status === status), ({ sats }) => sats);
@@ -305,7 +306,8 @@ function node({ disk, memory, chain, says, peer }) {
 	const routes = {
 		...own,
 		'GET /health': () => ({ status: 'ready', blockHeight: chain.height(), electrumConnected: sees }),
-		'GET /x/assets/info': () => ({ role: 'wallet', ready: runs, reason: runs ? null : 'ASSETS_STARTING', primary: { peer, connected: primary, converts: primary ? converts : null } }),
+		'GET /x/assets/info': () => ({ role: 'wallet', ready: runs, reason: runs ? null : 'ASSETS_STARTING', primary: { peer, connected: primary, converts: primary ? converts : null },
+			...(limits && { limits }) }),
 		...turns.routes,
 		...payments.routes,
 		'GET /x/assets/history': () => ({ rows: [...turns.rows(), ...payments.rows()].sort((a, b) => b.at - a.at), next: null, now: Date.now() }),
