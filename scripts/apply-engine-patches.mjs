@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { patchStartup } from './engine-startup.mjs';
 
 /** The one engine these edits were reviewed on, and the one engine/ installs. */
-export const ENGINE_VERSION = '0.47.14';
+export const ENGINE_VERSION = '0.47.15';
 
 export const ORIGINAL_METHOD = `    async getNewAddress() {
         const result = await this.wallet.fetchNextAvailableAddress();
