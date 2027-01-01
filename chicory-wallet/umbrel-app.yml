@@ -4,7 +4,7 @@ name: Chicory
 tagline: Self-custodial Bitcoin and Lightning wallet
 icon: https://raw.githubusercontent.com/coreyphillips/chicory-umbrel/main/chicory-wallet/icon.png
 category: bitcoin
-version: "0.1.16"
+version: "0.1.17"
 port: 3016
 description: >-
   Send and receive Bitcoin and Lightning payments from a wallet running on
@@ -26,11 +26,21 @@ gallery:
 dependencies: []
 path: ""
 releaseNotes: >-
-  A busy Bitcoin server can answer with an error for a single address.
-  Chicory took that for an address without payments. After several
-  such answers it could report a channel's funding as missing, or take
-  back a channel close that it had already seen. Now it draws no
-  conclusion from such an answer and asks again with the next block.
+  If Chicory starts before your Bitcoin server is ready, as after a
+  restart of your Umbrel, it now connects by itself as soon as the
+  server answers. Until now a wallet could stay without the chain until
+  its next start: its channel carried no payment and its height stood
+  still. What arrived meanwhile shows up right away.
+
+
+  Chicory also finds the close of a channel while the server has no
+  answer for it. A penalty for several amounts that the server keeps
+  refusing is split, so that one amount holds up no other.
+
+
+  From 0.1.16: when a busy Bitcoin server answers with an error for a
+  single address, Chicory no longer takes that for an address without
+  payments. It asks again with the next block.
 
 
   From 0.1.15: Beignet can fund your Lightning channel directly over
@@ -40,6 +50,6 @@ releaseNotes: >-
   as direct funding. A Lightning invoice alone leaves out this option.
 
 
-  Chicory now uses Beignet 0.47.14. Before going back to 0.1.13,
+  Chicory now uses Beignet 0.47.15. Before going back to 0.1.13,
   wait until every deposit and address payment has confirmed and
   no channel is on hold.
