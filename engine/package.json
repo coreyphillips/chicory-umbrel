@@ -7,6 +7,6 @@
     "better-sqlite3": true
   },
   "dependencies": {
-    "beignet": "0.47.14"
+    "beignet": "0.47.15"
   }
 }
