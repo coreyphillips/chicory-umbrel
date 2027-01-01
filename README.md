@@ -45,6 +45,10 @@ Chicory mobile build that includes pairing.
   the pubky and your IP address with the lookup services.
 - Reopening a tab can show the last confirmed aggregate balances, labeled
   with their original timestamp. Spending waits for a live wallet read.
+- An asset wallet beside your own wallets, in **Settings > Asset wallet**. Its
+  Lightning channel holds bitcoin or one Taproot asset, and pays any Lightning
+  invoice from either. It is new, and its channel lives on this Umbrel's disk
+  alone: read what the page says before you put money in.
 - Activity supports searchable private notes stored with the selected Umbrel
   wallet. Balance visibility persists per browser. The wallet backup dialog
   can export, inspect and restore a passphrase-encrypted identity/settings
