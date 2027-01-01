@@ -22,15 +22,15 @@ FROM ${NODE_IMAGE} AS engine
 WORKDIR /opt/beignet
 COPY engine/package.json engine/package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
-# Asset wallets run with a module beside the engine. A local build takes the
-# tarballs of its two packages from vendor/, which Git ignores. Without them
-# the app offers no asset wallet. The engine loads no module that its group or
-# anyone else could write.
+# Asset wallets run with a module beside the engine: two packages that the lock
+# pins too, and a loader. The engine loads no module that its group or anyone
+# else could write. A local build can try other tarballs of the engine and of
+# the two, from vendor/, which Git ignores.
 COPY engine/assets/loader.js vendor* /tmp/assets/
 RUN if ls /tmp/assets/*.tgz 2>/dev/null; then \
-      npm install --no-save --omit=dev --no-audit --no-fund /tmp/assets/*.tgz \
-      && install -D -m 0644 /tmp/assets/loader.js assets/loader.js; \
-    fi
+      npm install --no-save --omit=dev --no-audit --no-fund /tmp/assets/*.tgz; \
+    fi \
+    && install -D -m 0644 /tmp/assets/loader.js assets/loader.js
 # The lock does not cover SQLite's binary, which its install script downloads from GitHub.
 # These sums change with better-sqlite3 and with Node's major version.
 RUN echo "$(node -p "({ arm64: '9205c98574900414ce2f9c74b1c3b77054c99e90eef1bd23e44a8854e347ce18', x64: '45cb92a176fb758533db6d9a343acdfc73e4de27ac4c20a0cb2a6fb5be3e84f2' })[process.arch]")  node_modules/better-sqlite3/build/Release/better_sqlite3.node" | sha256sum -c

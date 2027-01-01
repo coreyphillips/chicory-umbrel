@@ -189,6 +189,11 @@ test('the engine is one version wherever it is named, and installs from npm on b
     ['engine/package-lock.json, its beignet row', packages['node_modules/beignet'].version],
     ['sources.json', read('sources.json').engineVersion],
   ]) assert.equal(version, ENGINE_VERSION, `${file} names Beignet ${version}, scripts/apply-engine-patches.mjs ${ENGINE_VERSION}`);
+  // The asset module is two packages of one release.
+  const { doberge, '@doberge/beignet': adapter } = read('engine/package.json').dependencies;
+  assert.equal(adapter, doberge, `engine/package.json names doberge ${doberge} and @doberge/beignet ${adapter}`);
+  for (const name of ['doberge', '@doberge/beignet'])
+    assert.equal(packages['node_modules/' + name].version, doberge, `engine/package-lock.json, its ${name} row`);
   for (const [name, { resolved, integrity }] of Object.entries(packages)) {
     assert.match(resolved, /^https:\/\/registry\.npmjs\.org\//, name);
     assert.match(integrity, /^sha512-/, name);

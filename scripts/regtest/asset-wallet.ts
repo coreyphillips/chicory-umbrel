@@ -16,7 +16,7 @@ const wallets = await result('GET', '/api/wallets');
 assert.ok(wallets.every((record: any) => record.network === 'regtest'), 'Refuse a manager containing another network.');
 const before = await result('GET', '/api/asset-wallets');
 // Mainnet stands beside it where the engine makes such wallets there. This check never asks for one.
-assert.ok(before.networks.includes('regtest'), 'Build the image with both tarballs in vendor/.');
+assert.ok(before.networks.includes('regtest'), 'This image lacks the asset module.');
 assert.deepEqual(before.wallets, [], 'Use a manager without an asset wallet.');
 
 const name = 'Regtest asset wallet';

@@ -7,6 +7,8 @@
     "better-sqlite3": true
   },
   "dependencies": {
-    "beignet": "0.47.15"
+    "@doberge/beignet": "0.2.0",
+    "beignet": "0.47.15",
+    "doberge": "0.2.0"
   }
 }
