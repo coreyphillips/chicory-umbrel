@@ -367,7 +367,8 @@ test('the wallet as a phone reads it', async (t) => {
 	assert.deepEqual(wallet, { id: 'w', name: 'Dollars', network: 'regtest', status: 'running', assets: true });
 	assert.deepEqual(lfbw, { enabled: true, setup: 'ready', primaryPubkey: PEER });
 	assert.deepEqual([snapshot.unit, snapshot.assetBalance.totalUnits, snapshot.primary.connected], [UNIT, String(own.disk().openings[0].units), true]);
-	for (const words of ['127.0.0.1', 'electrum.invalid', '3104', 'private', '2030', stored.files]) assert.equal(JSON.stringify(snapshot).includes(words), false, words);
+	// As whole words: a random ID can hold the digits of the port.
+	for (const words of ['127.0.0.1', 'electrum.invalid', '3104', 'private', '2030', stored.files]) assert.doesNotMatch(JSON.stringify(snapshot), new RegExp(`\\b${words}\\b`), words);
 	assert.deepEqual(own.record(), stored);
 });
 
