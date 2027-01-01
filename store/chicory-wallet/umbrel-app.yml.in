@@ -26,7 +26,41 @@ gallery:
 dependencies: []
 path: ""
 releaseNotes: >-
-  If Chicory starts before your Bitcoin server is ready, as after a
+  New: an asset wallet. Open Settings and choose Asset wallet. It is a
+  second wallet beside yours, with recovery words of its own. Its one
+  Lightning channel holds bitcoin or one asset, and you switch between
+  them at a price that you see first. While it holds an asset you still
+  pay and get paid over Lightning, and the other side deals in bitcoin.
+
+
+  It needs a primary node that sells the asset, such as an asset
+  exchange in the Beignet app, and that node's operator has to name
+  your wallet first. The page shows the ID for that. A first deposit is
+  153,000 to 1,025,000 sats.
+
+
+  This kind of wallet is new and has not been used with real money yet,
+  so keep small amounts in it. The money in
+  its channel lives on your Umbrel's disk alone: the words bring back
+  only bitcoin on the chain. Do not leave Chicory off for more than a
+  few hours while it has a channel, and never while a payment is on its
+  way. Do not end its channel alone while it holds an asset: the asset
+  and the bitcoin beside it then stay on the chain, and this version
+  cannot send them.
+
+
+  You can pair Chicory 0.7.34 on your phone with the asset wallet, and
+  pay, get paid and switch there.
+
+
+  Your other wallets stay as they are. Before going back to 0.1.17,
+  take the money out of the asset wallet: an older version does not run
+  it, and nobody watches its channel then. Before going back to 0.1.13,
+  wait until every deposit and address payment has confirmed and no
+  channel is on hold.
+
+
+  From 0.1.17: if Chicory starts before your Bitcoin server is ready, as after a
   restart of your Umbrel, it now connects by itself as soon as the
   server answers. Until now a wallet could stay without the chain until
   its next start: its channel carried no payment and its height stood
@@ -50,6 +84,3 @@ releaseNotes: >-
   as direct funding. A Lightning invoice alone leaves out this option.
 
 
-  Chicory now uses Beignet 0.47.15. Before going back to 0.1.13,
-  wait until every deposit and address payment has confirmed and
-  no channel is on hold.
