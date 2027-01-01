@@ -259,12 +259,13 @@ wallet's Bitcoin server for the transaction that ended it
 (`server/asset-close.js`), and removes no wallet before that has six blocks.
 
 The wallet runs with a module of two packages, `doberge` and
-`@doberge/beignet`. This app is built with their two tarballs, as `npm run
-pack:release` of [doberge](https://github.com/coreyphillips/doberge) makes them
-from one commit. Put both into `vendor/` before the build, which then starts the
-packaged engine with the module once and fails if it does not run. It fails too if
-the engine makes such wallets on mainnet and the module is from before that. An
-image built without them offers no asset wallet.
+`@doberge/beignet`, which `engine/package-lock.json` pins beside the engine. The
+build starts the packaged engine with the module once and fails if it does not
+run. It fails too if the engine makes such wallets on mainnet and the module is
+from before that. To try other versions, put their tarballs into `vendor/` before
+the build: one of the engine, the two of the module, as `npm run pack:release` of
+[doberge](https://github.com/coreyphillips/doberge) makes them from one commit, or
+all three.
 
 ```sh
 docker build -f docker/Dockerfile -t "$COMPOSE_PROJECT_NAME:assets" .

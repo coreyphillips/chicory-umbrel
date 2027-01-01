@@ -12,8 +12,8 @@ const WAIT_MS = 120_000;
 const engine = path.resolve(process.argv[2]);
 const loader = path.join(engine, 'assets/loader.js');
 if (!fs.existsSync(loader)) {
-  console.log('No asset module in this build. Its app offers no asset wallet.');
-  process.exit();
+  console.error('This build lacks the asset module. Its app would offer no asset wallet.');
+  process.exit(1);
 }
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'asset-module-'));
